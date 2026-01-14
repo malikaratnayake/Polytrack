@@ -1,7 +1,7 @@
 # Directories for Input and Output Data
 directories:
-  source: "/Users/mrat0010/Documents/IJCV/Input/cam_1_N_video_20210315_132804.h264.avi"    # Path to the directory containing input videos.
-  output: "/Users/mrat0010/Documents/IJCV/Output1/"   # Path to save the processed output videos.
+  source: "/path/to/Documents/IJCV/Input/cam_1_N_video_20210315_132804.h264.avi"    # Path to the directory containing input videos.
+  output: "/path/to/Documents/IJCV/Output1/"   # Path to save the processed output videos.
 
 # Configuration for Input Video Properties
 source:
@@ -70,7 +70,7 @@ insect_tracking:
   # Detector-Specific Properties
   detector_properties:
     dl_detection:
-      model: "/Users/mrat0010/Documents/IJCV/Models/20250117/insects_best_s.pt"  # Path to the primary detection model.
+      model: "/path/to/Documents/IJCV/Models/20250117/insects_best_s.pt"  # Path to the primary detection model.
       detection_confidence: 0.5                       # Minimum confidence score for valid detections.
       iou_threshold: 0                                # IoU threshold for validation.
       image_size:                                     # Size of the input image for the primary detection model.
@@ -78,7 +78,7 @@ insect_tracking:
         - 480                                         # Height of the input image in pixels.     
 
     secondary_verification:
-      model:  "/Users/mrat0010/Documents/IJCV/Models/20250117/insects_best_l.pt" # Path to the secondary detection model.
+      model:  "/path/to/Documents/IJCV/Models/20250117/insects_best_l.pt" # Path to the secondary detection model.
       detection_confidence:                           # Minimum confidence scores for validating insect classes.
         - 0.5                                         # Confidence score for primary class (honeybees).
         - 0.3                                         # Confidence score for secondary class (hoverflies).
@@ -111,6 +111,6 @@ flower_tracking:
 
   # Detector Properties for Flower Tracking
   detector_properties:
-    model: "/Users/mrat0010/Documents/IJCV/Models/flowers.pt"             # Path to the flower detection model.
+    model: "/path/to/Documents/IJCV/Models/flowers.pt"             # Path to the flower detection model.
     detection_confidence: 0.1                         # Minimum confidence score for valid detections.
     iou_threshold: 0.5                                # IoU threshold for flower detection validation.
