@@ -1214,6 +1214,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._group(v, "Tracking")
         self._add(v, "Track flowers", "Enable flower detection & shading",
                   ToggleSwitch(), ["flower_tracking", "track"], "bool")
+        self._add(v, "Position source", "detection = YOLO model, annotation = manual YOLO-format .txt files",
+                  Segmented(["detection", "annotation"]), ["flower_tracking", "position_source"], "seg")
+        self._add(v, "Annotation directory", "Folder of YOLO-format .txt files (used when position source is annotation)",
+                  PathPicker(pick_dir=True), ["flower_tracking", "annotation_directory"], "path")
         self._add(v, "Model file", "Path to the flower detection model",
                   PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine)"),
                   fdp + ["model"], "path")

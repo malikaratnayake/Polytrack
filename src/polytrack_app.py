@@ -381,6 +381,8 @@ DEFAULT_CONFIG: dict = {
     },
     "flower_tracking": {
         "track": True,
+        "position_source": "detection",
+        "annotation_directory": "",
         "output_shape": "Circle",
         "show_border_extension": True,
         "mark_insects_on_flower": True,
@@ -559,6 +561,22 @@ def _model_path_row(line_edit: QLineEdit, parent_widget=None) -> QWidget:
         path, _ = QFileDialog.getOpenFileName(
             parent_widget, "Select Model File", line_edit.text(),
             "Model Files (*.pt *.pth *.weights *.onnx);;All Files (*)")
+        if path:
+            line_edit.setText(path)
+    btn.clicked.connect(_pick)
+    lay.addWidget(btn)
+    return row
+
+
+def _dir_path_row(line_edit: QLineEdit, parent_widget=None) -> QWidget:
+    """Return a QWidget containing the line edit + a Browse button for a folder."""
+    row = QWidget()
+    row.setStyleSheet("background:transparent;")
+    lay = QHBoxLayout(row); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(8)
+    lay.addWidget(line_edit, 1)
+    btn = _browse_btn("Browse", 72)
+    def _pick():
+        path = QFileDialog.getExistingDirectory(parent_widget, "Select Annotation Folder", line_edit.text())
         if path:
             line_edit.setText(path)
     btn.clicked.connect(_pick)
@@ -1250,6 +1268,21 @@ class FlowerTrackingView(QWidget):
         trk_card = CardFrame()
         trk_card.layout().addWidget(_lbl("Tracking Settings", 13, True, _C['text_bright']))
         trk_card.layout().addWidget(_hsep())
+
+        pos_src_cb = _no_border(_combo(["detection", "annotation"], c.get("position_source", "detection")))
+        pos_src_cb.currentTextChanged.connect(lambda v: update_fn(["flower_tracking", "position_source"], v))
+        trk_card.layout().addLayout(_input_group(
+            "Flower Position Source", pos_src_cb,
+            "detection = YOLO model, annotation = manual YOLO-format .txt files"))
+
+        annot_le = _no_border(QLineEdit(c.get("annotation_directory", "")))
+        annot_le.setPlaceholderText("Select the folder containing annotation .txt files…")
+        annot_le.textChanged.connect(lambda v: update_fn(["flower_tracking", "annotation_directory"], v))
+        annot_wrap = QWidget()
+        annot_wrap.setLayout(_input_group("Annotation Directory", _dir_path_row(annot_le, self)))
+        annot_wrap.setVisible(c.get("position_source", "detection") == "annotation")
+        pos_src_cb.currentTextChanged.connect(lambda v: annot_wrap.setVisible(v == "annotation"))
+        trk_card.layout().addWidget(annot_wrap)
 
         ts_row = QHBoxLayout(); ts_row.setSpacing(8)
         shape_cb = _no_border(_combo(["Circle", "Box"], c["output_shape"]))

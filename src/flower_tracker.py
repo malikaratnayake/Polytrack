@@ -29,6 +29,66 @@ LOGGER = logging.getLogger()
 _FLOWER_MATCH_DISTANCE_PX: int = 10
 
 
+def load_yolo_annotations(annotation_file: str, frame_width: int, frame_height: int) -> np.ndarray:
+    """
+    Read a YOLO-format annotation .txt file (rows of ``class cx cy w h``,
+    optionally followed by a trailing confidence, all normalized to [0,1])
+    and return an (N, 6) array ``[xmin, ymin, xmax, ymax, class, confidence]``
+    in pixel coordinates - the same shape produced by
+    DL_Flower_Detector._decode_flower_detections. Rows that are malformed or
+    fall outside [0,1] are skipped with a warning. Confidence defaults to 1.0
+    when not present in the row.
+    """
+    detections = []
+
+    try:
+        with open(annotation_file, "r") as f:
+            lines = f.readlines()
+    except (FileNotFoundError, OSError) as exc:
+        LOGGER.error(f"Could not read annotation file {annotation_file}: {exc}")
+        return np.zeros((0, 6))
+
+    for line_num, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        tokens = stripped.split()
+        if len(tokens) not in (5, 6):
+            LOGGER.warning(f"Skipping malformed annotation row {line_num} in {annotation_file}: '{stripped}'")
+            continue
+
+        try:
+            values = [float(t) for t in tokens]
+        except ValueError:
+            LOGGER.warning(f"Skipping non-numeric annotation row {line_num} in {annotation_file}: '{stripped}'")
+            continue
+
+        cls, cx, cy, w, h = values[:5]
+        confidence = values[5] if len(values) == 6 else 1.0
+
+        if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0 and w > 0.0 and h > 0.0):
+            LOGGER.warning(f"Skipping out-of-range annotation row {line_num} in {annotation_file}: '{stripped}'")
+            continue
+
+        xmin = (cx - w / 2.0) * frame_width
+        xmax = (cx + w / 2.0) * frame_width
+        ymin = (cy - h / 2.0) * frame_height
+        ymax = (cy + h / 2.0) * frame_height
+
+        xmin = max(0.0, min(xmin, frame_width))
+        xmax = max(0.0, min(xmax, frame_width))
+        ymin = max(0.0, min(ymin, frame_height))
+        ymax = max(0.0, min(ymax, frame_height))
+
+        detections.append([xmin, ymin, xmax, ymax, cls, confidence])
+
+    if not detections:
+        return np.zeros((0, 6))
+
+    return np.array(detections, dtype=float)
+
+
 class DL_Flower_Detector():
     """
     YOLOv8-based detector that returns flower positions as (cx, cy, radius).
@@ -45,10 +105,21 @@ class DL_Flower_Detector():
                 flower_classes: np.ndarray,
                 flower_image_size: list | None,
                 device: str,
-                use_fp16: bool) -> None:
+                use_fp16: bool,
+                position_source: str = "detection",
+                annotation_file: str | None = None) -> None:
         self.device = device
-        self.flower_detector = YOLO(flower_detector)
-        self.flower_detector.to(self.device)
+        self.position_source = position_source
+        self.annotation_file = annotation_file
+        self._annotation_cache = None
+
+        if self.position_source == "annotation":
+            # Manual annotations replace the model; skip loading YOLO entirely.
+            self.flower_detector = None
+        else:
+            self.flower_detector = YOLO(flower_detector)
+            self.flower_detector.to(self.device)
+
         self.flower_iou_threshold = flower_iou_threshold
         self.flower_detection_confidence = flower_detection_confidence
         self.flower_classes = flower_classes
@@ -123,12 +194,14 @@ class DL_Flower_Detector():
             merged = new_merged
         return np.array(merged, dtype=float)
     
-    def __calculate_cog(self, 
-                        _results: np.ndarray) -> np.ndarray:
-        
+    def _calculate_cog(self,
+                        _results: np.ndarray,
+                        merge_overlaps: bool = True) -> np.ndarray:
+
         _flower_detection = np.zeros(shape=(0,5))
-        overlap_thresh = max(0.0, 1.0 - self.flower_iou_threshold)
-        _results = self._merge_overlaps(_results, overlap_thresh)
+        if merge_overlaps:
+            overlap_thresh = max(0.0, 1.0 - self.flower_iou_threshold)
+            _results = self._merge_overlaps(_results, overlap_thresh)
 
         for result in _results:
             min_x = result[0]
@@ -151,8 +224,11 @@ class DL_Flower_Detector():
         
     
 
-    def run_flower_detector(self, 
+    def run_flower_detector(self,
                         frame: np.ndarray) -> np.ndarray:
+        if self.position_source == "annotation":
+            return self._run_annotation_source(frame)
+
         predict_kwargs = {
             "source": frame,
             "conf": self.flower_detection_confidence,
@@ -168,22 +244,37 @@ class DL_Flower_Detector():
             predict_kwargs["imgsz"] = (self.flower_image_size[1], self.flower_image_size[0])
 
         results = self.flower_detector.predict(**predict_kwargs)
-        
+
         detections = self._decode_flower_detections(results)
-        processed_detections = self.__calculate_cog(detections)
+        processed_detections = self._calculate_cog(detections)
 
         return processed_detections
+
+    def _run_annotation_source(self, frame: np.ndarray) -> np.ndarray:
+        # Annotations are static per video; parse once per run and cache.
+        if self._annotation_cache is None:
+            if not self.annotation_file:
+                LOGGER.error("position_source is 'annotation' but no annotation_file was resolved for this video.")
+                self._annotation_cache = np.zeros((0, 6))
+            else:
+                frame_height, frame_width = frame.shape[:2]
+                self._annotation_cache = load_yolo_annotations(self.annotation_file, frame_width, frame_height)
+
+        # Manual annotations are trusted as-is; do not merge overlapping boxes
+        # the way YOLO detections are (each annotated row is a distinct flower).
+        return self._calculate_cog(self._annotation_cache, merge_overlaps=False)
     
 
 class FlowerTracker(DL_Flower_Detector, TrackingMethods):
 
     def __init__(self,
                 config: dict,
-                device: str) -> None:
-        
+                device: str,
+                annotation_file: str | None = None) -> None:
+
         TrackingMethods.__init__(self,
                                  prediction_method = config.prediction_method)
-        
+
         DL_Flower_Detector.__init__(self,
                              flower_detector = config.detector_properties.model,
                              flower_iou_threshold = config.detector_properties.iou_threshold,
@@ -191,8 +282,10 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
                              flower_classes = config.classes,
                              flower_image_size = getattr(config.detector_properties, "image_size", None),
                              device=device,
-                             use_fp16 = getattr(config.detector_properties, "use_fp16", False))
-        
+                             use_fp16 = getattr(config.detector_properties, "use_fp16", False),
+                             position_source = getattr(config, "position_source", "detection"),
+                             annotation_file = annotation_file)
+
         self.flower_predictions = []
         
 

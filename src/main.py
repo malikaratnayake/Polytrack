@@ -27,6 +27,7 @@ import logging
 import time
 import yaml
 import shutil
+import bisect
 from datetime import datetime
 from pathlib import Path
 from itertools import product
@@ -237,6 +238,33 @@ def get_video_properties(video_source):
     return (width, height), framerate
 
 
+def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict:
+    """
+    Map each video path to the annotation file that applies to it.
+
+    Both lists are sorted by filename stem (ascending) internally. Each
+    annotation applies from its matching video stem up to (but not including)
+    the next annotation's stem; videos whose stem precedes the first
+    annotation's stem use the first annotation.
+
+    Returns a dict {video_path: annotation_path}. Assumes annotation_paths is
+    non-empty.
+    """
+    sorted_videos = sorted(video_paths, key=lambda v: Path(v).stem)
+    sorted_annotations = sorted(annotation_paths, key=lambda a: Path(a).stem)
+    annotation_stems = [Path(a).stem for a in sorted_annotations]
+
+    mapping = {}
+    for video in sorted_videos:
+        video_stem = Path(video).stem
+        # Index of the rightmost annotation stem <= video_stem.
+        idx = bisect.bisect_right(annotation_stems, video_stem) - 1
+        idx = max(idx, 0)
+        mapping[video] = sorted_annotations[idx]
+
+    return mapping
+
+
 def main(
     directory_config: Config,
     video_index: int | None = None,
@@ -366,7 +394,8 @@ def main(
     if FLOWER_CONFIG.track:
         track_flowers = FlowerTracker(
             config = FLOWER_CONFIG,
-            device=device)
+            device=device,
+            annotation_file = getattr(directory_config, "flower_annotation_file", None))
         
         record_flowers = FlowerRecorder(
             config = FLOWER_CONFIG,
@@ -482,9 +511,32 @@ if __name__ == "__main__":
         if not video_source:
             EventLogger.temp_log('info', f"No compatible videos found in {source_path} or its subdirectories.")
             raise SystemExit(0)
+        video_source.sort(key=lambda v: os.path.basename(v))
     elif type(video_source) is not list:
         video_source = [str(source_path)]
 
+
+    position_source = getattr(FLOWER_CONFIG, "position_source", "detection")
+    video_to_annotation = {}
+    if getattr(FLOWER_CONFIG, "track", False) and position_source == "annotation":
+        annotation_directory = getattr(FLOWER_CONFIG, "annotation_directory", "") or ""
+        annotation_dir_path = Path(annotation_directory)
+        if not annotation_dir_path.is_dir():
+            raise SystemExit(f"flower_tracking.annotation_directory not found: {annotation_dir_path}")
+
+        annotation_files = sorted(
+            (str(p) for p in annotation_dir_path.iterdir() if p.suffix == ".txt"),
+            key=lambda p: Path(p).stem,
+        )
+        if not annotation_files:
+            raise SystemExit(f"No .txt annotation files found in {annotation_dir_path}")
+
+        video_to_annotation = map_annotations_to_videos(video_source, annotation_files)
+        EventLogger.temp_log(
+            'info',
+            f"Using {len(annotation_files)} flower annotation file(s) from {annotation_dir_path} "
+            f"for {len(video_source)} video(s).",
+        )
 
     parameter_combos = list(product(video_source))
     parameter_keys = [
@@ -495,10 +547,11 @@ if __name__ == "__main__":
     for video_index, combo in enumerate(parameter_combos, start=1):
         # Create a copy of the original CONFIG
         this_config_dict = DIRECTORY_CONFIG.to_dict()
-        
+
         # Update the video_source field in the copied configuration
         this_config_dict["source"] = combo[0]  # combo is a tuple
-        
+        this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
+
         # Create a new Config object with the updated configuration
         this_config = Config(this_config_dict)
 
