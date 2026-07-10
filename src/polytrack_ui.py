@@ -1151,6 +1151,50 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(50, 0, 5000, 1, unit="px"),
                   ["insect_tracking", "jump_distance", 0], "num_index")
 
+        self._group(v, "Adaptive association gate")
+        self._add(v, "Speed multiplier", "Widens the gate per px/frame of a track's recent speed",
+                  Stepper(2.0, 0.0, 10.0, 0.1, is_float=True, decimals=2),
+                  ["insect_tracking", "gate_speed_multiplier"], "num")
+        self._add(v, "Missing-frame growth", "Gate widens by this much per consecutive missed frame",
+                  Stepper(5.0, 0.0, 100.0, 1.0, is_float=True, decimals=1, unit="px"),
+                  ["insect_tracking", "gate_missing_growth_px"], "num")
+        self._add(v, "Growth cap", "Missing-frame growth stops increasing beyond this many frames",
+                  Stepper(10, 0, 1000, 1, unit="frames"),
+                  ["insect_tracking", "gate_missing_growth_cap_frames"], "num")
+        self._add(v, "Gate ceiling", "Adaptive gate can never exceed this multiple of jump distance",
+                  Stepper(3.0, 1.0, 20.0, 0.5, is_float=True, decimals=2),
+                  ["insect_tracking", "gate_max_multiplier"], "num")
+
+        self._group(v, "New-track persistence")
+        self._add(v, "DL hits required", "Consecutive sightings before a DL-detected candidate becomes a track",
+                  Stepper(1, 1, 20, 1, unit="hits"),
+                  ["insect_tracking", "new_track_min_hits_dl"], "num")
+        self._add(v, "FGBG hits required", "Consecutive sightings before an FGBG-only candidate becomes a track",
+                  Stepper(2, 1, 20, 1, unit="hits"),
+                  ["insect_tracking", "new_track_min_hits_fgbg"], "num")
+        self._add(v, "Activity hit growth", "Extra hits required per unit of scene activity above calm",
+                  Stepper(3.0, 0.0, 20.0, 0.5, is_float=True, decimals=2),
+                  ["insect_tracking", "new_track_activity_hit_growth"], "num")
+        self._add(v, "Pending expiry", "Drop a candidate not re-matched within this many frames",
+                  Stepper(5, 1, 1000, 1, unit="frames"),
+                  ["insect_tracking", "new_track_pending_expiry_frames"], "num")
+        self._add(v, "Pending match distance", "Distance to match a new detection to a pending candidate",
+                  Stepper(5, 0, 5000, 1, unit="px"),
+                  ["insect_tracking", "new_track_pending_match_distance"], "num")
+
+        self._group(v, "Kalman filter (advanced)")
+        kalman_note = _label("Only used when Motion prediction above is set to Kalman or EKF.", size=10, tone="text_dim")
+        v.addWidget(kalman_note)
+        self._add(v, "Initial covariance", "Starting position uncertainty for a new filter",
+                  Stepper(1000.0, 1.0, 100000.0, 100.0, is_float=True, decimals=1),
+                  ["insect_tracking", "kalman_initial_covariance"], "num")
+        self._add(v, "Process noise", "How much the filter trusts its own motion model",
+                  Stepper(0.1, 0.0, 100.0, 0.01, is_float=True, decimals=3),
+                  ["insect_tracking", "kalman_process_noise"], "num")
+        self._add(v, "Observation noise", "How much the filter trusts each new detection",
+                  Stepper(30.0, 0.0, 1000.0, 1.0, is_float=True, decimals=2),
+                  ["insect_tracking", "kalman_observation_noise"], "num")
+
         self._group(v, "Spatial filtering — include zone")
         self._add(v, "Restrict tracking to a region", "x1, y1 → x2, y2 in source pixels",
                   ToggleSwitch(), ["insect_tracking", "spatial_filtering", "use_include_zone"], "bool")
@@ -1203,6 +1247,26 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(4, 0, 64, 1, unit="px"), fgp + ["dilate_kernel_size"], "num")
         self._add(v, "Warmup frames", "MOG2 background warmup",
                   Stepper(5, 0, 1000, 1, unit="frames"), fgp + ["warmup_frames"], "num")
+
+        self._group(v, "Wind robustness (adaptive)")
+        wind_note = _label("Reuses the foreground mask to detect gusts and thin candidates gracefully instead of dropping every FGBG detection.", size=10, tone="text_dim")
+        wind_note.setWordWrap(True)
+        v.addWidget(wind_note)
+        self._add(v, "Baseline adaptation rate", "How quickly the 'normal' scene-activity baseline adapts",
+                  Stepper(0.05, 0.001, 1.0, 0.01, is_float=True, decimals=3),
+                  fgp + ["activity_ema_alpha"], "num")
+        self._add(v, "Activity gain", "Converts activity above baseline into a gate/hit-count multiplier",
+                  Stepper(40.0, 0.0, 1000.0, 1.0, is_float=True, decimals=1),
+                  fgp + ["activity_gain"], "num")
+        self._add(v, "Activity scale ceiling", "Maximum multiplier applied during a gust",
+                  Stepper(4.0, 1.0, 20.0, 0.5, is_float=True, decimals=2),
+                  fgp + ["activity_scale_cap"], "num")
+        self._add(v, "Thinning growth", "Per-step area-threshold growth when thinning excess candidates",
+                  Stepper(1.5, 1.01, 5.0, 0.1, is_float=True, decimals=2),
+                  fgp + ["candidate_thin_growth"], "num")
+        self._add(v, "Thinning max steps", "Max thinning steps before keeping only the largest candidates",
+                  Stepper(5, 1, 50, 1),
+                  fgp + ["candidate_thin_max_steps"], "num")
         v.addStretch()
         return w
 
@@ -1229,6 +1293,31 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["flower_tracking", "detection_interval"], "num")
         self._add(v, "Image size", "Inference image width",
                   Stepper(1024, 64, 8192, 32, unit="px"), fdp + ["image_size", 0], "num_index")
+
+        self._group(v, "Position smoothing")
+        smoothing_note = _label("Flowers can drift between re-detections (wind, sun tracking); a time-adaptive smoother is used instead of the raw last detection.", size=10, tone="text_dim")
+        smoothing_note.setWordWrap(True)
+        v.addWidget(smoothing_note)
+        self._add(v, "Smoothing half-life", "Time for a new detection to close half the gap to the smoothed position",
+                  Stepper(60.0, 0.0, 3600.0, 5.0, is_float=True, decimals=1, unit="s"),
+                  ["flower_tracking", "flower_smoothing_half_life_seconds"], "num")
+        self._add(v, "Match distance floor", "Minimum association gate for a flower with no recorded radius yet",
+                  Stepper(40.0, 0.0, 5000.0, 5.0, is_float=True, decimals=1, unit="px"),
+                  ["flower_tracking", "match_distance"], "num")
+        self._add(v, "Match radius scale", "Association gate grows with a flower's own last-known radius",
+                  Stepper(2.0, 0.0, 20.0, 0.1, is_float=True, decimals=2),
+                  ["flower_tracking", "match_radius_scale"], "num")
+
+        self._group(v, "Visit detection")
+        visit_note = _label("A visit is confirmed after the open dwell and only ends after the close dwell, so jitter can't create or fragment visits.", size=10, tone="text_dim")
+        visit_note.setWordWrap(True)
+        v.addWidget(visit_note)
+        self._add(v, "Visit open dwell", "Time inside a flower's radius required to confirm a visit",
+                  Stepper(0.3, 0.0, 60.0, 0.1, is_float=True, decimals=2, unit="s"),
+                  ["flower_tracking", "visit_dwell_open_seconds"], "num")
+        self._add(v, "Visit close dwell", "Time outside a flower's radius required to end a visit",
+                  Stepper(0.5, 0.0, 60.0, 0.1, is_float=True, decimals=2, unit="s"),
+                  ["flower_tracking", "visit_dwell_close_seconds"], "num")
 
         self._group(v, "Shading")
         self._add(v, "Output shape", "How flower areas are shaded",

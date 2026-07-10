@@ -7,3 +7,4 @@ PyYAML==6.0.1
 PyYAML==6.0.2
 scipy==1.15.0
 ultralytics==8.0.197
+xgboost==3.2.0

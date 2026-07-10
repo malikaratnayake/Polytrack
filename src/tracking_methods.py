@@ -145,6 +145,40 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         # successful frame-number lookup in a compressed video.
         self.actual_nframe: int = 0
 
+        # Persistent per-track Kalman/EKF filter state, keyed by track id.
+        # predict_next() used to build a brand-new filter from scratch every
+        # frame (seeded from only the last two positions), which meant the
+        # covariance and velocity estimate were thrown away each call -
+        # "Kalman" prediction was barely distinguishable from ConstantVelocity.
+        # Keeping the filter alive across frames lets velocity keep
+        # propagating through occlusion instead of freezing, and lets
+        # covariance grow (reflecting real uncertainty) while a track is
+        # missing. Pruned in predict_next() to the ids seen in that call.
+        self.track_filters: dict[int, "KalmanFilter | ExtendedKalmanFilter"] = {}
+
+        # Last-known per-track velocity (vx, vy), updated on every genuine
+        # detection and held steady ("coasted") while a track is missing.
+        # Computed uniformly for all three prediction methods (not just
+        # Kalman) so that InsectTracker's speed-adaptive association gate
+        # benefits users on the ConstantVelocity default too.
+        self.track_velocities: dict[int, tuple[float, float]] = {}
+
+        # Default Kalman/EKF tuning - hoisted out of predict_next() so a
+        # filter's covariance/process/observation noise persist across calls
+        # instead of being rebuilt (and silently reset) every frame. Callers
+        # may override these as plain instance attributes after __init__
+        # (e.g. InsectTracker reads optional config overrides).
+        self.kalman_initial_covariance: float = 1000.0
+        self._kalman_process_noise = np.eye(4) * 0.1
+        self._kalman_observation_noise = np.eye(2) * 30.0
+        self._kalman_F = np.array([[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
+        self._kalman_H = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], dtype=float)
+
+        self._ekf_process_noise = np.eye(4) * 0.01
+        self._ekf_process_noise[2, 2] = 0.1
+        self._ekf_process_noise[3, 3] = 0.1
+        self._ekf_observation_noise = np.eye(2) * 0.1
+
         LOGGER.info(f"Prediction method: {self.prediction_method}")
     
     def calculate_distance(self, x: float, y: float, px: float, py: float) -> float:
@@ -178,14 +212,33 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
 
         return assignments
     
-    def hungarian_assignment(self,detections, predictions, cost_threshold=0.0):
+    def _resolve_thresholds(self, cost_threshold, count: int) -> np.ndarray:
+        """
+        Normalize cost_threshold into a per-prediction-index array of length
+        ``count``. Accepts a plain scalar (broadcast to every prediction -
+        the historical behaviour) or a per-prediction array/list (one gate
+        per prediction row, e.g. from InsectTracker's speed-adaptive gate).
+        """
+        arr = np.asarray(cost_threshold, dtype=float)
+        if arr.ndim == 0:
+            return np.full(count, float(arr))
+        if arr.shape[0] != count:
+            raise ValueError(
+                f"cost_threshold vector length {arr.shape[0]} does not match prediction count {count}"
+            )
+        return arr
+
+    def hungarian_assignment(self, detections, predictions, cost_threshold=0.0):
         """
         Assigns detections to predicted tracks using the Hungarian algorithm.
 
         Args:
             detections (list): List of detection coordinates (2D numpy array).
             predictions (list): List of predicted track coordinates (2D numpy array).
-            cost_threshold (float): Cost threshold to filter assignments.
+            cost_threshold (float | array-like): Cost threshold to filter
+                assignments. Either a single scalar applied to every
+                prediction, or a per-prediction array (indexed the same as
+                ``predictions``) so different tracks can have different gates.
 
         Returns:
             list: List of tuples representing assignments (detection_index, prediction_index).
@@ -206,14 +259,16 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         # Use the Hungarian algorithm to find the optimal assignments
         detection_indices, prediction_indices = linear_sum_assignment(cost_matrix)
 
-        # Filter assignments based on cost threshold
+        thresholds = self._resolve_thresholds(cost_threshold, num_predictions)
+
+        # Filter assignments based on each prediction's own cost threshold
         assignments = []
         for det_idx, pred_idx in zip(detection_indices, prediction_indices):
-            if cost_matrix[det_idx][pred_idx] <= cost_threshold:
+            if cost_matrix[det_idx][pred_idx] <= thresholds[pred_idx]:
                 assignments.append((det_idx, pred_idx))
 
         return assignments
-    
+
     def assign_by_proximity(self, detections, predictions, cost_threshold=0.0):
         """
         Assigns detections to predicted tracks using association by proximity.
@@ -221,7 +276,10 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         Args:
             detections (list): List of detection coordinates (2D numpy array).
             predictions (list): List of predicted track coordinates (2D numpy array).
-            cost_threshold (float): Cost threshold to filter assignments.
+            cost_threshold (float | array-like): Cost threshold to filter
+                assignments. Either a single scalar applied to every
+                prediction, or a per-prediction array (indexed the same as
+                ``predictions``) so different tracks can have different gates.
 
         Returns:
             list: List of tuples representing assignments (detection_index, prediction_index).
@@ -240,6 +298,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         det_xy = np.asarray(detections, dtype=float)[:, 0:2]
         pred_xy = np.asarray(predictions, dtype=float)[:, 1:3]
         cost_matrix = cdist(det_xy, pred_xy)
+        thresholds = self._resolve_thresholds(cost_threshold, num_predictions)
 
         assignments = []
         unmatched_detections = list(range(num_detections))
@@ -253,12 +312,19 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             # Find the minimum value in the cost_matrix
             min_dist_idx = np.unravel_index(np.argmin(cost_matrix), cost_matrix.shape)
             min_dist = cost_matrix[min_dist_idx]
-
-            # If the minimum distance is greater than the threshold, stop the assignment process
-            if min_dist > cost_threshold:
-                break
-
             det_idx, pred_idx = min_dist_idx
+
+            # With per-prediction thresholds, the smallest remaining cost can
+            # still exceed *that* prediction's own gate while a costlier pair
+            # elsewhere is within a wider gate. So a failing pair only rules
+            # itself out (invalidate the cell and keep scanning) rather than
+            # ending the whole loop - unlike the old single-scalar version,
+            # where the global minimum failing the one shared threshold did
+            # mean nothing else could pass either.
+            if min_dist > thresholds[pred_idx]:
+                cost_matrix[det_idx, pred_idx] = np.inf
+                continue
+
             assignments.append((det_idx, pred_idx))
 
             # Remove the assigned detection and prediction from further consideration
@@ -364,110 +430,91 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         return video_frame_number_list, actual_frame_number_list, full_frame_number_list
     
 
+    def _predict_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool) -> tuple[float, float]:
+        kf = self.track_filters.get(insect_num)
+        if kf is None:
+            kf = KalmanFilter(
+                initial_state=np.array([x0, y0, vx, vy], dtype=float),
+                initial_covariance=np.eye(4) * self.kalman_initial_covariance,
+                process_noise_covariance=self._kalman_process_noise,
+                observation_noise_covariance=self._kalman_observation_noise,
+            )
+            self.track_filters[insect_num] = kf
+        elif not is_missing:
+            # Correct the filter's own forward prediction with this frame's
+            # real detection. Skipped while missing so there is no
+            # measurement to correct with - the filter coasts on velocity
+            # alone and its covariance grows, reflecting genuine uncertainty.
+            kf.update(np.array([x0, y0], dtype=float), self._kalman_H)
+
+        kf.predict(self._kalman_F)
+        return float(kf.state[0]), float(kf.state[1])
+
+    def _predict_extended_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool) -> tuple[float, float]:
+        ekf = self.track_filters.get(insect_num)
+        if ekf is None:
+            ekf = ExtendedKalmanFilter(
+                initial_state=np.array([x0, y0, vx, vy], dtype=float),
+                initial_covariance=np.eye(4) * self.kalman_initial_covariance,
+                process_noise=self._ekf_process_noise,
+                observation_noise=self._ekf_observation_noise,
+            )
+            self.track_filters[insect_num] = ekf
+        elif not is_missing:
+            ekf.update(np.array([x0, y0], dtype=float))
+
+        ekf.predict(dt=1.0)
+        return float(ekf.state[0]), float(ekf.state[1])
+
+    def _prune_stale_tracks(self, current_ids: set) -> None:
+        """
+        Drop filter/velocity state for ids that did not appear in this call's
+        for_predictions. Safe because for_predictions always carries every
+        currently-tracked id (active + missing); once an id is saved/evicted
+        by the Recorder it simply stops appearing here.
+        """
+        for store in (self.track_filters, self.track_velocities):
+            for stale_id in [tid for tid in store if tid not in current_ids]:
+                del store[stale_id]
+
     def predict_next(self, for_predictions):
+        """
+        Predict each track's next position from its current/previous
+        position(s) in for_predictions: rows of
+        ``[id, x0, y0, x1, y1]`` or ``[id, x0, y0, x1, y1, is_missing]``.
+
+        When present, is_missing marks a row whose x0/y0 is a frozen
+        last-known position (the track has no detection this frame) rather
+        than a genuine new measurement; when absent it is inferred as
+        ``x0 == x1 and y0 == y1``, matching how Recorder.
+        get_insect_positions_for_predictions() has always encoded a missing
+        track. This distinction feeds both the persistent Kalman filters
+        (skip the correction step while missing) and track_velocities
+        (coast on the last real velocity instead of collapsing to zero).
+        """
         predicted = []
+        current_ids: set = set()
 
-        if self.prediction_method == 'Kalman':
+        for row in for_predictions:
+            insect_num = int(row[0])
+            x0, y0 = float(row[1]), float(row[2])
+            x1, y1 = float(row[3]), float(row[4])
+            is_missing = bool(row[5]) if len(row) > 5 else (x0 == x1 and y0 == y1)
+            current_ids.add(insect_num)
 
-            # Kalman filter setup parameters
-            initial_state = np.array([0, 0, 0, 0])  # Initial state: [x, y, vx, vy]
-            initial_covariance = np.eye(4) * 1000  # Initial covariance matrix
-            process_noise_covariance = np.eye(4) * 0.1  # Process noise covariance (increased for robustness)
-            observation_noise_covariance = np.eye(2) * 30  # Observation noise covariance (increased for robustness)
-            
-            # State transition matrix (constant velocity model)
-            F = np.array([[1, 0, 1, 0],
-                        [0, 1, 0, 1],
-                        [0, 0, 1, 0],
-                        [0, 0, 0, 1]])
-            
-            # Measurement matrix (to extract position from state)
-            H = np.array([[1, 0, 0, 0],
-                        [0, 1, 0, 0]])
-            
-            # Create a Kalman filter instance
-            kalman_filter = KalmanFilter(initial_state, initial_covariance, process_noise_covariance, observation_noise_covariance)
-            
-            for insect in for_predictions:
-                insect_num = insect[0]
-                x0, y0 = float(insect[1]), float(insect[2])  # Position at t-1
-                x1, y1 = float(insect[3]), float(insect[4])  # Position at t-2
-                
-                # Calculate initial velocity (assuming constant velocity model)
-                vx = x0 - x1
-                vy = y0 - y1
-                
-                # Set initial state for the Kalman filter
-                kalman_filter.state = np.array([x0, y0, vx, vy])
-                
-                # Predict next state using Kalman filter (1 time step prediction)
-                kalman_filter.predict(F)
-                
-                # Get predicted position from the updated state estimate
-                predicted_x, predicted_y = kalman_filter.state[0], kalman_filter.state[1]
-                
-                # Append predicted result to output list
-                predicted.append([insect_num, predicted_x, predicted_y])
-        
+            if not is_missing:
+                self.track_velocities[insect_num] = (x0 - x1, y0 - y1)
+            vx, vy = self.track_velocities.get(insect_num, (0.0, 0.0))
 
-        elif self.prediction_method == 'ExtendedKalman':
-            
-            # Extended Kalman filter setup parameters
-            initial_state = np.array([0, 0, 0, 0])  # Initial state: [x, y, vx, vy]
-            initial_covariance = np.eye(4) * 1000  # Initial covariance matrix
-            process_noise = np.eye(4) * 0.01  # Process noise covariance
-            
-            # Increase process noise for velocity to adapt to changes
-            process_noise[2, 2] = 0.1  # Variance of velocity in x-direction
-            process_noise[3, 3] = 0.1  # Variance of velocity in y-direction
-            
-            observation_noise = np.eye(2) * 0.1  # Observation noise covariance
-            
-            # Create an Extended Kalman filter instance
-            ekf = ExtendedKalmanFilter(initial_state, initial_covariance, process_noise, observation_noise)
-            
-            for insect in for_predictions:
-                insect_num = insect[0]
-                x0, y0 = float(insect[1]), float(insect[2])  # Position at t-1
-                x1, y1 = float(insect[3]), float(insect[4])  # Position at t-2
-                
-                # Calculate initial velocity (assuming constant velocity model)
-                vx = x0 - x1
-                vy = y0 - y1
-                
-                # Set initial state for the Extended Kalman filter [x, y, vx, vy]
-                ekf.state = np.array([x0, y0, vx, vy])
-                
-                # Time step (assuming constant time interval between measurements)
-                dt = 1.0  # Adjust this based on the time interval between measurements
-                
-                # Predict next state using Extended Kalman filter
-                ekf.predict(dt)
-                
-                # Get predicted position from the updated state estimate
-                predicted_x, predicted_y = ekf.state[0], ekf.state[1]
-                
-                # Append predicted result to output list
-                predicted.append([insect_num, predicted_x, predicted_y])
+            if self.prediction_method == 'Kalman':
+                predicted_x, predicted_y = self._predict_kalman(insect_num, x0, y0, vx, vy, is_missing)
+            elif self.prediction_method == 'ExtendedKalman':
+                predicted_x, predicted_y = self._predict_extended_kalman(insect_num, x0, y0, vx, vy, is_missing)
+            else:
+                # Constant-velocity extrapolation: x0 + (x0 - x1).
+                predicted_x, predicted_y = 2 * x0 - x1, 2 * y0 - y1
 
-        else:
+            predicted.append([insect_num, predicted_x, predicted_y])
 
-            for _insect in for_predictions:
-                _insect_num = _insect[0]
-                _x0 = float(_insect[1])
-                _y0 = float(_insect[2])
-                _x1 = float(_insect[3])
-                _y1 = float(_insect[4])
-                
-                    
-                Dk1 = np.transpose([_x0, _y0])
-                Dk2 = np.transpose([_x1, _y1])
-                A = [[2,0,-1,0],  [0,2,0,-1]]
-                Dkc = np.concatenate((Dk1,Dk2))
-                
-        #         print(Dk1,Dk2,Dkc)
-                Pk = np.dot(A,Dkc.T)
-                
-                predicted.append([_insect_num, Pk[0], Pk[1]])
-
+        self._prune_stale_tracks(current_ids)
         return predicted

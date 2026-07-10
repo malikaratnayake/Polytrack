@@ -1,0 +1,222 @@
+# Polytrack default configuration template.
+#
+# This is the config main.py loads when no --config argument is given. The
+# paths below are placeholders and will NOT run as-is - main.py validates
+# them on startup and will stop with a clear error listing exactly what to
+# fix (missing model files, a missing source directory, etc.) rather than
+# crashing deep inside a YOLO/cv2 call.
+#
+# To use: copy this file (or one of config/custom/*.yaml) and point the
+# paths below at your own videos and trained models, or pass a custom file
+# with: python main.py --config /path/to/your_config.yaml
+
+# Directories for Input and Output Data
+directories:
+  source: "REPLACE_WITH_INPUT_VIDEO_OR_DIRECTORY"   # Path to a video file, or a directory of videos.
+  output: "REPLACE_WITH_OUTPUT_DIRECTORY"            # Path to write processed output.
+
+# Configuration for Input Video Properties
+source:
+  compressed_video: False              # Indicates if the input video is compressed (see EcoMotionZip).
+  compression_info: ""                 # Filepath to the compression sidecar CSV, if compressed_video is True.
+  skip_frames: False                   # Skip and only process odd frames (deinterlaced videos).
+  device: "auto"                       # "auto" or explicit device string (e.g., "cuda:0", "cpu").
+
+# Configuration for Output Video Properties
+output:
+  resolution:                          # Resolution of the output video in pixels as [width, height].
+    - 1920
+    - 1080
+  codec: "mp4v"                        # Codec used for the output video.
+  show: False                          # Display the video output during processing.
+  save: True                           # Save the annotated video output to a file.
+  compressed_time_as_filename: False   # Use compressed-video time as filenames for insect detections.
+  save_insect_snapshots: True          # Save per-insect snapshot images for manual verification.
+  log_level: "INFO"                    # Console/file logging level (DEBUG, INFO, WARNING, ERROR).
+
+# Insect Tracking Configuration
+insect_tracking:
+  labels:
+    - "insect"                         # Human-readable labels for tracked insect classes.
+
+  classes:                             # Class IDs corresponding to tracked insect classes.
+    - 0
+
+  prediction_method:                   # Algorithm for predicting insect movement.
+    - "ConstantVelocity"
+    # - "Kalman"
+    # - "ExtendedKalman"
+
+  # Optional Kalman/EKF filter tuning (only used when prediction_method
+  # above is Kalman or ExtendedKalman). Left at built-in defaults if unset.
+  # kalman_initial_covariance: 1000.0    # Starting position uncertainty for a new filter.
+  # kalman_process_noise: 0.1            # How much the filter trusts its own motion model.
+  # kalman_observation_noise: 30.0       # How much the filter trusts each new detection.
+
+  assignment_method:                   # Algorithm for assigning detections to tracks.
+    - "HungarianMethod"
+    # - "ABP"
+
+  detectors:                           # Insect detection methods to run.
+    - dl_detection
+    - fgbg_detection
+    # - secondary_verification
+
+  detection_interval: 300              # Frames between re-evaluating insect positions.
+  min_blob_area: 5                     # Minimum area (px) for a detected insect blob.
+  max_blob_area: 8000                  # Maximum area (px) for a detected insect blob.
+  insect_boundary_extension: 2.5       # Scale factor to extend the boundary around detected insects.
+  iou_threshold: 0                     # IoU threshold for validating insect detections.
+  max_occlusions: 60                   # Max frames an insect can be occluded and still be tracked.
+  max_occlusions_on_flower: 150        # Max frames an insect can be occluded while on a flower.
+  missing_jump_scale: 1.5              # Multiplier for relaxed association on missing tracks.
+  new_track_distance_thresh: 5         # Suppress new tracks within this distance of an existing one.
+  jump_distance:                       # Base association distance (px) between frames; widened per-track
+    - 50                               # by the speed-adaptive gate below. Max jump with AI (DL) detection.
+    - 50                               # Max jump with foreground (FGBG) detection.
+
+  # Speed-adaptive association gate: jump_distance above is only the floor.
+  # Each track's own gate widens with its recent speed and how long it has
+  # been missing, capped at gate_max_multiplier x jump_distance.
+  gate_speed_multiplier: 2.0           # Gate growth per px/frame of a track's last-known speed.
+  gate_missing_growth_px: 5.0          # Gate growth per consecutive missing frame.
+  gate_missing_growth_cap_frames: 10   # Missing-frame count stops adding to the gate beyond this.
+  gate_max_multiplier: 3.0             # Hard ceiling on the adaptive gate, as a multiple of jump_distance.
+
+  # New-track persistence gate: a "new insect" detection must be re-seen
+  # this many times (matched by proximity) before it becomes a real track,
+  # instead of graduating on the first sighting - the main defense against
+  # a single-frame wind-blown leaf/shadow starting a spurious track.
+  new_track_min_hits_dl: 1             # Hits required for a DL-sourced candidate (already model-confidence-gated).
+  new_track_min_hits_fgbg: 2           # Hits required for an FGBG-only candidate.
+  new_track_activity_hit_growth: 3.0   # Extra hits required per unit of scene_activity_scale above calm.
+  new_track_pending_expiry_frames: 5   # Drop a pending candidate not re-matched within this many frames.
+  # new_track_pending_match_distance: 5  # Optional: distance (px) to match a new detection to a pending
+                                        # candidate. Defaults to new_track_distance_thresh if unset.
+  min_track_length: 10                 # Minimum frames a track must span to be saved.
+  record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
+
+  # Optional: score every saved track with TRAIT, a trajectory-shape
+  # insect/not-insect classifier (see src/trait_classifier.py). Purely
+  # informational - writes trait_score/trait_label to verification_Info.csv
+  # and never affects which tracks are kept. TRAIT was trained on a
+  # different camera-trap dataset, so validate its scores against this
+  # deployment's own verified tracks before relying on them.
+  trait:
+    enabled: False
+    threshold: 0.53                    # Score >= threshold => "insect". Matches TRAIT's own tuned threshold.
+    # model_path: "models/trait/xgboost_prauc.ubj"  # Defaults to the bundled model if unset.
+  compressed_video_time_jump: 100      # Time jump after which edge insects are re-evaluated (compressed video).
+  edge_analysis:
+    edge_pixels: 40                    # Pixels from the frame edge considered a border case.
+    max_edge_occlusions: 32            # Max occlusion frames near the frame edge.
+    continious_analysis: False         # Enable continuous analysis of edge insects.
+    compressed_video_time_jump: 100
+
+  detector_properties:
+    dl_detection:
+      model: "REPLACE_WITH_INSECT_MODEL_PATH.pt"    # Path to the primary YOLO insect-detection model.
+      detection_confidence:
+        - 0.2                                       # Minimum confidence per tracked class.
+      detection_confidence_floor:
+        - 0.05                                      # Inference floor; below this, detections are discarded.
+      use_fp16: False                                # Use FP16 inference on CUDA-capable GPUs.
+      iou_threshold: 0
+      image_size:
+        - 1024
+        - 1024
+
+    secondary_verification:
+      model: ""                                      # Path to the secondary verification model (optional).
+      detection_confidence:
+        - 0.5
+      black_pixel_threshold: 0.5
+      image_size:
+        - 640
+        - 640
+
+    fgbg_detection:
+      model:
+        - "MOG2"                                     # "MOG2" or "FrameDifference".
+      downscale_factor: 1
+      dilate_kernel_size: 4
+      movement_threshold: 80
+      warmup_frames: 5
+      show: False
+      clean_detections: False
+      clean_distance_thresh: 3.0
+      clean_area_ratio_thresh: 0.25
+      max_fgbg_candidates: 500         # Above this candidate count, thin gracefully (see below) rather
+                                        # than discarding every FGBG detection for the frame.
+
+      # Scene-activity estimate (free - reuses the foreground mask already
+      # computed): tracks a self-adapting baseline of "normal" motion for
+      # this video, so ambient sway/wind that's typical for the scene
+      # doesn't perpetually look anomalous. Feeds both same-frame blob-area
+      # escalation and the new-track persistence gate above.
+      activity_ema_alpha: 0.05         # Baseline adaptation rate (lower = slower-moving baseline).
+      activity_gain: 40.0              # Converts activity-above-baseline into a gate/hit-count multiplier.
+      activity_scale_cap: 4.0          # Ceiling on the activity scale factor.
+      candidate_thin_growth: 1.5       # Per-step area-threshold growth when thinning excess candidates.
+      candidate_thin_max_steps: 5      # Max thinning steps before falling back to keep-largest-N.
+
+  spatial_filtering:
+    use_include_zone: False
+    include_zone_coord: [0, 0, 0, 0]
+    use_exclude_zone: False
+    exclude_zone_coord: [0, 0, 0, 0]
+
+# Flower Tracking Configuration
+flower_tracking:
+  track: False                                       # Enable/disable flower tracking.
+  position_source: "detection"                       # "detection" (YOLO model) or "annotation" (manual YOLO .txt files).
+  annotation_directory: ""                            # Directory of YOLO-format .txt annotations (position_source: annotation).
+  output_shape: "Circle"                              # "Circle" or "Box" for flower area shading.
+  show_border_extension: True
+  mark_insects_on_flower: True
+  labels:
+    - "flower"
+  classes:
+    - 0
+  detection_interval: 4000
+  border_extension: 2.5
+  prediction_method: "ConstantVelocity"
+
+  # Flower position/radius smoothing: a flower can drift meaningfully
+  # between re-detection cycles (wind, solar tracking over a day), but a
+  # single detection's box can also jitter frame-to-frame. A time-adaptive
+  # EMA (half-life in seconds, converted via fps) is used instead of the
+  # raw last detection for visit detection, the video overlay, and the
+  # exported flower_positions.csv: a short gap since the last update barely
+  # moves the smoothed position (damping jitter); a long gap lets the new
+  # detection dominate (real drift is trusted).
+  flower_smoothing_half_life_seconds: 60.0
+
+  # Association gate between a raw detection and an existing flower
+  # prediction at re-detection time: max(match_distance, match_radius_scale
+  # x that flower's last-known radius). Replaces a previously hardcoded
+  # 10px constant that was too tight for realistic drift between
+  # infrequent re-detection cycles - a flower that drifted further than
+  # that was silently treated as a brand new flower (doubling the count and
+  # splitting its visits across two ids).
+  match_distance: 40.0                                # Floor gate (px) for a flower with no recorded radius yet.
+  match_radius_scale: 2.0                             # Gate grows with the flower's own last-known radius.
+
+  # Visit dwell-time + hysteresis: a visit is only confirmed once an insect
+  # has been inside a flower's radius for this many consecutive seconds
+  # (kills a single jittery/interpolated frame that happens to land inside
+  # a radius); once confirmed, a brief excursion outside the radius doesn't
+  # immediately end the visit (bridges boundary jitter instead of
+  # fragmenting one real visit into several). Set both to 0 to reproduce
+  # the old single-frame point-in-circle behaviour.
+  visit_dwell_open_seconds: 0.3
+  visit_dwell_close_seconds: 0.5
+
+  detector_properties:
+    model: "REPLACE_WITH_FLOWER_MODEL_PATH.pt"        # Path to the flower-detection model (used when track: True).
+    detection_confidence: 0.1
+    use_fp16: False
+    image_size:
+      - 1024
+      - 1024
+    iou_threshold: 0.95

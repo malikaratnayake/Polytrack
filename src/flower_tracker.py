@@ -22,10 +22,11 @@ import logging
 
 LOGGER = logging.getLogger()
 
-# Maximum pixel distance between a flower detection and its nearest prediction
-# before the detection is treated as a new flower rather than an existing one.
-# This is kept as a module-level constant so it is easy to locate; it may be
-# made configurable via the YAML config in a future version.
+# Fallback match distance (px) used only until a flower has its own
+# last-known radius on record (see FlowerTracker._build_flower_gate_vector).
+# Flowers can drift meaningfully between infrequent re-detection cycles
+# (wind, solar tracking over a day), so the real gate is now
+# radius-scaled and configurable rather than this fixed value.
 _FLOWER_MATCH_DISTANCE_PX: int = 10
 
 
@@ -287,11 +288,20 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
                              annotation_file = annotation_file)
 
         self.flower_predictions = []
-        
+
+        # Per-flower last-known radius, used to scale the association gate
+        # (see _build_flower_gate_vector) - a bigger flower can tolerate
+        # more apparent drift between re-detections before ambiguity with a
+        # neighbouring flower becomes a concern. Populated as flowers are
+        # associated; a brand-new flower (no radius on record yet) falls
+        # back to match_distance alone.
+        self.last_known_radius: dict[int, float] = {}
+        self.flower_match_distance = getattr(config, "match_distance", float(_FLOWER_MATCH_DISTANCE_PX) * 4)
+        self.flower_match_radius_scale = getattr(config, "match_radius_scale", 2.0)
 
         return None
-    
-    def run_flower_tracker(self, 
+
+    def run_flower_tracker(self,
                     frame: np.ndarray,
                     flower_predictions: np.ndarray) -> np.ndarray:
         
@@ -304,14 +314,35 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
         return associated_flower_detections, missing_flowers, new_flower_detections
 
              
+    def _build_flower_gate_vector(self, predictions: np.ndarray) -> np.ndarray:
+        """
+        Per-flower association gate: max(flower_match_distance,
+        flower_match_radius_scale x last-known radius). A flower with no
+        recorded radius yet (brand new) falls back to flower_match_distance
+        alone.
+        """
+        if len(predictions) == 0:
+            return np.zeros(0)
+        # Defensive: TrackingMethods.predict_next() returns a plain Python
+        # list (not an ndarray), and main.py seeds flower_predictions as []
+        # before the first detection cycle - both reach here as a list.
+        predictions = np.asarray(predictions, dtype=float)
+        gates = np.empty(len(predictions))
+        for i in range(len(predictions)):
+            flower_id = int(predictions[i, 0])
+            radius = self.last_known_radius.get(flower_id, 0.0)
+            gates[i] = max(self.flower_match_distance, self.flower_match_radius_scale * radius)
+        return gates
+
     def process_flower_detections(self,
                             detections: np.array,
                             predictions: np.array) -> tuple:
         """
         Associate raw flower detections with existing predictions.
 
-        Detections within ``_FLOWER_MATCH_DISTANCE_PX`` pixels of a prediction
-        are considered matches; the rest are treated as new flowers.
+        Each prediction gets its own gate (see _build_flower_gate_vector) -
+        a detection within that flower's gate is treated as a match; the
+        rest are treated as new flowers.
 
         Args:
             detections:  Shape (N, 5) – [cx, cy, radius, class, confidence].
@@ -320,24 +351,31 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
         Returns:
             (associated_flower_detections, missing_flowers, new_flower_detections)
         """
-        max_interframe_travel_distance = _FLOWER_MATCH_DISTANCE_PX
+        # predict_next() returns a plain Python list (see TrackingMethods),
+        # and flower_predictions starts as [] in main.py before the first
+        # detection cycle - normalize once here so every array-style access
+        # below (and in _build_flower_gate_vector) is safe either way.
+        predictions = np.asarray(predictions, dtype=float) if not isinstance(predictions, np.ndarray) else predictions
+
         unassociated_array_length = 5
 
-              
         missing_flowers = []
         new_flower_detections = np.zeros(shape=(0,unassociated_array_length))
         associated_flower_detections = np.zeros(shape=(0,6))
-    
-        assignments = self.Hungarian_method(detections, predictions, cost_threshold=max_interframe_travel_distance)
+
+        gate_vector = self._build_flower_gate_vector(predictions)
+        assignments = self.hungarian_assignment(detections=detections, predictions=predictions, cost_threshold=gate_vector)
         assigned_det_indices = [a[0] for a in assignments]
         assigned_pred_indices = [a[1] for a in assignments]
 
         for det_idx, pred_idx in assignments:
             _center_x, _center_y, _radius, _species, _confidence = self.decode_detections(detections, det_idx)
+            flower_id = int(predictions[pred_idx][0])
             associated_flower_detections = np.vstack([
                 associated_flower_detections,
-                (int(predictions[pred_idx][0]), _center_x, _center_y, _radius, _species, _confidence),
+                (flower_id, _center_x, _center_y, _radius, _species, _confidence),
             ])
+            self.last_known_radius[flower_id] = _radius
 
         if len(detections) > 0:
             unassociated_indices = np.setdiff1d(np.arange(len(detections)), assigned_det_indices)
@@ -351,8 +389,8 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
 
 
         return associated_flower_detections, missing_flowers, new_flower_detections
-    
-    def decode_detections(self, 
+
+    def decode_detections(self,
                           detections: np.ndarray, 
                           flower_num: int):
         

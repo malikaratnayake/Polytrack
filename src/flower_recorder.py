@@ -41,8 +41,9 @@ class FlowerRecorder():
     def __init__(self,
                     config: dict,
                     directory_config: dict,
-                    video_resolution: tuple[int, int] | None = None) -> None:
-        
+                    video_resolution: tuple[int, int] | None = None,
+                    framerate: float | None = None) -> None:
+
         self.flower_tracks = []
 
         self.output_directory = directory_config.output
@@ -58,6 +59,37 @@ class FlowerRecorder():
             self.frame_width, self.frame_height = video_resolution
         self.last_union_area = None
         self.last_union_ratio = None
+
+        # Flowers can drift meaningfully between re-detection cycles (wind,
+        # solar tracking over a day) but a single detection's box can also
+        # jitter frame-to-frame (partial occlusion by an insect, lighting).
+        # flower_smoothed holds the EMA-smoothed (x, y, radius) actually
+        # used for visit detection and display; flower_tracks keeps the raw
+        # per-detection history for diagnostics/export as before.
+        # alpha adapts to the elapsed time since a flower's last update via
+        # a half-life: short gaps barely move the smoothed position (damps
+        # jitter); long gaps let the new observation dominate (real drift
+        # is trusted), so the same setting works regardless of how often
+        # flower detection actually runs (detection_interval).
+        self.flower_smoothed: dict[int, dict] = {}
+        self.fps = float(framerate) if framerate else 30.0
+        self.flower_smoothing_half_life_seconds = getattr(config, "flower_smoothing_half_life_seconds", 60.0)
+
+        # Visit dwell-time + hysteresis state machine, keyed by insect id.
+        # open_threshold: consecutive in-radius frames required before a
+        # visit is confirmed (and the frames already spent building that
+        # streak are backfilled) - kills single-frame jitter/interpolation
+        # false positives. close_threshold: consecutive out-of-radius
+        # frames required before an ongoing visit is considered over -
+        # bridges brief boundary jitter instead of fragmenting one real
+        # visit into several. Both configured in seconds (fps-normalized)
+        # so the same defaults are meaningful across species/framerates;
+        # either can be set to 0 to reproduce the old single-frame behaviour.
+        self.visit_state: dict[int, dict] = {}
+        dwell_open_seconds = getattr(config, "visit_dwell_open_seconds", 0.3)
+        dwell_close_seconds = getattr(config, "visit_dwell_close_seconds", 0.5)
+        self.visit_open_threshold_frames = max(1, round(dwell_open_seconds * self.fps))
+        self.visit_close_threshold_frames = max(1, round(dwell_close_seconds * self.fps))
 
         return None
     
@@ -179,9 +211,13 @@ class FlowerRecorder():
             return np.empty((0, 4), dtype=float)
         boxes = []
         for flower in self.flower_tracks:
-            cx = float(flower[2][-1][1])
-            cy = float(flower[2][-1][2])
-            radius = float(flower[2][-1][3])
+            smoothed = self.flower_smoothed.get(flower[0])
+            if smoothed is not None:
+                cx, cy, radius = smoothed["x"], smoothed["y"], smoothed["radius"]
+            else:
+                cx = float(flower[2][-1][1])
+                cy = float(flower[2][-1][2])
+                radius = float(flower[2][-1][3])
             if use_padding:
                 radius = radius * float(self.flower_border)
             x1 = cx - radius
@@ -207,64 +243,173 @@ class FlowerRecorder():
         self.last_union_ratio = ratio
     
     def get_last_recorded_flower_positions(self):
-
+        """
+        Returns [flower_id, cx, cy, radius] per flower, using the
+        EMA-smoothed position/radius (not the raw last detection) - this is
+        what drives visit detection and the video overlay, so a single
+        jittery detection can't move a flower's effective position outright.
+        """
         last_recorded_flowers = []
 
         for flower in self.flower_tracks:
-            last_recorded_flowers.append([flower[0], flower[2][-1][1], flower[2][-1][2], flower[2][-1][3]])
-    
+            flower_id = flower[0]
+            smoothed = self.flower_smoothed.get(flower_id)
+            if smoothed is not None:
+                last_recorded_flowers.append([flower_id, smoothed["x"], smoothed["y"], smoothed["radius"]])
+            else:
+                # Defensive fallback; every flower gets a smoothed entry the
+                # moment it's first recorded, so this should not trigger.
+                last_recorded_flowers.append([flower_id, flower[2][-1][1], flower[2][-1][2], flower[2][-1][3]])
+
         return last_recorded_flowers
     
-    def monitor_flower_visits(self,
-                            insect_positions: np.ndarray) -> np.ndarray:
-        
-        insect_flower_visits = np.zeros(shape=(0,2))
-        
-        if len(self.last_recorded_flower_positions) > 0:
-            for insect in insect_positions:
-                x0, y0 = int(insect[1]), int(insect[2])
-                for flower in self.last_recorded_flower_positions:
-                    cx, cy, radius = int(flower[1]), int(flower[2]), int(flower[3])
-                    if self.is_point_inside_circle(x0, y0, cx, cy, radius, self.flower_border):
-                        insect_flower_visits = np.vstack([insect_flower_visits, [insect[0], flower[0]]])
+    def _flower_at_position(self, x0: float, y0: float) -> int | None:
+        """
+        Which flower (if any) contains (x0, y0), using the smoothed
+        positions. If radii overlap, returns the flower whose center is
+        nearest rather than whichever happened to be checked first.
+        """
+        best_id = None
+        best_dist = None
+        for flower in self.last_recorded_flower_positions:
+            cx, cy, radius = flower[1], flower[2], flower[3]
+            if self.is_point_inside_circle(x0, y0, cx, cy, radius, self.flower_border):
+                dist = math.hypot(x0 - cx, y0 - cy)
+                if best_dist is None or dist < best_dist:
+                    best_id, best_dist = int(flower[0]), dist
+        return best_id
 
-        return insect_flower_visits
-    
+    def _new_visit_state(self) -> dict:
+        return {"status": "idle", "candidate_flower": None, "pending_records": [], "out_run": 0}
 
-    def record_flower_visitations(self,
-                                insect_flower_visits: np.ndarray,
-                                mapped_frame_num: int,
-                                insect_tracks: list) -> None:
-        
-        for visit in insect_flower_visits:
-            insect_num = int(visit[0])
-            flower_num = int(visit[1])
+    def _confirm_open(self, state: dict) -> None:
+        for ref in state["pending_records"]:
+            ref[3] = state["candidate_flower"]
+        state["status"] = "visiting"
+        state["out_run"] = 0
+        state["pending_records"] = []
 
-            # Locate the insect track.
+    def _reset_to_idle(self, state: dict) -> None:
+        state["status"] = "idle"
+        state["candidate_flower"] = None
+        state["pending_records"] = []
+        state["out_run"] = 0
+
+    def _advance_visit_state(self, state: dict, current_flower: int | None, record_ref: list) -> None:
+        """
+        Dwell-time + hysteresis state machine for one insect, one frame.
+
+        A visit only gets tagged onto insect_tracks once the insect has
+        been inside a flower's radius for visit_open_threshold_frames
+        consecutive frames (kills a single jittery/interpolated frame that
+        happens to land inside a radius), and record_ref for each of those
+        already-elapsed frames is backfilled in one shot the moment the
+        streak is confirmed - the visit's recorded start time is accurate,
+        not delayed by the confirmation window. Once visiting, a brief
+        excursion outside the radius doesn't immediately end the visit
+        (visit_close_threshold_frames of hysteresis) so boundary jitter
+        doesn't fragment one real visit into several; if the insect really
+        has left, the bridged frames are retroactively un-tagged.
+
+        record_ref is the *actual* per-frame record list already appended
+        to insect_tracks this frame (captured by direct reference, not a
+        frame-number lookup), so backfilling/un-tagging is an O(1)
+        mutation regardless of how far back it reaches.
+        """
+        if state["status"] == "idle":
+            if current_flower is not None:
+                state["status"] = "opening"
+                state["candidate_flower"] = current_flower
+                state["pending_records"] = [record_ref]
+                if len(state["pending_records"]) >= self.visit_open_threshold_frames:
+                    self._confirm_open(state)
+            return
+
+        if state["status"] == "opening":
+            if current_flower == state["candidate_flower"]:
+                state["pending_records"].append(record_ref)
+                if len(state["pending_records"]) >= self.visit_open_threshold_frames:
+                    self._confirm_open(state)
+            elif current_flower is not None:
+                # Passed near a different flower before confirming the first.
+                state["candidate_flower"] = current_flower
+                state["pending_records"] = [record_ref]
+                if self.visit_open_threshold_frames <= 1:
+                    self._confirm_open(state)
+            else:
+                # Streak broken before reaching the threshold - the
+                # jitter/interpolation false-positive this gate exists to kill.
+                self._reset_to_idle(state)
+            return
+
+        # state["status"] == "visiting"
+        if current_flower == state["candidate_flower"]:
+            record_ref[3] = state["candidate_flower"]
+            state["out_run"] = 0
+            state["pending_records"] = []
+            return
+
+        state["out_run"] += 1
+        if state["out_run"] < self.visit_close_threshold_frames:
+            # Hysteresis: bridge the gap, tentatively still part of the visit.
+            record_ref[3] = state["candidate_flower"]
+            state["pending_records"].append(record_ref)
+            return
+
+        # Genuinely ended: un-tag the bridged frames that turned out not to
+        # be part of a continued visit, including this one.
+        for ref in state["pending_records"]:
+            ref[3] = None
+        record_ref[3] = None
+        self._reset_to_idle(state)
+
+        # The insect may have moved straight to a different flower.
+        if current_flower is not None:
+            state["status"] = "opening"
+            state["candidate_flower"] = current_flower
+            state["pending_records"] = [record_ref]
+            if self.visit_open_threshold_frames <= 1:
+                self._confirm_open(state)
+
+    def update_flower_visits(self,
+                             insect_positions: np.ndarray,
+                             mapped_frame_num: int,
+                             insect_tracks: list) -> None:
+        """
+        Per-frame flower-visit update for every actively-tracked insect:
+        determine whether it's currently inside a flower's radius, then
+        advance that insect's dwell-time/hysteresis state machine. Replaces
+        the old monitor_flower_visits()+record_flower_visitations() pair,
+        which tagged (or untagged) a track's flower field from a single
+        frame's point-in-circle test with no temporal requirement at all.
+        """
+        for insect in insect_positions:
+            insect_num = int(insect[0])
+            x0, y0 = float(insect[1]), float(insect[2])
+
             insect_position = next(
                 (i for i, rec in enumerate(insect_tracks) if rec[0] == insect_num), None
             )
             if insect_position is None:
-                LOGGER.warning(f"record_flower_visitations: insect {insect_num} not found.")
+                LOGGER.warning(f"update_flower_visits: insect {insect_num} not found.")
                 continue
 
             insect_track_record = insect_tracks[insect_position][3]
-
-            # Locate the frame record within that track.
-            associated_detection_position = next(
-                (i for i, rec in enumerate(insect_track_record) if rec[0] == mapped_frame_num), None
+            record_ref = next(
+                (rec for rec in reversed(insect_track_record) if rec[0] == mapped_frame_num), None
             )
-            if associated_detection_position is None:
+            if record_ref is None:
                 LOGGER.warning(
-                    f"record_flower_visitations: frame {mapped_frame_num} not found "
+                    f"update_flower_visits: frame {mapped_frame_num} not found "
                     f"in track for insect {insect_num}."
                 )
                 continue
 
-            insect_tracks[insect_position][3][associated_detection_position][3] = flower_num
+            current_flower = self._flower_at_position(x0, y0) if self.last_recorded_flower_positions else None
+            state = self.visit_state.setdefault(insect_num, self._new_visit_state())
+            self._advance_visit_state(state, current_flower, record_ref)
 
         return None
-                        
 
     def is_point_inside_circle(self, x0, y0, cx, cy, r, d):
         distance_to_center = math.sqrt((x0 - cx)**2 + (y0 - cy)**2)
@@ -277,8 +422,8 @@ class FlowerRecorder():
             return False  # The point is outside the circle
     
 
-    def record_flower_detections(self, 
-                             mapped_frame_num: int, 
+    def record_flower_detections(self,
+                             mapped_frame_num: int,
                              associated_flower_detections: np.ndarray,
                              missing_flowers: np.ndarray,
                              new_flower_detections: np.ndarray) -> np.ndarray:
@@ -294,7 +439,8 @@ class FlowerRecorder():
                 continue  # flower was never initialised; skip gracefully
             flower_record = [mapped_frame_num, _cx, _cy, _radius]
             self.flower_tracks[flower_position][2].append(flower_record)
-            
+            self._update_smoothed_flower(_flower_num, _cx, _cy, _radius, mapped_frame_num)
+
         for detection in new_flower_detections:
 
             if len(self.flower_tracks) == 0:
@@ -310,9 +456,38 @@ class FlowerRecorder():
             flower_record_new = [_flower_num ,_species, [[mapped_frame_num, _cx, _cy, _radius]]]
             self.flower_tracks.append(flower_record_new)
             self.flowers_list.append(_flower_num)
-            
+            self._update_smoothed_flower(_flower_num, _cx, _cy, _radius, mapped_frame_num)
 
         return None
+
+    def _update_smoothed_flower(self, flower_id: int, raw_x: float, raw_y: float, raw_radius: float, mapped_frame_num: int) -> None:
+        """
+        Time-adaptive EMA: the smoothing weight given to a new detection
+        depends on how long it's been since the flower was last updated (a
+        half-life in seconds, converted via fps). A short gap barely moves
+        the smoothed position - damping single-detection jitter. A long
+        gap (this flower was just re-detected after being missed several
+        cycles, or detection_interval itself is large) lets the new
+        observation dominate, since that much elapsed time makes real
+        drift at least as likely as measurement noise.
+        """
+        existing = self.flower_smoothed.get(flower_id)
+        if existing is None:
+            self.flower_smoothed[flower_id] = {
+                "x": float(raw_x), "y": float(raw_y), "radius": float(raw_radius),
+                "last_update_frame": mapped_frame_num,
+            }
+            return
+
+        dt_frames = max(0, mapped_frame_num - existing["last_update_frame"])
+        dt_seconds = dt_frames / self.fps
+        half_life = max(1e-6, self.flower_smoothing_half_life_seconds)
+        alpha = min(1.0, max(0.0, 1.0 - 0.5 ** (dt_seconds / half_life)))
+
+        existing["x"] += alpha * (raw_x - existing["x"])
+        existing["y"] += alpha * (raw_y - existing["y"])
+        existing["radius"] += alpha * (raw_radius - existing["radius"])
+        existing["last_update_frame"] = mapped_frame_num
     
 
     def get_flower_positions_for_predictions(self, 
@@ -370,7 +545,15 @@ class FlowerRecorder():
         with open(flower_positions_filepath, 'w') as f:
             f.write('flower_num, species, cx, cy, radius\n')
             for flower in self.flower_tracks:
-                f.write(f"{flower[0]},{flower[1]},{flower[2][-1][1]},{flower[2][-1][2]},{flower[2][-1][3]}\n")
+                # Exported as the smoothed position (matches what visit
+                # detection and the video overlay use), not the raw last
+                # detection, so this file stays consistent with visit data.
+                smoothed = self.flower_smoothed.get(flower[0])
+                if smoothed is not None:
+                    cx, cy, radius = smoothed["x"], smoothed["y"], smoothed["radius"]
+                else:
+                    cx, cy, radius = flower[2][-1][1], flower[2][-1][2], flower[2][-1][3]
+                f.write(f"{flower[0]},{flower[1]},{cx},{cy},{radius}\n")
 
         LOGGER.info(f'Completed tracking flowers. Flower positions saved: {flower_positions_filepath}')
 

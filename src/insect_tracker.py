@@ -279,6 +279,31 @@ class FGBG_Detector(TrackingMethods):
         self.dilation_kernel = np.ones((downscaled_kernel_size, downscaled_kernel_size))
         self.fx = self.fy = 1 / self.downscale_factor
 
+        # Scene-activity estimate: reuses the foreground mask already built
+        # for blob detection (no extra frame differencing), so it's
+        # essentially free. activity_ema is a slow-moving baseline of "how
+        # much of the frame is normally moving" for THIS video/scene, so
+        # ambient sway that's simply typical here doesn't perpetually read
+        # as anomalous; only activity above that adapted baseline (a gust)
+        # drives escalation. activity_scale (>=1.0) is the single derived
+        # signal consumed both same-frame (blob-area escalation below) and
+        # by Recorder's new-track persistence gate (threaded out via
+        # InsectTracker.run_tracker's return value).
+        self.activity_ema: float | None = None
+        self.activity_ema_alpha: float = 0.05
+        self.activity_gain: float = 40.0
+        self.activity_scale_cap: float = 4.0
+        self.activity_scale: float = 1.0
+        self.last_activity_ratio: float = 0.0
+
+        # Graceful degradation for max_fgbg_candidates: escalate the area
+        # threshold on the already-computed candidate set (cheap, no
+        # recompute) instead of the old behaviour of discarding every FGBG
+        # detection for the frame - including any real insect - the moment
+        # the count exceeded the cap.
+        self._candidate_thin_growth: float = 1.5
+        self._candidate_thin_max_steps: int = 5
+
         return None
     
     def preprocess_frame(self, 
@@ -304,11 +329,11 @@ class FGBG_Detector(TrackingMethods):
     
     def detect_foreground_blobs(self,
                                 frame: np.ndarray) -> np.ndarray:
-        
+
         if self.fgbf_model != "MOG2" and self.prev_frame is None:
             self.prev_frame = frame
-        
-        # Compute pixel difference between consecutive frames 
+
+        # Compute pixel difference between consecutive frames
         if self.fgbf_model == "MOG2":
             diff_frame = self.mog2_model.apply(frame)
             self.warmup_count += 1
@@ -325,6 +350,8 @@ class FGBG_Detector(TrackingMethods):
 
         frame_mask = cv2.medianBlur(cv2.dilate(threshed_diff, kernel=self.dilation_kernel), 21) #31
 
+        self.activity_scale = self._update_activity_estimate(frame_mask)
+
         if self.show_fgbg_frame:
             cv2.imshow("Foreground Mask", frame_mask)
 
@@ -332,14 +359,38 @@ class FGBG_Detector(TrackingMethods):
             self.prev_frame = frame
 
         return frame_mask
-    
 
-    def process_foreground_blobs(self, 
+    def _update_activity_estimate(self, frame_mask: np.ndarray) -> float:
+        """
+        Fraction of pixels flagged foreground in the mask already computed
+        for blob detection - free to compute, no extra frame differencing.
+        Returns a >=1.0 scale factor: 1.0 in calm conditions, growing
+        (capped at activity_scale_cap) the further this frame's activity is
+        above the scene's own adapted baseline.
+        """
+        activity_ratio = float(np.count_nonzero(frame_mask)) / float(frame_mask.size)
+        self.last_activity_ratio = activity_ratio
+
+        if self.activity_ema is None:
+            self.activity_ema = activity_ratio
+            return 1.0
+
+        excess = max(0.0, activity_ratio - self.activity_ema)
+        self.activity_ema = (
+            self.activity_ema_alpha * activity_ratio + (1.0 - self.activity_ema_alpha) * self.activity_ema
+        )
+        return 1.0 + min(excess * self.activity_gain, self.activity_scale_cap - 1.0)
+
+    def process_foreground_blobs(self,
                                  contours: np.ndarray)-> np.ndarray:
-        
+
         # Accumulate into a Python list and build the array once. Repeated np.vstack
         # inside the loop reallocates the whole array on every blob (O(n^2)).
         _rows = []
+        # Same-frame, zero-lag wind response: raise the effective min-area
+        # bar when this frame is unusually active (see activity_scale),
+        # instead of only reacting a frame late.
+        scaled_min_area = self.min_blob_area * self.activity_scale
 
         for c in contours:
             cog_coord, _box_dims, _ = cv2.minAreaRect(c)
@@ -348,7 +399,7 @@ class FGBG_Detector(TrackingMethods):
 
             _area = _box_dims[0] * _box_dims[1]
 
-            if (_area > self.min_blob_area) and (_area<self.max_blob_area):
+            if (_area > scaled_min_area) and (_area<self.max_blob_area):
                 _rows.append(
                     (int(cog_coord[0]), int(cog_coord[1]), int(_area), 0, 0.0, float(_box_dims[0]), float(_box_dims[1]))
                 )
@@ -380,10 +431,46 @@ class FGBG_Detector(TrackingMethods):
         return detections
     
 
+    def _thin_excess_candidates(self, detections: np.ndarray) -> np.ndarray:
+        """
+        Bound worst-case FGBG candidate count without ever blacking out a
+        frame's detections outright. The old behaviour discarded EVERY
+        FGBG detection - including any real insect - the instant the count
+        exceeded max_fgbg_candidates, which is precisely the wrong response
+        during a wind gust (the moment real insects most need to still be
+        found). Escalates the area threshold on the already-computed set
+        first (cheap, no recompute); if that alone can't bring the count
+        under the cap, falls back to keeping the largest-area candidates
+        (real insects are more likely to survive than the smallest noise).
+        """
+        if len(detections) <= self.max_fgbg_candidates:
+            return detections
+
+        threshold = float(np.min(detections[:, 2]))
+        working = detections
+        for _ in range(self._candidate_thin_max_steps):
+            threshold *= self._candidate_thin_growth
+            narrowed = working[working[:, 2] > threshold]
+            if len(narrowed) == 0:
+                # This step's threshold overshot past every remaining
+                # candidate at once. Stop escalating (keep the last
+                # non-empty set) and let the keep-largest-N fallback below
+                # bring it under the cap, rather than returning nothing.
+                break
+            working = narrowed
+            if len(working) <= self.max_fgbg_candidates:
+                return working
+
+        if len(working) > self.max_fgbg_candidates:
+            order = np.argsort(working[:, 2])[::-1]
+            working = working[order[: self.max_fgbg_candidates]]
+
+        return working
+
     def run_fgbg_detector(self,
-                        frame: np.ndarray, 
+                        frame: np.ndarray,
                         nframe) -> np.ndarray:
-        
+
         # if self.compressed_video:
         preprocessed_frame = self.preprocess_frame(frame, nframe)
 
@@ -395,10 +482,12 @@ class FGBG_Detector(TrackingMethods):
 
         if self.max_fgbg_candidates is not None and self.max_fgbg_candidates > 0:
             if len(detections) > self.max_fgbg_candidates:
+                pre_thin_count = len(detections)
+                detections = self._thin_excess_candidates(detections)
                 LOGGER.debug(
-                    f"Skipping FGBG detections (candidate count {len(detections)} > {self.max_fgbg_candidates})"
+                    f"Thinned FGBG detections ({pre_thin_count} -> {len(detections)}, "
+                    f"cap {self.max_fgbg_candidates}, activity_scale {self.activity_scale:.2f})"
                 )
-                return np.zeros((0, 7))
 
         if self.compressed_video:
             detections = self.verify_detections(detections, frame)
@@ -439,9 +528,13 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             self.low_confidence_floor = getattr(dl_props, "low_confidence_floor", self.low_confidence_floor)
             self.fg_proximity_distance = getattr(dl_props, "fg_proximity_distance", self.fg_proximity_distance)
         
+        # Always defined so run_tracker() can safely report it regardless of
+        # whether FGBG (the only source of the underlying signal) is enabled.
+        self.activity_scale: float = 1.0
+
         if self.fgbg_detector is True:
             FGBG_Detector.__init__(self,
-                                    model = config.detector_properties.fgbg_detection.model,        
+                                    model = config.detector_properties.fgbg_detection.model,
                                     min_blob_area = config.min_blob_area,
                                     max_blob_area = config.max_blob_area,
                                     downscale_factor = config.detector_properties.fgbg_detection.downscale_factor,
@@ -455,6 +548,12 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                     show_fgbg_frame = config.detector_properties.fgbg_detection.show,
                                     max_fgbg_candidates = getattr(config.detector_properties.fgbg_detection, "max_fgbg_candidates", None),
                                     detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True))
+            wind_props = config.detector_properties.fgbg_detection
+            self.activity_ema_alpha = getattr(wind_props, "activity_ema_alpha", self.activity_ema_alpha)
+            self.activity_gain = getattr(wind_props, "activity_gain", self.activity_gain)
+            self.activity_scale_cap = getattr(wind_props, "activity_scale_cap", self.activity_scale_cap)
+            self._candidate_thin_growth = getattr(wind_props, "candidate_thin_growth", self._candidate_thin_growth)
+            self._candidate_thin_max_steps = getattr(wind_props, "candidate_thin_max_steps", self._candidate_thin_max_steps)
 
         self.predictions = []
         self.max_interframe_travel = config.jump_distance
@@ -476,6 +575,37 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.clean_area_ratio_thresh = getattr(fgbg_props, "clean_area_ratio_thresh", 0.25)
         self.missing_jump_scale = getattr(config, "missing_jump_scale", 1.5)
         self.associated_columns = 8
+
+        # Speed-adaptive association gate: jump_distance is a single fixed
+        # pixel budget, but a fast insect (or one close to the camera)
+        # legitimately moves further per frame than a slow/distant one of
+        # the same species. Rather than re-tuning jump_distance per video,
+        # the gate widens per-track using that track's own last-known speed
+        # (from TrackingMethods.track_velocities, updated every frame
+        # regardless of prediction_method) and how long it has been missing,
+        # then is capped so it can never grow large enough to steal a
+        # detection that plausibly belongs to a different, nearby track.
+        self.gate_speed_multiplier = getattr(config, "gate_speed_multiplier", 2.0)
+        self.gate_missing_growth_px = getattr(config, "gate_missing_growth_px", 5.0)
+        self.gate_missing_growth_cap_frames = getattr(config, "gate_missing_growth_cap_frames", 10)
+        self.gate_max_multiplier = getattr(config, "gate_max_multiplier", 3.0)
+        # Consecutive frames each track id has failed to associate at all
+        # (its own bookkeeping - deliberately independent of Recorder's
+        # missing_counts so InsectTracker stays self-contained).
+        self.consecutive_missing: dict[int, int] = {}
+
+        # Optional overrides for the persistent Kalman filter's tuning
+        # (only used when insect_tracking.prediction_method is Kalman).
+        # Left at TrackingMethods' defaults when not present in config.
+        kalman_initial_covariance = getattr(config, "kalman_initial_covariance", None)
+        if kalman_initial_covariance is not None:
+            self.kalman_initial_covariance = float(kalman_initial_covariance)
+        kalman_process_noise = getattr(config, "kalman_process_noise", None)
+        if kalman_process_noise is not None:
+            self._kalman_process_noise = np.eye(4) * float(kalman_process_noise)
+        kalman_observation_noise = getattr(config, "kalman_observation_noise", None)
+        if kalman_observation_noise is not None:
+            self._kalman_observation_noise = np.eye(2) * float(kalman_observation_noise)
 
         try:
             self.assignment_method = config.assignment_method[0]
@@ -659,6 +789,24 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         dl_ids = set(int(det[0]) for det in dl_associated_detections) if len(dl_associated_detections) > 0 else set()
         missing_insects_out = [mid for mid in base_missing if mid not in dl_ids]
 
+        # Bookkeeping for the speed-adaptive gate's missing-frame term
+        # (_build_gate_vector): count consecutive misses per id, reset on
+        # any real association, and drop ids the caller isn't tracking
+        # anymore (predictions reflects this frame's full active+missing
+        # id set - once Recorder saves/evicts a track it stops appearing).
+        if len(fgbg_associated_detections) > 0:
+            for det in fgbg_associated_detections:
+                self.consecutive_missing.pop(int(det[0]), None)
+        if len(dl_associated_detections) > 0:
+            for det in dl_associated_detections:
+                self.consecutive_missing.pop(int(det[0]), None)
+        for mid in missing_insects_out:
+            mid = int(mid)
+            self.consecutive_missing[mid] = self.consecutive_missing.get(mid, 0) + 1
+        current_prediction_ids = {int(p[0]) for p in self.predictions} if len(self.predictions) > 0 else set()
+        for stale_id in [tid for tid in self.consecutive_missing if tid not in current_prediction_ids]:
+            del self.consecutive_missing[stale_id]
+
         return (
             fgbg_associated_detections,
             dl_associated_detections,
@@ -666,6 +814,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             new_insects,
             new_insects_fgbg,
             low_conf_associated_detections,
+            self.activity_scale,
         )
     
 
@@ -696,6 +845,39 @@ class InsectTracker(DL_Detector, FGBG_Detector):
 
         return np.array(cleaned, dtype=float)
 
+    def _build_gate_vector(self, predictions: np.ndarray, base_gate: float) -> np.ndarray:
+        """
+        Per-prediction association gate, one entry per row of *predictions*
+        (same order). Never narrower than base_gate; widens with:
+
+          - the track's own last-known speed (self.track_velocities, kept
+            current by TrackingMethods.predict_next for every prediction
+            method - not just Kalman), so a fast insect isn't lost the
+            instant it outruns a fixed pixel threshold tuned for a typical
+            one; and
+          - consecutive missing frames (self.consecutive_missing), so
+            predicted-position uncertainty that accumulates during an
+            occlusion doesn't immediately fragment the track.
+
+        Capped at gate_max_multiplier x base_gate so a track that has been
+        missing a long time, or whose velocity estimate is noisy, can't
+        grow a gate wide enough to steal a detection that plausibly belongs
+        to a different, nearby track.
+        """
+        if len(predictions) == 0:
+            return np.zeros(0)
+
+        gates = np.empty(len(predictions))
+        ceiling = base_gate * self.gate_max_multiplier
+        for i in range(len(predictions)):
+            pred_id = int(predictions[i, 0])
+            vx, vy = self.track_velocities.get(pred_id, (0.0, 0.0))
+            speed = float(np.hypot(vx, vy))
+            missing_frames = min(self.consecutive_missing.get(pred_id, 0), self.gate_missing_growth_cap_frames)
+            gate = base_gate + self.gate_speed_multiplier * speed + self.gate_missing_growth_px * missing_frames
+            gates[i] = min(gate, ceiling)
+        return gates
+
     def relink_missing_tracks(self, unassociated_detections, missing_ids, predictions, relink_scale=1.5):
         unassociated_detections = np.asarray(unassociated_detections)
         predictions = np.asarray(predictions) if isinstance(predictions, list) else predictions
@@ -709,11 +891,15 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         if missing_predictions.size == 0:
             return np.zeros((0, self.associated_columns)), unassociated_detections, missing_ids
 
-        max_dist = self.max_interframe_travel[0] * relink_scale
+        # relink_scale relaxes the already-adaptive gate further, on top of
+        # the per-track speed/missing-frame widening - this stage is a
+        # deliberate second chance for tracks the primary association pass
+        # missed.
+        gate_vector = self._build_gate_vector(missing_predictions, self.max_interframe_travel[0]) * relink_scale
         assignments = self.assign_by_proximity(
             detections=unassociated_detections,
             predictions=missing_predictions,
-            cost_threshold=max_dist,
+            cost_threshold=gate_vector,
         )
 
         if not assignments:
@@ -742,7 +928,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                    predictions: np.ndarray,
                                    assigned_det_indices: np.ndarray,
                                    assigned_pred_indices: np.ndarray,
-                                   max_interframe_travel_distance: float,
+                                   gate_vector: np.ndarray,
                                    rescue_scale: float):
         detections = np.asarray(detections)
         predictions = np.asarray(predictions)
@@ -759,10 +945,10 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         if len(unassigned_det_indices) == 0 or len(missing_pred_indices) == 0:
             return []
 
-        rescue_threshold = max_interframe_travel_distance * rescue_scale
         candidates = []
         for pred_idx in missing_pred_indices:
             px, py = predictions[pred_idx, 1], predictions[pred_idx, 2]
+            rescue_threshold = float(gate_vector[pred_idx]) * rescue_scale
             for det_idx in unassigned_det_indices:
                 dx = detections[det_idx][0] - px
                 dy = detections[det_idx][1] - py
@@ -828,7 +1014,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # Determine which detection source to use
         use_dl = dl_detections is not None
         detections = dl_detections if use_dl else fg_detections
-        max_interframe_travel_distance = self.max_interframe_travel[0] if use_dl else self.max_interframe_travel[1]
+        base_gate = self.max_interframe_travel[0] if use_dl else self.max_interframe_travel[1]
 
         if len(detections) == 0 or len(predictions) == 0:
             return (
@@ -837,9 +1023,13 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 np.array(detections),
             )  # Ensure NumPy array
 
+        # Per-prediction gate: base_gate widened by each track's own recent
+        # speed and consecutive-missing count (see _build_gate_vector).
+        gate_vector = self._build_gate_vector(predictions, base_gate)
+
         # Assign detections to predictions using specified assignment method
         assign_func = self.assign_by_proximity if self.assignment_method == "ABP" else self.hungarian_assignment
-        assignments = assign_func(detections=detections, predictions=predictions, cost_threshold=max_interframe_travel_distance)
+        assignments = assign_func(detections=detections, predictions=predictions, cost_threshold=gate_vector)
 
         # Extract assigned indices
         assigned_det_indices, assigned_pred_indices = zip(*assignments) if assignments else ([], [])
@@ -853,7 +1043,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             predictions,
             assigned_det_indices,
             assigned_pred_indices,
-            max_interframe_travel_distance,
+            gate_vector,
             self.missing_jump_scale,
         )
         if rescues:
@@ -891,11 +1081,12 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 missing_debug.append({
                     "id": int(predictions[idx, 0]),
                     "min_dist": min_dists[idx],
+                    "gate": float(gate_vector[idx]),
                 })
             LOGGER.debug({
                 "min_pred_to_det_dist": min_dists,
-                "cost_threshold": max_interframe_travel_distance,
-                "rescue_threshold": max_interframe_travel_distance * self.missing_jump_scale,
+                "base_gate": base_gate,
+                "gate_vector": gate_vector.tolist(),
                 "rescued_pairs": [(int(predictions[p[1], 0]), float(p[2])) for p in rescues] if rescues else [],
                 "missing_after_rescue": missing_debug,
             })

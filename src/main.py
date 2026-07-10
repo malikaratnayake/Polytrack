@@ -153,8 +153,8 @@ class TracknRecord():
                             flush=True,
                         )
                     unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
-                    fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
-                    for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections)
+                    fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
+                    for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale)
                     predicted_position = self.TrackInsects.predict_next(for_predictions)
 
 
@@ -166,8 +166,7 @@ class TracknRecord():
 
 
                     if (len(for_predictions) > 0) and self.RecordFlowers is not None:
-                        insect_flower_visits = self.RecordFlowers.monitor_flower_visits(current_insect_positions)
-                        self.RecordFlowers.record_flower_visitations(insect_flower_visits, mapped_frame_num, self.RecordTracks.insect_tracks)
+                        self.RecordFlowers.update_flower_visits(current_insect_positions, mapped_frame_num, self.RecordTracks.insect_tracks)
                         
 
                 # cv2.waitKey forces a >=1ms HighGUI wait on every processed frame.
@@ -400,7 +399,8 @@ def main(
         record_flowers = FlowerRecorder(
             config = FLOWER_CONFIG,
             directory_config = directory_config,
-            video_resolution = video_resolution)
+            video_resolution = video_resolution,
+            framerate = framerate)
     
     track_and_record = TracknRecord(
         video_source = directory_config.source,
@@ -433,6 +433,88 @@ def main(
     LOGGER.info(f"Finished main() in {duration_seconds:.2f} seconds.")
     LOGGER.info(f"Processed {frames_processed} frames at {frames_processed / duration_seconds:.2f} FPS.")
     
+
+
+def validate_config(directory_config: Config, insect_config: Config, flower_config: Config, config_path: str) -> None:
+    """
+    Fail fast with actionable, human-readable errors before any video is
+    opened or any YOLO model is loaded.
+
+    Without this check, a missing model path or bad directory surfaces as a
+    stack trace from deep inside ultralytics/cv2 after the user has already
+    waited for imports/device detection - and for a directory of videos, only
+    after the first video's setup fails. Collects every problem it finds
+    rather than stopping at the first one, so a user fixing a fresh config
+    doesn't have to run it once per mistake.
+    """
+    errors: list[str] = []
+
+    source = getattr(directory_config, "source", None)
+    if isinstance(source, str) and source and not Path(source).exists():
+        errors.append(f"directories.source does not exist: {source}")
+
+    detectors = list(getattr(insect_config, "detectors", []) or [])
+    detector_props = getattr(insect_config, "detector_properties", None)
+
+    if "dl_detection" in detectors or "secondary_verification" in detectors:
+        if detector_props is None:
+            errors.append(
+                "insect_tracking.detector_properties is required when "
+                "dl_detection or secondary_verification is enabled."
+            )
+        else:
+            if "dl_detection" in detectors:
+                dl_props = getattr(detector_props, "dl_detection", None)
+                model = getattr(dl_props, "model", None) if dl_props is not None else None
+                if not model or not Path(model).is_file():
+                    errors.append(
+                        f"insect_tracking.detector_properties.dl_detection.model not found: {model}"
+                    )
+            if "secondary_verification" in detectors:
+                sec_props = getattr(detector_props, "secondary_verification", None)
+                model = getattr(sec_props, "model", None) if sec_props is not None else None
+                if not model or not Path(model).is_file():
+                    errors.append(
+                        f"insect_tracking.detector_properties.secondary_verification.model not found: {model}"
+                    )
+
+    if "fgbg_detection" in detectors:
+        fgbg_props = getattr(detector_props, "fgbg_detection", None) if detector_props is not None else None
+        fgbg_model = getattr(fgbg_props, "model", None) if fgbg_props is not None else None
+        fgbg_kind = fgbg_model[0] if isinstance(fgbg_model, list) and fgbg_model else fgbg_model
+        if fgbg_kind not in ("MOG2", "FrameDifference"):
+            errors.append(
+                "insect_tracking.detector_properties.fgbg_detection.model must be "
+                f"'MOG2' or 'FrameDifference', got: {fgbg_model!r}"
+            )
+
+    if not detectors:
+        errors.append("insect_tracking.detectors is empty; at least one detector must be enabled.")
+
+    if getattr(flower_config, "track", False):
+        position_source = getattr(flower_config, "position_source", "detection")
+        if position_source == "detection":
+            flower_detector_props = getattr(flower_config, "detector_properties", None)
+            flower_model = getattr(flower_detector_props, "model", None) if flower_detector_props is not None else None
+            if not flower_model or not Path(flower_model).is_file():
+                errors.append(
+                    f"flower_tracking.detector_properties.model not found: {flower_model}"
+                )
+        elif position_source == "annotation":
+            annotation_directory = getattr(flower_config, "annotation_directory", "") or ""
+            if not Path(annotation_directory).is_dir():
+                errors.append(
+                    f"flower_tracking.annotation_directory not found: {annotation_directory}"
+                )
+        else:
+            errors.append(
+                "flower_tracking.position_source must be 'detection' or 'annotation', "
+                f"got: {position_source!r}"
+            )
+
+    if errors:
+        formatted = "\n".join(f"  - {e}" for e in errors)
+        raise SystemExit(f"Configuration validation failed for {config_path}:\n{formatted}")
 
 
 if __name__ == "__main__":
@@ -499,8 +581,9 @@ if __name__ == "__main__":
     if output_dir is not None:
         DIRECTORY_CONFIG.output = output_dir
         EventLogger.temp_log("info", f"Using output override: {output_dir}")
-    
-    
+
+    validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory)
+
     video_source = DIRECTORY_CONFIG.source
     
     source_path = Path(video_source)

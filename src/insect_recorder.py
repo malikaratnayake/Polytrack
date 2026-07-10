@@ -25,7 +25,11 @@ import os
 import logging
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
+
+if TYPE_CHECKING:
+    from trait_classifier import TraitClassifier
 
 
 LOGGER = logging.getLogger()
@@ -196,7 +200,7 @@ class VideoWriter:
 
         missing_ids = set(self.missing_tracks)
         for detection in detections_for_predictions:
-            _insect_num, _x0, _y0, _x1, _y1 = detection
+            _insect_num, _x0, _y0, _x1, _y1 = detection[:5]
             if _insect_num in missing_ids:
                 continue
             colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
@@ -443,9 +447,57 @@ class Recorder(VideoWriter):
         self.insect_record_length = 11 if self.record_yolo_bbox else 7
         self.missing_counts = {}
         self.low_confidence_hits = {}
-   
+        # id -> index into self.insect_tracks. insect_tracks is append-only
+        # (entries are never removed once created, only saved-in-place), so
+        # cached indices stay valid for the lifetime of a run and turn the
+        # very hot _find_track_position lookup from O(N) into O(1).
+        self.track_index: dict[int, int] = {}
+
+        # New-track persistence gate: a "new insect" detection does not
+        # immediately become a track. It is staged as a pending candidate
+        # and must be re-seen (matched by proximity) for enough consecutive
+        # sightings before graduating - a single-frame wind-blown leaf or
+        # shadow that only ever fires once never accumulates enough hits
+        # and simply expires. required_hits scales up with scene_activity_scale
+        # (from InsectTracker/FGBG_Detector) so the bar rises automatically
+        # during a gust and relaxes again once it passes, rather than needing
+        # a fixed threshold re-tuned per video. DL-confirmed candidates need
+        # fewer hits than FGBG-only ones since they already passed the model's
+        # own confidence gate (and optional secondary verification).
+        self.pending_candidates: dict[int, dict] = {}
+        self._next_candidate_id = 0
+        self.new_track_min_hits_dl = getattr(insect_config, "new_track_min_hits_dl", 1)
+        self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
+        self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
+        self.new_track_pending_expiry_frames = getattr(insect_config, "new_track_pending_expiry_frames", 5)
+        self.new_track_pending_match_distance = getattr(
+            insect_config, "new_track_pending_match_distance", self.new_track_distance_thresh
+        )
+
+        self.trait_classifier = self._build_trait_classifier(getattr(insect_config, "trait", None))
 
         return None
+
+    def _build_trait_classifier(self, trait_config) -> "TraitClassifier | None":
+        """
+        Optional, non-invasive scoring of saved tracks with TRAIT (a
+        trajectory-shape insect/not-insect classifier trained on a separate
+        camera-trap dataset - see src/trait_classifier.py). Disabled unless
+        insect_config.trait.enabled is set. Any failure to load (missing
+        xgboost, missing/unreadable model file) logs a warning and disables
+        scoring for the run rather than aborting it.
+        """
+        if trait_config is None or not getattr(trait_config, "enabled", False):
+            return None
+        try:
+            from trait_classifier import TraitClassifier
+            default_model_path = str(Path(__file__).resolve().parent.parent / "models" / "trait" / "xgboost_prauc.ubj")
+            model_path = getattr(trait_config, "model_path", default_model_path)
+            threshold = getattr(trait_config, "threshold", 0.53)
+            return TraitClassifier(model_path, threshold=threshold)
+        except Exception as e:
+            LOGGER.warning(f"TRAIT classifier unavailable ({e}); trait_score will be left blank.")
+            return None
 
     def plot_track_summary(self) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
@@ -552,16 +604,17 @@ class Recorder(VideoWriter):
 
     
     def record_track(self,
-                     frame: np.ndarray, 
+                     frame: np.ndarray,
                      nframe: int,
-                     mapped_frame_num: int, 
-                     fgbg_associated_detections: np.ndarray, 
-                     dl_associated_detections: np.ndarray, 
-                     missing_insects:np.ndarray, 
+                     mapped_frame_num: int,
+                     fgbg_associated_detections: np.ndarray,
+                     dl_associated_detections: np.ndarray,
+                     missing_insects:np.ndarray,
                      new_insects: np.ndarray,
                      new_insects_fgbg: np.ndarray,
-                     low_conf_associated_detections: np.ndarray) -> np.ndarray:
-        
+                     low_conf_associated_detections: np.ndarray,
+                     scene_activity_scale: float = 1.0) -> np.ndarray:
+
         self.active_tracks = []
         self.missing_tracks = []
 
@@ -570,19 +623,20 @@ class Recorder(VideoWriter):
             fgbg_associated_detections = np.array(
                 [det for det in fgbg_associated_detections if int(det[0]) not in dl_ids]
             )
-        
+
         self.record_FGBG_detections(mapped_frame_num, fgbg_associated_detections)
         self.record_DL_detections(mapped_frame_num, dl_associated_detections)
         self.record_low_confidence_detections(low_conf_associated_detections)
         self.record_missing(mapped_frame_num, missing_insects)
-        new_insect_detections = self.record_new_insect(frame, nframe, mapped_frame_num, new_insects, source="dl")
-        new_insect_detections_fgbg = self.record_new_insect(frame, nframe, mapped_frame_num, new_insects_fgbg, source="fgbg")
-        if len(new_insect_detections) == 0:
-            new_insect_detections = new_insect_detections_fgbg
-        elif len(new_insect_detections_fgbg) > 0:
-            new_insect_detections = np.vstack([new_insect_detections, new_insect_detections_fgbg])
 
-       
+        # New tracks are not created directly from a single frame's
+        # detections. They are staged as pending candidates (matched across
+        # frames by proximity) and only graduate into a real track once
+        # they accumulate enough hits - see _graduate_pending_candidates.
+        self._stage_new_candidates(new_insects, nframe, mapped_frame_num, source="dl")
+        self._stage_new_candidates(new_insects_fgbg, nframe, mapped_frame_num, source="fgbg")
+        new_insect_detections = self._graduate_pending_candidates(frame, nframe, mapped_frame_num, scene_activity_scale)
+
         detections_for_predictions, current_insect_positions = self.get_insect_positions_for_predictions(mapped_frame_num)
 
         if self.show_video_output or self.save_video_output:
@@ -800,9 +854,19 @@ class Recorder(VideoWriter):
         pattern avoids a ``TypeError: int() argument must be a string, a
         bytes-like object or a real number, not 'NoneType'`` crash whenever
         a track ID is referenced that has already been saved/removed.
+
+        Backed by ``self.track_index`` for O(1) lookups on the common path.
+        insect_tracks is append-only within a run, so a cached index never
+        goes stale; the linear scan below only runs as a defensive fallback
+        (e.g. if the cache and list ever drift) and re-syncs the cache.
         """
+        index = self.track_index.get(track_id)
+        if index is not None and 0 <= index < len(self.insect_tracks) and self.insect_tracks[index][0] == track_id:
+            return index
+
         for i, record in enumerate(self.insect_tracks):
             if record[0] == track_id:
+                self.track_index[track_id] = i
                 return i
         LOGGER.warning(f"Track ID {track_id} not found in insect_tracks.")
         return None
@@ -871,62 +935,144 @@ class Recorder(VideoWriter):
         )
             
     
-    def record_new_insect(self, 
-                          frame: np.ndarray, 
-                          nframe: int,
-                          mapped_frame_num: int, 
-                          new_insect_detections: np.ndarray,
-                          source: str = "dl") -> np.ndarray:
-
-        recorded_info = []
-    
+    def _stage_new_candidates(self,
+                              new_insect_detections: np.ndarray,
+                              nframe: int,
+                              mapped_frame_num: int,
+                              source: str = "dl") -> None:
+        """
+        Record this frame's "new insect" detections as pending candidates
+        rather than creating tracks immediately. A detection either matches
+        an existing pending candidate by proximity (incrementing its hit
+        count) or starts a new one with hits=1. Positions still covered by
+        an already-active track are dropped here, same as the old
+        record_new_insect did, so a real track's own re-detections never
+        spawn a shadow pending candidate next to it.
+        """
         for detection in new_insect_detections:
+            _x = float(detection[0])
+            _y = float(detection[1])
 
-            _x = int(float(detection[0]))
-            _y = int(float(detection[1]))
+            if not self.is_valid_position(_x, _y):
+                continue
+            if self.active_tracks and self._is_near_existing_track(_x, _y):
+                continue
 
-            if self.is_valid_position(_x, _y) is True:
-                if self.active_tracks and self._is_near_existing_track(_x, _y):
-                    continue
+            _species = 0 if len(detection) == 3 else int(detection[3])
+            _area = float(detection[2]) if len(detection) > 2 else None
+            _conf = float(detection[4]) if len(detection) > 4 else None
+            _box_w = float(detection[5]) if len(detection) > 5 else None
+            _box_h = float(detection[6]) if len(detection) > 6 else None
 
-                self.insect_count += 1
-                # _area = int(float(detection[2]))
-                if len(detection) == 3:
-                    _species = 0
-                else:
-                    _species = int(detection[3])
-                _species_name = self.tracking_insects[_species]
-                # _confidence = float(detection[4])
-                # _status = 'In'
-                # _model = 'DL'
-                if self.compressed_video is True and self.compressed_time_as_filename is False:
-                    _insect_num = self.generate_insect_num(mapped_frame_num, _species)
-                else:
-                    _insect_num = self.generate_insect_num(nframe, _species)
-                # _flower = np.nan
-                recorded_info.append([_insect_num, _species ,_x, _y,])
+            match_id = self._find_pending_match(_x, _y)
+            if match_id is not None:
+                candidate = self.pending_candidates[match_id]
+                candidate["x"], candidate["y"] = _x, _y
+                candidate["hits"] += 1
+                candidate["last_seen_frame"] = nframe
+                candidate["area"], candidate["confidence"] = _area, _conf
+                candidate["box_w"], candidate["box_h"] = _box_w, _box_h
+                # A DL sighting is stronger evidence than an FGBG one; let
+                # it upgrade a pending candidate that started from FGBG
+                # alone rather than being dropped as "already pending".
+                if source == "dl":
+                    candidate["source"] = "dl"
+                    candidate["species"] = _species
+            else:
+                self._next_candidate_id += 1
+                self.pending_candidates[self._next_candidate_id] = {
+                    "x": _x, "y": _y, "species": _species, "source": source,
+                    "hits": 1, "last_seen_frame": nframe,
+                    "first_nframe": nframe, "first_mapped_frame_num": mapped_frame_num,
+                    "area": _area, "confidence": _conf, "box_w": _box_w, "box_h": _box_h,
+                }
 
-                LOGGER.info(f'New {self.tracking_insects[int(_species)]} detected: {_insect_num}')
-                if self.save_insect_snapshots:
-                    self.manual_verification(frame,_insect_num, [_x, _y], self.tracking_insects[int(_species)])
-            
-                conf = None
-                if len(detection) > 4:
-                    conf = float(detection[4])
-                _area = int(detection[2]) if len(detection) > 2 else None
-                box_w = float(detection[5]) if len(detection) > 5 else None
-                box_h = float(detection[6]) if len(detection) > 6 else None
-                yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(_x, _y, box_w, box_h)
-                record = [mapped_frame_num, _x, _y, None, _area, source, conf]
-                if self.record_yolo_bbox:
-                    record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
-                insect_record_new = [_insect_num, mapped_frame_num ,_species_name, [record]]
-                self.insect_tracks.append(insect_record_new)
-                self.active_tracks.append(_insect_num)
-                self.track_sources[_insect_num] = source
-                self.missing_counts[_insect_num] = 0
+        return None
 
-        return recorded_info
+    def _find_pending_match(self, x: float, y: float) -> int | None:
+        best_id, best_dist = None, None
+        for candidate_id, candidate in self.pending_candidates.items():
+            dist = math.hypot(x - candidate["x"], y - candidate["y"])
+            if dist <= self.new_track_pending_match_distance and (best_dist is None or dist < best_dist):
+                best_id, best_dist = candidate_id, dist
+        return best_id
+
+    def _required_hits(self, source: str, scene_activity_scale: float) -> int:
+        base = self.new_track_min_hits_dl if source == "dl" else self.new_track_min_hits_fgbg
+        extra = round(max(0.0, scene_activity_scale - 1.0) * self.new_track_activity_hit_growth)
+        return max(1, base + extra)
+
+    def _graduate_pending_candidates(self,
+                                     frame: np.ndarray,
+                                     nframe: int,
+                                     mapped_frame_num: int,
+                                     scene_activity_scale: float) -> list:
+        """
+        Promote pending candidates that have accumulated enough hits into
+        real tracks, and drop ones that haven't been re-matched recently
+        (they simply never become a track - the actual false-positive
+        suppression). required_hits rises with scene_activity_scale, so a
+        wind gust raises the bar for what counts as "persistent enough"
+        without ever hard-zeroing new-track creation the way the old
+        max_fgbg_candidates guard did.
+        """
+        graduated_info = []
+        resolved_ids = []
+
+        for candidate_id, candidate in self.pending_candidates.items():
+            if (nframe - candidate["last_seen_frame"]) > self.new_track_pending_expiry_frames:
+                resolved_ids.append(candidate_id)
+                continue
+
+            required = self._required_hits(candidate["source"], scene_activity_scale)
+            if candidate["hits"] >= required:
+                info = self._create_track_from_candidate(frame, mapped_frame_num, candidate)
+                if info is not None:
+                    graduated_info.append(info)
+                resolved_ids.append(candidate_id)
+
+        for candidate_id in resolved_ids:
+            del self.pending_candidates[candidate_id]
+
+        return graduated_info
+
+    def _create_track_from_candidate(self, frame: np.ndarray, mapped_frame_num: int, candidate: dict) -> list | None:
+        _x, _y = int(round(candidate["x"])), int(round(candidate["y"]))
+
+        # Re-check against active tracks at graduation time too: a real
+        # track may have appeared/moved into range during the frames this
+        # candidate spent pending.
+        if self.active_tracks and self._is_near_existing_track(_x, _y):
+            return None
+
+        self.insect_count += 1
+        _species = candidate["species"]
+        _species_name = self.tracking_insects[_species]
+
+        if self.compressed_video is True and self.compressed_time_as_filename is False:
+            _insect_num = self.generate_insect_num(mapped_frame_num, _species)
+        else:
+            _insect_num = self.generate_insect_num(candidate["first_nframe"], _species)
+
+        LOGGER.info(
+            f'New {_species_name} detected: {_insect_num} '
+            f'(confirmed after {candidate["hits"]} sighting(s))'
+        )
+        if self.save_insect_snapshots:
+            self.manual_verification(frame, _insect_num, [_x, _y], _species_name)
+
+        yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(_x, _y, candidate["box_w"], candidate["box_h"])
+        record = [mapped_frame_num, _x, _y, None, candidate["area"], candidate["source"], candidate["confidence"]]
+        if self.record_yolo_bbox:
+            record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
+        insect_record_new = [_insect_num, mapped_frame_num, _species_name, [record]]
+        self.insect_tracks.append(insect_record_new)
+        self.track_index[_insect_num] = len(self.insect_tracks) - 1
+        self.active_tracks.append(_insect_num)
+        self.track_sources[_insect_num] = candidate["source"]
+        self.missing_counts[_insect_num] = 0
+
+        return [_insect_num, _species, _x, _y]
 
     def _is_near_existing_track(self, x: int, y: int) -> bool:
         for insect_id in self.active_tracks:
@@ -987,14 +1133,25 @@ class Recorder(VideoWriter):
    
     
 
-    def save_track(self, 
+    def save_track(self,
                    insect_position: int) -> None:
-         
+
         insect_record = self.insect_tracks[insect_position]
         insect_num = str(insect_record[0])
         insect_species = insect_record[2]
         insect_track = insect_record[3]
         track_id = int(insect_record[0])
+
+        if track_id in self.saved_track_ids:
+            # insect_tracks is append-only (never pruned), so the same track
+            # can be reached twice in one run — e.g. save_track() is called
+            # from evaluate_missing_insect() once its occlusion budget is
+            # exceeded, and again from save_inprogress_tracks() at end of
+            # video if the caller doesn't already know it was saved. Without
+            # this guard the second call re-writes the CSV and appends a
+            # second row to verification_Info.csv for the same track.
+            LOGGER.debug(f'Track {insect_species}_{insect_num} already saved; skipping duplicate save.')
+            return None
 
         LOGGER.info(f'Saving insect track: {insect_species}_{insect_num}')
 
@@ -1051,6 +1208,7 @@ class Recorder(VideoWriter):
             else:
                 max_conf = self.low_confidence_hits.get(track_id)
             track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
+            trait_score, trait_label = self._trait_score(insect_track)
             self._append_verification_info(
                 os.path.basename(output_filepath),
                 verified,
@@ -1059,6 +1217,8 @@ class Recorder(VideoWriter):
                 detected_frames,
                 distance,
                 displacement,
+                trait_score,
+                trait_label,
             )
             self.saved_track_ids.add(track_id)
             if verified:
@@ -1179,6 +1339,20 @@ class Recorder(VideoWriter):
                 confidences.append(float(record[6]))
         return max(confidences) if confidences else None
 
+    def _trait_score(self, insect_track: list) -> tuple[float | None, str | None]:
+        """
+        Score a saved track with TRAIT, if enabled (see
+        _build_trait_classifier). Purely informational: any failure is
+        logged and scored as blank rather than affecting the save.
+        """
+        if self.trait_classifier is None:
+            return None, None
+        try:
+            return self.trait_classifier.score_track(insect_track, self.fps)
+        except Exception as e:
+            LOGGER.warning(f"TRAIT scoring failed: {e}")
+            return None, None
+
     def _append_verification_info(
         self,
         track_filename: str,
@@ -1188,6 +1362,8 @@ class Recorder(VideoWriter):
         detected_frames: int,
         distance: float | None,
         displacement: float | None,
+        trait_score: float | None = None,
+        trait_label: str | None = None,
     ) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
         info_path = os.path.join(self.output_directory, f"{video_name}_verification_Info.csv")
@@ -1195,12 +1371,18 @@ class Recorder(VideoWriter):
         conf_value = "" if confidence is None else f"{confidence:.6f}"
         distance_value = "" if distance is None else f"{distance:.3f}"
         displacement_value = "" if displacement is None else f"{displacement:.3f}"
+        trait_score_value = "" if trait_score is None else f"{trait_score:.6f}"
+        trait_label_value = "" if trait_label is None else trait_label
         with open(info_path, "a") as f:
             if should_write_header:
-                f.write("filename,verification,confidence,track_length,detected_frames,distance,displacement\n")
+                f.write(
+                    "filename,verification,confidence,track_length,detected_frames,distance,displacement,"
+                    "trait_score,trait_label\n"
+                )
             f.write(
                 f"{track_filename},{str(verified)},{conf_value},"
-                f"{track_length},{detected_frames},{distance_value},{displacement_value}\n"
+                f"{track_length},{detected_frames},{distance_value},{displacement_value},"
+                f"{trait_score_value},{trait_label_value}\n"
             )
 
     def _track_metrics(self, insect_track: list) -> tuple[int, int, float | None, float | None]:
@@ -1268,8 +1450,18 @@ class Recorder(VideoWriter):
 
     def get_insect_positions_for_predictions(self,
                                              _mapped_frame_num: int) -> np.ndarray:
-    
-        current_insect_positions = np.empty([0,5])
+        """
+        Build the [id, x0, y0, x1, y1, is_missing] rows consumed by
+        TrackInsects.predict_next(). The trailing is_missing flag (0 for
+        active_tracks rows, 1 for missing_tracks rows) tells predict_next()
+        whether x0/y0 is a genuine new detection or a frozen last-known
+        position, so it knows whether to correct its Kalman filter / update
+        the stored velocity this frame - as opposed to inferring it from
+        "x0 == x1", which would also misfire for an insect that is genuinely
+        active but briefly stationary.
+        """
+
+        current_insect_positions = np.empty([0,6])
         insect_positions_for_predictions = current_insect_positions
 
         for insect in self.active_tracks:
@@ -1284,14 +1476,14 @@ class Recorder(VideoWriter):
                 _y1 = self.insect_tracks[insect_position][3][-2][2]
 
                 if _x1 is None or _y1 is None:
-                    _x1 = _x0 
-                    _y1 = _y0 
+                    _x1 = _x0
+                    _y1 = _y0
 
             else:
                 _x0 = _x1 = self.insect_tracks[insect_position][3][-1][1]
                 _y0 = _y1 = self.insect_tracks[insect_position][3][-1][2]
 
-            current_insect_positions = np.vstack([current_insect_positions,(insect,_x0,_y0,_x1,_y1)])
+            current_insect_positions = np.vstack([current_insect_positions,(insect,_x0,_y0,_x1,_y1,0)])
             insect_positions_for_predictions = current_insect_positions
 
         for insect in self.missing_tracks:
@@ -1304,9 +1496,9 @@ class Recorder(VideoWriter):
             _x0 = _x1 = last_x
             _y0 = _y1 = last_y
 
-            insect_positions_for_predictions = np.vstack([insect_positions_for_predictions,(insect,_x0,_y0,_x1,_y1)])
+            insect_positions_for_predictions = np.vstack([insect_positions_for_predictions,(insect,_x0,_y0,_x1,_y1,1)])
 
-        
+
         return insect_positions_for_predictions, current_insect_positions
     
 
@@ -1319,9 +1511,11 @@ class Recorder(VideoWriter):
             _tracking_insects = [int(i[0]) for i in predicted_position]
 
         for _insect in _tracking_insects:
+            if _insect in self.saved_track_ids:
+                continue  # already saved earlier in this run
             insect_position = self._find_track_position(_insect)
             if insect_position is None:
-                continue  # already saved earlier in this run
+                continue
             self.save_track(insect_position)
             LOGGER.info(f'Insect track saved: {_insect}')
 

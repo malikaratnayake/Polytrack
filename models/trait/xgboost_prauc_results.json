@@ -1,0 +1,105 @@
+{
+  "model": "xgboost_prauc",
+  "display_name": "XGBoost (PR-AUC select)",
+  "feature_set": "engineered_125",
+  "n_features": 125,
+  "selection_protocol": {
+    "model_selection_metric": "validation_pr_auc",
+    "early_stopping_metric": "validation_pr_auc_where_applicable",
+    "threshold_metric": "validation_f1",
+    "primary_test_metric": "heldout_test_pr_auc"
+  },
+  "threshold": 0.53,
+  "threshold_val_f1": 0.851,
+  "test_metrics": {
+    "f1": 0.8664,
+    "precision": 0.9023,
+    "recall": 0.8333,
+    "mcc": 0.8455,
+    "tp": 665,
+    "fp": 72,
+    "tn": 4586,
+    "fn": 133,
+    "n_total": 5456,
+    "n_positive": 798,
+    "pr_auc": 0.9286,
+    "roc_auc": 0.9695
+  },
+  "bootstrap_ci": {
+    "f1": {
+      "mean": 0.8659,
+      "lo": 0.8479,
+      "hi": 0.884
+    },
+    "precision": {
+      "mean": 0.902,
+      "lo": 0.8815,
+      "hi": 0.9234
+    },
+    "recall": {
+      "mean": 0.8328,
+      "lo": 0.8078,
+      "hi": 0.8597
+    },
+    "mcc": {
+      "mean": 0.845,
+      "lo": 0.8242,
+      "hi": 0.8656
+    },
+    "tp": {
+      "mean": 664.745,
+      "lo": 622.0,
+      "hi": 713.0
+    },
+    "fp": {
+      "mean": 72.201,
+      "lo": 55.975,
+      "hi": 89.0
+    },
+    "tn": {
+      "mean": 4585.543,
+      "lo": 4533.0,
+      "hi": 4637.0
+    },
+    "fn": {
+      "mean": 133.511,
+      "lo": 110.975,
+      "hi": 155.0
+    },
+    "n_total": {
+      "mean": 5456.0,
+      "lo": 5456.0,
+      "hi": 5456.0
+    },
+    "n_positive": {
+      "mean": 798.256,
+      "lo": 750.0,
+      "hi": 848.0
+    },
+    "pr_auc": {
+      "mean": 0.9286,
+      "lo": 0.915,
+      "hi": 0.9422
+    },
+    "roc_auc": {
+      "mean": 0.9695,
+      "lo": 0.9609,
+      "hi": 0.9771
+    }
+  },
+  "latency": {
+    "latency_mean_ms": 0.5184,
+    "latency_std_ms": 0.0586,
+    "latency_min_ms": 0.482,
+    "latency_p95_ms": 0.5424,
+    "latency_max_ms": 1.5303
+  },
+  "best_params": {
+    "max_depth": 7,
+    "learning_rate": 0.05,
+    "n_estimators": 400
+  },
+  "selected_n_estimators": 331,
+  "best_val_pr_auc": 0.9173,
+  "n_jobs": 1
+}
