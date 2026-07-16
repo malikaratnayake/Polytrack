@@ -91,8 +91,16 @@ insect_tracking:
   new_track_min_hits_fgbg: 2           # Hits required for an FGBG-only candidate.
   new_track_activity_hit_growth: 3.0   # Extra hits required per unit of scene_activity_scale above calm.
   new_track_pending_expiry_frames: 5   # Drop a pending candidate not re-matched within this many frames.
-  # new_track_pending_match_distance: 5  # Optional: distance (px) to match a new detection to a pending
-                                        # candidate. Defaults to new_track_distance_thresh if unset.
+  # new_track_pending_match_distance: 50   # Optional: base distance (px) to match a new detection to a
+                                        # pending candidate across frames. Defaults to jump_distance[0]
+                                        # (the DL association budget) if unset - NOT new_track_distance_thresh,
+                                        # which is a much tighter check for suppressing a pending candidate
+                                        # that lands on top of an already-confirmed track. A real insect can
+                                        # move up to jump_distance px/frame, so a tighter default here would
+                                        # make the persistence gate select for stationary debris.
+  new_track_pending_speed_multiplier: 2.0  # Further widens the pending-match gate by a candidate's own
+                                        # observed speed (px/frame) between hits, so a fast-moving candidate
+                                        # keeps matching its own pending entry instead of spawning duplicates.
   min_track_length: 10                 # Minimum frames a track must span to be saved.
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 
@@ -140,7 +148,12 @@ insect_tracking:
         - "MOG2"                                     # "MOG2" or "FrameDifference".
       downscale_factor: 1
       dilate_kernel_size: 4
-      movement_threshold: 80
+      movement_threshold: 80               # Must stay below 127 (see detect_shadows below).
+      detect_shadows: False                # MOG2 shadow detection. Only meaningful if movement_threshold
+                                            # >= 127 (MOG2's shadow-pixel value) - below that, shadow
+                                            # pixels already pass the threshold as foreground either way,
+                                            # so detect_shadows: True just adds cost for no behavioural
+                                            # change. Re-enable only if you raise movement_threshold >= 127.
       warmup_frames: 5
       show: False
       clean_detections: False

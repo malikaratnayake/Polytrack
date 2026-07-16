@@ -125,3 +125,33 @@ def test_save_inprogress_tracks_skips_already_saved_tracks(tmp_path):
     recorder.save_inprogress_tracks(predicted_position=[[insect_id, 0, 0, 0, 0]])
 
     assert len(_verification_info_rows(recorder)) == 1
+
+
+def test_dl_confirmed_ratio_written_to_verification_info(tmp_path):
+    """
+    dl_confirmed_ratio is the fraction of a track's detected frames whose
+    method is "dl" rather than "fgbg" - a track built almost entirely from
+    FGBG blobs with few DL hits is a stronger false-positive signal than
+    track length alone.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # First hit (from _new_insect) is already "dl"; add one more dl and two
+    # fgbg hits so the ratio is a non-trivial 2/4 = 0.5.
+    insect_tracks_records = recorder.insect_tracks[position][3]
+    insect_tracks_records.append([2, 51, 51, None, 100, "dl", 0.9])
+    insect_tracks_records.append([3, 52, 52, None, 100, "fgbg", None])
+    insect_tracks_records.append([4, 53, 53, None, 100, "fgbg", None])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.5
+
+
+def test_dl_confirmed_ratio_blank_for_track_with_no_detected_frames(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    assert recorder._dl_confirmed_ratio([[1, None, None, None, None, None, None]]) is None

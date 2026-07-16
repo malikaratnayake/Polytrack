@@ -236,7 +236,9 @@ class VideoWriter:
 
         display_frame = cv2.resize(output_frame, (self.output_video_dimensions[0], self.output_video_dimensions[1]))
 
-        if self.show_video_output:
+        if self.show_video_output and not self.frame_pipe:
+            # When a frame_pipe is set, the UI is streaming frames into its own
+            # preview panel; opening a native OpenCV window too would duplicate it.
             cv2.imshow("PolyTrack - Insect Tracks only", display_frame)
 
         if self.frame_pipe:
@@ -470,8 +472,33 @@ class Recorder(VideoWriter):
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
         self.new_track_pending_expiry_frames = getattr(insect_config, "new_track_pending_expiry_frames", 5)
-        self.new_track_pending_match_distance = getattr(
-            insect_config, "new_track_pending_match_distance", self.new_track_distance_thresh
+        # Base gate for matching a new detection to a pending candidate
+        # across frames. This must be wide enough for a genuinely moving
+        # insect to keep matching its own candidate - it is NOT the same
+        # concept as new_track_distance_thresh (which suppresses a pending
+        # candidate that lands on top of an *already-confirmed* track, a
+        # much tighter check). Falls back to the DL jump_distance budget
+        # (the same per-frame travel budget the main tracker uses) rather
+        # than new_track_distance_thresh, whose default (a few px) is
+        # tuned for stationary/near-stationary duplicate suppression and
+        # would otherwise silently make the persistence gate select FOR
+        # stationary debris and AGAINST moving insects.
+        explicit_pending_distance = getattr(insect_config, "new_track_pending_match_distance", None)
+        if explicit_pending_distance is not None:
+            self.new_track_pending_match_distance = float(explicit_pending_distance)
+        else:
+            jump_distance = getattr(insect_config, "jump_distance", None)
+            self.new_track_pending_match_distance = (
+                float(jump_distance[0]) if jump_distance else float(self.new_track_distance_thresh)
+            )
+        # Further widens the gate by a candidate's own observed speed
+        # (distance moved per frame between its last two hits), mirroring
+        # InsectTracker._build_gate_vector's per-track speed widening for
+        # the main association step - so a fast-moving candidate isn't
+        # lost by the persistence gate the instant it outruns a fixed
+        # pixel budget.
+        self.new_track_pending_speed_multiplier = getattr(
+            insect_config, "new_track_pending_speed_multiplier", 2.0
         )
 
         self.trait_classifier = self._build_trait_classifier(getattr(insect_config, "trait", None))
@@ -967,6 +994,13 @@ class Recorder(VideoWriter):
             match_id = self._find_pending_match(_x, _y)
             if match_id is not None:
                 candidate = self.pending_candidates[match_id]
+                # Track observed speed (px/frame) from this hit before
+                # overwriting position, so the gate can widen for a
+                # candidate that is genuinely moving (see
+                # new_track_pending_speed_multiplier above).
+                frame_gap = max(1, nframe - candidate["last_seen_frame"])
+                dist_moved = math.hypot(_x - candidate["x"], _y - candidate["y"])
+                candidate["speed"] = dist_moved / frame_gap
                 candidate["x"], candidate["y"] = _x, _y
                 candidate["hits"] += 1
                 candidate["last_seen_frame"] = nframe
@@ -982,18 +1016,22 @@ class Recorder(VideoWriter):
                 self._next_candidate_id += 1
                 self.pending_candidates[self._next_candidate_id] = {
                     "x": _x, "y": _y, "species": _species, "source": source,
-                    "hits": 1, "last_seen_frame": nframe,
+                    "hits": 1, "last_seen_frame": nframe, "speed": 0.0,
                     "first_nframe": nframe, "first_mapped_frame_num": mapped_frame_num,
                     "area": _area, "confidence": _conf, "box_w": _box_w, "box_h": _box_h,
                 }
 
         return None
 
+    def _pending_gate(self, candidate: dict) -> float:
+        speed = candidate.get("speed", 0.0)
+        return self.new_track_pending_match_distance + self.new_track_pending_speed_multiplier * speed
+
     def _find_pending_match(self, x: float, y: float) -> int | None:
         best_id, best_dist = None, None
         for candidate_id, candidate in self.pending_candidates.items():
             dist = math.hypot(x - candidate["x"], y - candidate["y"])
-            if dist <= self.new_track_pending_match_distance and (best_dist is None or dist < best_dist):
+            if dist <= self._pending_gate(candidate) and (best_dist is None or dist < best_dist):
                 best_id, best_dist = candidate_id, dist
         return best_id
 
@@ -1209,6 +1247,7 @@ class Recorder(VideoWriter):
                 max_conf = self.low_confidence_hits.get(track_id)
             track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
             trait_score, trait_label = self._trait_score(insect_track)
+            dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track)
             self._append_verification_info(
                 os.path.basename(output_filepath),
                 verified,
@@ -1217,6 +1256,7 @@ class Recorder(VideoWriter):
                 detected_frames,
                 distance,
                 displacement,
+                dl_confirmed_ratio,
                 trait_score,
                 trait_label,
             )
@@ -1339,6 +1379,22 @@ class Recorder(VideoWriter):
                 confidences.append(float(record[6]))
         return max(confidences) if confidences else None
 
+    def _dl_confirmed_ratio(self, insect_track: list) -> float | None:
+        """
+        Fraction of a track's detected (non-missing) frames whose
+        detection_method is "dl" rather than "fgbg". A track built almost
+        entirely from FGBG blobs with few/no DL hits is far more likely to
+        be wind-blown debris than a real insect - the model never agreed
+        it was there. Cheap to compute (one pass) and, unlike verified/
+        trait_score, available for every saved track regardless of
+        whether secondary_verification or TRAIT are enabled.
+        """
+        detected = [r for r in insect_track if len(r) > 5 and r[1] is not None and r[5] is not None]
+        if not detected:
+            return None
+        dl_hits = sum(1 for r in detected if r[5] == "dl")
+        return dl_hits / len(detected)
+
     def _trait_score(self, insect_track: list) -> tuple[float | None, str | None]:
         """
         Score a saved track with TRAIT, if enabled (see
@@ -1362,6 +1418,7 @@ class Recorder(VideoWriter):
         detected_frames: int,
         distance: float | None,
         displacement: float | None,
+        dl_confirmed_ratio: float | None = None,
         trait_score: float | None = None,
         trait_label: str | None = None,
     ) -> None:
@@ -1371,18 +1428,19 @@ class Recorder(VideoWriter):
         conf_value = "" if confidence is None else f"{confidence:.6f}"
         distance_value = "" if distance is None else f"{distance:.3f}"
         displacement_value = "" if displacement is None else f"{displacement:.3f}"
+        dl_confirmed_ratio_value = "" if dl_confirmed_ratio is None else f"{dl_confirmed_ratio:.6f}"
         trait_score_value = "" if trait_score is None else f"{trait_score:.6f}"
         trait_label_value = "" if trait_label is None else trait_label
         with open(info_path, "a") as f:
             if should_write_header:
                 f.write(
                     "filename,verification,confidence,track_length,detected_frames,distance,displacement,"
-                    "trait_score,trait_label\n"
+                    "dl_confirmed_ratio,trait_score,trait_label\n"
                 )
             f.write(
                 f"{track_filename},{str(verified)},{conf_value},"
                 f"{track_length},{detected_frames},{distance_value},{displacement_value},"
-                f"{trait_score_value},{trait_label_value}\n"
+                f"{dl_confirmed_ratio_value},{trait_score_value},{trait_label_value}\n"
             )
 
     def _track_metrics(self, insect_track: list) -> tuple[int, int, float | None, float | None]:

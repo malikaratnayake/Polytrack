@@ -175,6 +175,60 @@ def test_candidate_near_active_track_is_dropped_at_staging(tmp_path):
     assert len(recorder.pending_candidates) == 0
 
 
+def test_pending_match_distance_defaults_to_jump_distance_not_new_track_distance_thresh(tmp_path):
+    """
+    Regression test: new_track_pending_match_distance used to default to
+    new_track_distance_thresh (a tight duplicate-suppression radius, e.g.
+    5px), which meant a genuinely moving insect could outrun its own
+    pending candidate before ever accumulating enough hits to graduate.
+    It should default to the DL jump_distance budget instead.
+    """
+    recorder = _make_recorder(tmp_path, jump_distance=[50, 50])
+    assert recorder.new_track_pending_match_distance == 50.0
+    assert recorder.new_track_pending_match_distance != recorder.new_track_distance_thresh
+
+
+def test_moving_candidate_still_matches_across_frames(tmp_path):
+    """
+    A candidate moving ~30px/frame (well beyond the old 5px default) must
+    still be matched to its own pending candidate on successive frames,
+    or it can never accumulate the hits required to graduate.
+    """
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(tmp_path, jump_distance=[50, 50], new_track_min_hits_fgbg=3)
+
+    recorder._stage_new_candidates(_det(50, 50), nframe=1, mapped_frame_num=1, source="fgbg")
+    assert len(recorder.pending_candidates) == 1
+
+    recorder._stage_new_candidates(_det(80, 50), nframe=2, mapped_frame_num=2, source="fgbg")
+    candidate = next(iter(recorder.pending_candidates.values()))
+    assert candidate["hits"] == 2  # matched, not treated as a second new candidate
+
+    recorder._stage_new_candidates(_det(110, 50), nframe=3, mapped_frame_num=3, source="fgbg")
+    graduated = recorder._graduate_pending_candidates(frame, nframe=3, mapped_frame_num=3, scene_activity_scale=1.0)
+    assert len(graduated) == 1
+    assert len(recorder.pending_candidates) == 0
+
+
+def test_stationary_debris_does_not_benefit_from_speed_widening(tmp_path):
+    """
+    A candidate that never moves keeps a zero speed term, so the gate
+    stays at the (still generous) base distance rather than growing
+    without bound - speed widening only helps candidates that are
+    actually moving.
+    """
+    recorder = _make_recorder(tmp_path, jump_distance=[50, 50])
+    candidate = {"x": 0.0, "y": 0.0, "speed": 0.0}
+    assert recorder._pending_gate(candidate) == recorder.new_track_pending_match_distance
+
+
+def test_pending_match_distance_explicit_override_still_respected(tmp_path):
+    recorder = _make_recorder(
+        tmp_path, jump_distance=[50, 50], new_track_pending_match_distance=12.0
+    )
+    assert recorder.new_track_pending_match_distance == 12.0
+
+
 def test_candidate_near_track_that_appeared_during_pending_is_dropped_at_graduation(tmp_path):
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
     recorder = _make_recorder(tmp_path)

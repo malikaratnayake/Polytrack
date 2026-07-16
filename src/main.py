@@ -7,6 +7,7 @@ Usage
 -----
     python main.py [--config PATH] [--input-dir PATH] [--output-dir PATH]
                    [--override-output] [--skip-existing]
+                   [--num-workers N] [--gpu-ids 0,1,2]
 
 Flow
 ----
@@ -20,6 +21,15 @@ Flow
    d. Runs ``TracknRecord.run()`` frame-by-frame until the video ends or
       the user presses 'q'.
    e. Saves all in-progress tracks, flower data, and a trajectory plot.
+
+With ``--num-workers`` > 1, videos are distributed across that many worker
+processes (each with its own CUDA context) instead of being processed one
+at a time - the GPU is mostly idle during any single video (background
+subtraction only triggers a DL detector call on a fraction of frames), so
+running several videos concurrently uses that idle capacity for close to
+linear batch-throughput scaling. ``--gpu-ids`` optionally round-robins
+workers across multiple GPUs (e.g. ``--num-workers 8 --gpu-ids 0,1,2,3``
+runs 8 workers, 2 per GPU on a 4-GPU host).
 """
 
 import os
@@ -28,6 +38,8 @@ import time
 import yaml
 import shutil
 import bisect
+import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from itertools import product
@@ -90,8 +102,9 @@ class TracknRecord():
                  skip_frames: bool,
                  flower_detection_interval:int,
                  video_index: int | None = None,
-                 total_videos: int | None = None) -> None:
-        
+                 total_videos: int | None = None,
+                 live_progress: bool = True) -> None:
+
         self.video_source = video_source
         self.RecordTracks = RecordTracks
         self.TrackInsects = TrackInsects
@@ -104,9 +117,15 @@ class TracknRecord():
         self.video_index = video_index
         self.total_videos = total_videos
         # Only poll the GUI (cv2.waitKey) when a display window is actually shown.
-        self.show_video_output = bool(getattr(RecordTracks, "show_video_output", False))
-        # How often (in processed frames) to refresh the console progress line.
-        self.progress_interval = 30
+        # A frame_pipe means the UI is showing frames in its own preview panel
+        # instead, so no native OpenCV window exists to service or quit via 'q'.
+        self.show_video_output = bool(getattr(RecordTracks, "show_video_output", False)) and not getattr(RecordTracks, "frame_pipe", None)
+        # A single process overwriting its own terminal line (\r, no newline)
+        # reads fine. Several parallel-worker processes doing that on the same
+        # shared stdout interleave into garbage, so parallel runs (live_progress
+        # =False) print a plain line per update instead, less frequently.
+        self.live_progress = live_progress
+        self.progress_interval = 30 if live_progress else 300
         self.vid = cv2.VideoCapture(self.video_source)
         self.total_frames = int(self.vid.get(cv2.CAP_PROP_FRAME_COUNT)) if self.vid is not None else 0
         LOGGER.info(f"Processing video: {self.video_source}")        
@@ -144,12 +163,13 @@ class TracknRecord():
                         else:
                             bar = "[------------------------------]  ---.-%"
                             progress = f"{mapped_frame_num}"
+                        line_prefix = "\r" if self.live_progress else ""
                         print(
-                            f"\r{Path(self.video_source).name} {bar} | {progress} frames processed | "
+                            f"{line_prefix}{Path(self.video_source).name} {bar} | {progress} frames processed | "
                             f"{tracking_count} active tracks ({verified_count} verified) | "
                             f"{saved_count} saved tracks ({saved_verified} verified) | "
                             f"{flower_count} flowers recorded",
-                            end="",
+                            end="" if self.live_progress else "\n",
                             flush=True,
                         )
                     unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
@@ -180,7 +200,8 @@ class TracknRecord():
                     break
 
             else:
-                print()
+                if self.live_progress:
+                    print()  # move off the \r-overwritten progress line
                 duration_seconds = max(0.0, time.time() - start_time)
                 fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
                 tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
@@ -266,11 +287,17 @@ def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict
 
 def main(
     directory_config: Config,
+    insect_config: Config,
+    flower_config: Config,
+    output_config: Config,
+    source_config: Config,
     video_index: int | None = None,
     total_videos: int | None = None,
     override_output: bool = False,
     skip_existing: bool = False,
     frame_pipe: str | None = None,
+    device_override: str | None = None,
+    live_progress: bool = True,
 ):
 
     start = time.time()
@@ -319,7 +346,7 @@ def main(
     else:
         output_directory.mkdir()
 
-    EventLogger(output_directory, getattr(OUTPUT_CONFIG, "log_level", "INFO"))
+    EventLogger(output_directory, getattr(output_config, "log_level", "INFO"))
     LOGGER.info(f"Outputting to {output_filename}")
     device = "cpu"
     torch_spec = importlib.util.find_spec("torch")
@@ -345,19 +372,25 @@ def main(
     else:
         LOGGER.info("Using CPU (torch not available)")
 
-    device_override = getattr(SOURCE_CONFIG, "device", None)
-    if device_override and str(device_override).lower() != "auto":
-        device = str(device_override)
-        LOGGER.info(f"Using device override: {device}")
-    
+    if device_override:
+        # Explicit per-worker assignment (parallel processing / --gpu-ids)
+        # takes precedence over both auto-detection and the config file.
+        device = device_override
+        LOGGER.info(f"Using device override (worker-assigned): {device}")
+    else:
+        config_device_override = getattr(source_config, "device", None)
+        if config_device_override and str(config_device_override).lower() != "auto":
+            device = str(config_device_override)
+            LOGGER.info(f"Using device override: {device}")
+
     # Create a copy of the config file in the output directory
     #     Save the updated configurations back to the YAML file
     config_copy_yaml = {
         'directories': directory_config.to_dict(),
-        'source': SOURCE_CONFIG.to_dict(),
-        'output': OUTPUT_CONFIG.to_dict(),
-        'insect_tracking': INSECT_CONFIG.to_dict(),
-        'flower_tracking': FLOWER_CONFIG.to_dict()
+        'source': source_config.to_dict(),
+        'output': output_config.to_dict(),
+        'insect_tracking': insect_config.to_dict(),
+        'flower_tracking': flower_config.to_dict()
     }
  
     # # Save the updated YAML file to the Data directory in format YYYYMMDD_HHMMSS.yaml
@@ -374,46 +407,47 @@ def main(
     
     # Create all of our threads
     track_insects = InsectTracker(
-        config = INSECT_CONFIG,
-        source_config=SOURCE_CONFIG,
+        config = insect_config,
+        source_config=source_config,
         directory_config=directory_config,
         device=device)
-    
-    
+
+
     record_tracks = Recorder(
-        output_config=OUTPUT_CONFIG,
-        insect_config=INSECT_CONFIG,
-        source_config=SOURCE_CONFIG,
-        flower_config=FLOWER_CONFIG,
+        output_config=output_config,
+        insect_config=insect_config,
+        source_config=source_config,
+        flower_config=flower_config,
         video_resolution = video_resolution,
         framerate = framerate,
         directory_config=directory_config,
         frame_pipe=frame_pipe)
-    
-    if FLOWER_CONFIG.track:
+
+    if flower_config.track:
         track_flowers = FlowerTracker(
-            config = FLOWER_CONFIG,
+            config = flower_config,
             device=device,
             annotation_file = getattr(directory_config, "flower_annotation_file", None))
-        
+
         record_flowers = FlowerRecorder(
-            config = FLOWER_CONFIG,
+            config = flower_config,
             directory_config = directory_config,
             video_resolution = video_resolution,
             framerate = framerate)
-    
+
     track_and_record = TracknRecord(
         video_source = directory_config.source,
         RecordTracks = record_tracks,
         TrackInsects = track_insects,
-        TrackFlowers = track_flowers if FLOWER_CONFIG.track else None,
-        RecordFlowers = record_flowers if FLOWER_CONFIG.track else None,
-        flower_detection_interval = FLOWER_CONFIG.detection_interval if FLOWER_CONFIG.track else None,
-        compressed_video = SOURCE_CONFIG.compressed_video,
-        info_filename = SOURCE_CONFIG.compression_info,
-        skip_frames = SOURCE_CONFIG.skip_frames,
+        TrackFlowers = track_flowers if flower_config.track else None,
+        RecordFlowers = record_flowers if flower_config.track else None,
+        flower_detection_interval = flower_config.detection_interval if flower_config.track else None,
+        compressed_video = source_config.compressed_video,
+        info_filename = source_config.compression_info,
+        skip_frames = source_config.skip_frames,
         video_index = video_index,
-        total_videos = total_videos)
+        total_videos = total_videos,
+        live_progress = live_progress)
     
     
     # Run the TracknRecord instance
@@ -517,6 +551,40 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
         raise SystemExit(f"Configuration validation failed for {config_path}:\n{formatted}")
 
 
+def _process_one_video(work_item: dict) -> str:
+    """
+    Runs one video's full main() in a spawned worker process.
+
+    Must live at module scope (not inside `if __name__ == "__main__":`) so a
+    spawned child process can import and locate it by qualified name -
+    module-level globals set up under the __main__ guard in the parent
+    process (DIRECTORY_CONFIG, INSECT_CONFIG, ...) do NOT exist in the
+    child, so every value main() needs is passed explicitly via work_item
+    instead of being read off module globals.
+    """
+    directory_config = Config(work_item["directory_config"])
+    insect_config = Config(work_item["insect_config"])
+    flower_config = Config(work_item["flower_config"])
+    output_config = Config(work_item["output_config"])
+    source_config = Config(work_item["source_config"])
+
+    main(
+        directory_config,
+        insect_config,
+        flower_config,
+        output_config,
+        source_config,
+        video_index=work_item["video_index"],
+        total_videos=work_item["total_videos"],
+        override_output=work_item["override_output"],
+        skip_existing=work_item["skip_existing"],
+        frame_pipe=work_item["frame_pipe"],
+        device_override=work_item["device_override"],
+        live_progress=False,
+    )
+    return Path(work_item["directory_config"]["source"]).name
+
+
 if __name__ == "__main__":
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
@@ -553,6 +621,30 @@ if __name__ == "__main__":
         default=None,
         help="Write each annotated output frame as a JPEG to this path for UI display.",
     )
+    ap.add_argument(
+        "--num-workers",
+        dest="num_workers",
+        type=int,
+        default=1,
+        help=(
+            "Number of videos to process concurrently in separate worker processes "
+            "(each with its own CUDA context). The GPU sits mostly idle during any "
+            "single video, so >1 lets several videos share it for near-linear batch "
+            "throughput. Requires --override-output or --skip-existing (worker "
+            "processes cannot show the interactive overwrite prompt)."
+        ),
+    )
+    ap.add_argument(
+        "--gpu-ids",
+        dest="gpu_ids",
+        type=str,
+        default=None,
+        help=(
+            "Comma-separated GPU indices to round-robin workers across, e.g. '0,1,2,3'. "
+            "Only meaningful with --num-workers > 1 on a multi-GPU host; omit to let "
+            "each worker auto-detect the device as normal."
+        ),
+    )
 
     args = ap.parse_args()
     config_directory = args.custom_config
@@ -561,6 +653,23 @@ if __name__ == "__main__":
     override_output = args.override_output
     skip_existing = args.skip_existing
     frame_pipe = args.frame_pipe
+    num_workers = max(1, args.num_workers)
+    gpu_ids = [g.strip() for g in args.gpu_ids.split(",") if g.strip()] if args.gpu_ids else None
+
+    if num_workers > 1:
+        if not override_output and not skip_existing:
+            raise SystemExit(
+                "--num-workers > 1 requires --override-output or --skip-existing: "
+                "a worker process cannot show the interactive "
+                "'Override? [y/N]' prompt for an existing output directory."
+            )
+        if frame_pipe:
+            EventLogger.temp_log(
+                "info",
+                "--frame-pipe is ignored with --num-workers > 1 (it's a single-video "
+                "UI live-preview feature; multiple workers writing to it would race).",
+            )
+            frame_pipe = None
 
     EventLogger.temp_log('info',f"Using config file: {config_directory}")
 
@@ -627,23 +736,83 @@ if __name__ == "__main__":
     ]
 
     total_videos = len(parameter_combos)
-    for video_index, combo in enumerate(parameter_combos, start=1):
-        # Create a copy of the original CONFIG
-        this_config_dict = DIRECTORY_CONFIG.to_dict()
 
-        # Update the video_source field in the copied configuration
-        this_config_dict["source"] = combo[0]  # combo is a tuple
-        this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
+    if num_workers <= 1:
+        for video_index, combo in enumerate(parameter_combos, start=1):
+            # Create a copy of the original CONFIG
+            this_config_dict = DIRECTORY_CONFIG.to_dict()
 
-        # Create a new Config object with the updated configuration
-        this_config = Config(this_config_dict)
+            # Update the video_source field in the copied configuration
+            this_config_dict["source"] = combo[0]  # combo is a tuple
+            this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
 
-        # Pass this_config to the main function
-        main(
-            this_config,
-            video_index=video_index,
-            total_videos=total_videos,
-            override_output=override_output,
-            skip_existing=skip_existing,
-            frame_pipe=frame_pipe,
+            # Create a new Config object with the updated configuration
+            this_config = Config(this_config_dict)
+
+            # Pass this_config to the main function
+            main(
+                this_config,
+                INSECT_CONFIG,
+                FLOWER_CONFIG,
+                OUTPUT_CONFIG,
+                SOURCE_CONFIG,
+                video_index=video_index,
+                total_videos=total_videos,
+                override_output=override_output,
+                skip_existing=skip_existing,
+                frame_pipe=frame_pipe,
+            )
+    else:
+        work_items = []
+        for video_index, combo in enumerate(parameter_combos, start=1):
+            this_config_dict = DIRECTORY_CONFIG.to_dict()
+            this_config_dict["source"] = combo[0]
+            this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
+
+            device_override = None
+            if gpu_ids:
+                device_override = f"cuda:{gpu_ids[(video_index - 1) % len(gpu_ids)]}"
+
+            work_items.append({
+                "directory_config": this_config_dict,
+                "insect_config": yaml_config["insect_tracking"],
+                "flower_config": yaml_config["flower_tracking"],
+                "output_config": yaml_config["output"],
+                "source_config": yaml_config["source"],
+                "video_index": video_index,
+                "total_videos": total_videos,
+                "override_output": override_output,
+                "skip_existing": skip_existing,
+                "frame_pipe": frame_pipe,
+                "device_override": device_override,
+            })
+
+        EventLogger.temp_log(
+            "info",
+            f"Processing {total_videos} video(s) with {num_workers} parallel worker(s)"
+            + (f", round-robin across GPUs {gpu_ids}" if gpu_ids else ""),
         )
+
+        # spawn (not fork): each worker needs its own clean CUDA context.
+        ctx = mp.get_context("spawn")
+        completed = 0
+        executor = ProcessPoolExecutor(max_workers=num_workers, mp_context=ctx)
+        try:
+            futures = {executor.submit(_process_one_video, item): item for item in work_items}
+            for future in as_completed(futures):
+                item = futures[future]
+                video_name = Path(item["directory_config"]["source"]).name
+                completed += 1
+                try:
+                    future.result()
+                    print(f"[{completed}/{total_videos}] Finished: {video_name}")
+                except Exception as exc:
+                    LOGGER.error(f"Video failed: {video_name}: {exc}")
+                    print(f"[{completed}/{total_videos}] FAILED: {video_name}: {exc}")
+        except KeyboardInterrupt:
+            print()
+            LOGGER.info("Keyboard interrupt received. Terminating parallel workers.")
+            executor.shutdown(wait=False, cancel_futures=True)
+            os._exit(1)
+        else:
+            executor.shutdown(wait=True)
