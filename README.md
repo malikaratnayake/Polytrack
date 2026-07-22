@@ -30,6 +30,21 @@ Alternatively, you can download a pre-trained YOLOv8 model for detecting four in
 
 ## Usage
 
+### Desktop UI
+
+Polytrack ships a PySide6 desktop UI covering the full workflow in three stages - Setup, Processing, and Validation:
+
+```
+pip install -r requirements.txt -r requirements-ui.txt
+python src/polytrack_ui.py
+```
+
+Setup builds/edits a run config; Processing launches `src/main.py` on it with a live console and preview; Validation reviews the tracked output it produced (or any prior run's output), ranked highest-confidence-first, letting you label tracks as insect/not_insect and, once a few are labelled, evaluate Polytrack's own track-level signals (the DL-verified flag, TRAIT's score) against those labels and apply a tuned threshold back into the config with one click.
+
+requirements-ui.txt is kept separate from requirements.txt so a headless install (e.g. on a cluster node running `src/main.py` directly) never needs Qt.
+
+### CLI
+
 Code related to the core functionality of the Polytrack algorithm is located in the folder `polytrack` within this repository.
 
  Tracking parameters and working directories for the code can be specified in the file `./config.json`. Users have the option to specify either a single input video or a collection of videos. Descriptions of each tracking parameter are provided alongside its corresponding value.

@@ -1,0 +1,10 @@
+# Extra dependencies for the Polytrack UI (src/polytrack_ui.py), on top of
+# requirements.txt. Kept separate so a headless install (a cluster node
+# running src/main.py directly, or tools/evaluate_annotations.py) never
+# pulls in Qt - only src/uikit.py, src/validation/video.py, and
+# src/validation/screen.py import PySide6; src/validation/{discovery,
+# scoring,evaluate,feedback}.py stay stdlib-only for exactly this reason.
+#
+# Install with: pip install -r requirements.txt -r requirements-ui.txt
+
+PySide6==6.11.1

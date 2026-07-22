@@ -155,3 +155,112 @@ def test_dl_confirmed_ratio_written_to_verification_info(tmp_path):
 def test_dl_confirmed_ratio_blank_for_track_with_no_detected_frames(tmp_path):
     recorder = _make_recorder(tmp_path, min_track_length=1)
     assert recorder._dl_confirmed_ratio([[1, None, None, None, None, None, None]]) is None
+
+
+def test_confidence_mean_is_mean_not_running_max_for_low_confidence_track(tmp_path):
+    """
+    Regression test for the switch from a running max to real aggregates:
+    an unconfirmed track whose sub-threshold DL associations are
+    [0.2, 0.4, 0.9] must keep reporting confidence (max) == 0.9 for
+    back-compat, but confidence_mean must be the mean (0.5), not the max.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # _new_insect graduates via a "dl" hit, which auto-confirms fgbg-sourced
+    # tracks only (see save_track's union comment) - force this track back
+    # to "unconfirmed" and replace the graduation-time "dl" record with a
+    # plain fgbg one (keeps detected_positions >= min_track_length without
+    # contributing to conf_values) so confidence_mean reflects only the
+    # record_low_confidence_detections values below.
+    recorder.dl_confirmed_tracks.discard(insect_id)
+    recorder.insect_tracks[position][3] = [[1, 50, 50, None, 100, "fgbg", None]]
+
+    recorder.record_low_confidence_detections(
+        np.array([[insect_id, 0, 0, 0, 0, 0.2], [insect_id, 0, 0, 0, 0, 0.4], [insect_id, 0, 0, 0, 0, 0.9]])
+    )
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["confidence"]) == 0.9
+    assert float(rows[0]["confidence_mean"]) == 0.5
+    assert float(rows[0]["confidence_median"]) == 0.4
+    assert int(rows[0]["dl_detection_count"]) == 3
+
+
+def test_dl_sourced_unconfirmed_track_records_its_dl_confidences(tmp_path):
+    """
+    A track can be DL-sourced (track_sources[id] == "dl") without ever
+    being added to dl_confirmed_tracks, since that set is only populated
+    for fgbg-sourced tracks that later get a DL hit (record_DL_detections).
+    Before the union fix, such a track's real in-track "dl" confidences
+    were discarded in favour of an empty low_confidence_hits lookup,
+    leaving `confidence` blank despite the track having DL evidence.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)  # graduates via a "dl" hit at 0.9
+    position = recorder._find_track_position(insect_id)
+
+    assert recorder.track_sources[insect_id] == "dl"
+    assert insect_id not in recorder.dl_confirmed_tracks
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert rows[0]["verification"] == "False"
+    assert float(rows[0]["confidence"]) == 0.9
+    assert float(rows[0]["confidence_mean"]) == 0.9
+    assert int(rows[0]["dl_detection_count"]) == 1
+
+
+def test_confidence_columns_blank_for_fgbg_only_track(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # Replace the graduation-time "dl" record with a pure fgbg record so the
+    # track has no DL evidence at all.
+    recorder.insect_tracks[position][3] = [[1, 50, 50, None, 100, "fgbg", None]]
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert rows[0]["confidence"] == ""
+    assert rows[0]["confidence_mean"] == ""
+    assert rows[0]["confidence_median"] == ""
+    assert rows[0]["dl_detection_count"] == "0"
+
+
+def test_append_widens_preexisting_old_header(tmp_path):
+    """
+    Resuming a run into an output directory written by a pre-upgrade
+    Polytrack (10-column verification_Info.csv) must not misalign new rows
+    under the old header - _ensure_verification_header widens the file,
+    blank-padding old rows, before any new row is appended.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    info_path = Path(tmp_path) / "fake_source_verification_Info.csv"
+    old_header = (
+        "filename,verification,confidence,track_length,detected_frames,distance,displacement,"
+        "dl_confirmed_ratio,trait_score,trait_label\n"
+    )
+    old_row = "old_track.csv,True,0.800000,20,20,15.000,10.000,1.000000,,\n"
+    info_path.write_text(old_header + old_row)
+
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 2
+    assert list(rows[0].keys()) == list(rows[1].keys())
+    assert rows[0]["filename"] == "old_track.csv"
+    assert rows[0]["confidence_mean"] == ""
+    assert rows[0]["dl_detection_count"] == ""
+    assert rows[1]["filename"].endswith(".csv")
+    assert float(rows[1]["confidence_mean"]) == 0.9

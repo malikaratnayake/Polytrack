@@ -24,6 +24,7 @@ import numpy as np
 import os
 import logging
 import math
+import statistics
 from pathlib import Path
 from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
@@ -36,6 +37,62 @@ LOGGER = logging.getLogger()
 
 # EXCLUDE_BOX = [1950, 750, 2400, 1150]  # Exclude box for insect detection
 # INCLUDE_BOX = [500, 500, 2500, 2500]  # Include box for insect detection
+
+# Column contract for <video_name>_verification_Info.csv, one row per saved
+# track. Shared with src/validation/discovery.py (which reads these files
+# back for the Validation UI/evaluate_annotations.py) - keep both in sync.
+# confidence is the historical max-DL-confidence figure, kept for back-compat
+# with tools/analyze_run.py and the track-plot code in this module; the
+# three trailing columns are the richer aggregates a max alone can't give.
+VERIFICATION_COLUMNS = (
+    "filename",
+    "verification",
+    "confidence",
+    "track_length",
+    "detected_frames",
+    "distance",
+    "displacement",
+    "dl_confirmed_ratio",
+    "trait_score",
+    "trait_label",
+    "confidence_mean",
+    "confidence_median",
+    "dl_detection_count",
+)
+
+
+def _ensure_verification_header(info_path: str, columns: tuple) -> None:
+    """
+    Widen a *_verification_Info.csv written by an older Polytrack (fewer
+    columns) to the current column set before appending, blank-padding old
+    rows. Without this, appending a new-schema row under an old header
+    shifts every field after the old header's last column - csv.DictReader
+    dumps them into the None key and every downstream reader (this module,
+    analyze_run.py, evaluate_annotations.py) sees garbage. Fires whenever a
+    run resumes into a pre-upgrade output directory (e.g. --skip-existing).
+
+    Only reads the first line unless a mismatch is found, so the common
+    (already-current) case costs one readline(), not a full file parse.
+    Rewrite is atomic (tmp file + os.replace).
+    """
+    if not os.path.exists(info_path):
+        return
+    with open(info_path, "r", newline="") as f:
+        first_line = f.readline()
+    existing_fields = next(csv.reader([first_line]), [])
+    if not existing_fields or existing_fields == list(columns):
+        return
+
+    with open(info_path, "r", newline="") as f:
+        rows = list(csv.DictReader(f))
+    tmp_path = f"{info_path}.tmp"
+    with open(tmp_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=columns)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({col: row.get(col, "") for col in columns})
+    os.replace(tmp_path, info_path)
+
 
 class VideoWriter:
 
@@ -448,6 +505,11 @@ class Recorder(VideoWriter):
         self.record_yolo_bbox = getattr(insect_config, "record_yolo_bbox", False)
         self.insect_record_length = 11 if self.record_yolo_bbox else 7
         self.missing_counts = {}
+        # id -> list of every sub-threshold DL association confidence seen
+        # while the track was unconfirmed (was a running max; see
+        # record_low_confidence_detections and save_track's confidence
+        # aggregation below). Popped once a track is DL-confirmed (its
+        # in-track "dl" records take over) or saved.
         self.low_confidence_hits = {}
         # id -> index into self.insect_tracks. insect_tracks is append-only
         # (entries are never removed once created, only saved-in-place), so
@@ -807,9 +869,7 @@ class Recorder(VideoWriter):
             conf = float(detection[5]) if len(detection) > 5 and detection[5] is not None else None
             if conf is None:
                 continue
-            current = self.low_confidence_hits.get(_insect_num)
-            if current is None or conf > current:
-                self.low_confidence_hits[_insect_num] = conf
+            self.low_confidence_hits.setdefault(_insect_num, []).append(conf)
 
         return None
     
@@ -1241,10 +1301,26 @@ class Recorder(VideoWriter):
 
             LOGGER.info(f'Completed tracking {insect_species}_{insect_num}. Insect track saved: {filename}')
             verified = track_id in self.dl_confirmed_tracks
-            if verified:
-                max_conf = self._max_dl_confidence(insect_track)
+            # Union of (a) DL confidences recorded into the track's own
+            # frames and (b) sub-threshold DL associations held aside while
+            # the track was unconfirmed. For a verified track (b) is empty
+            # (popped in record_DL_detections once confirmed); for an
+            # unconfirmed FGBG-sourced track (a) is empty (fgbg records
+            # carry confidence=None); for an unconfirmed DL-sourced track
+            # (source can be "dl" - see graduate_new_track/track_sources)
+            # (a) holds real confidences that the old verified-only branch
+            # discarded. dl_detection_count therefore means "DL detections
+            # associated with this track", on every path.
+            conf_values = self._dl_confidence_values(insect_track)
+            conf_values += self.low_confidence_hits.pop(track_id, None) or []
+            if conf_values:
+                max_conf = max(conf_values)
+                confidence_mean = statistics.fmean(conf_values)
+                confidence_median = statistics.median(conf_values)
+                dl_detection_count = len(conf_values)
             else:
-                max_conf = self.low_confidence_hits.get(track_id)
+                max_conf = confidence_mean = confidence_median = None
+                dl_detection_count = 0
             track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
             trait_score, trait_label = self._trait_score(insect_track)
             dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track)
@@ -1259,6 +1335,9 @@ class Recorder(VideoWriter):
                 dl_confirmed_ratio,
                 trait_score,
                 trait_label,
+                confidence_mean,
+                confidence_median,
+                dl_detection_count,
             )
             self.saved_track_ids.add(track_id)
             if verified:
@@ -1372,11 +1451,17 @@ class Recorder(VideoWriter):
 
         return interpolated_data
 
+    def _dl_confidence_values(self, insect_track: list) -> list[float]:
+        """Every DL-detection confidence recorded into this track's own
+        per-frame records (i.e. frames written by record_DL_detections /
+        the new-track graduation path), in frame order."""
+        return [
+            float(record[6]) for record in insect_track
+            if len(record) > 6 and record[5] == "dl" and record[6] is not None
+        ]
+
     def _max_dl_confidence(self, insect_track: list) -> float | None:
-        confidences = []
-        for record in insect_track:
-            if len(record) > 6 and record[5] == "dl" and record[6] is not None:
-                confidences.append(float(record[6]))
+        confidences = self._dl_confidence_values(insect_track)
         return max(confidences) if confidences else None
 
     def _dl_confirmed_ratio(self, insect_track: list) -> float | None:
@@ -1421,27 +1506,38 @@ class Recorder(VideoWriter):
         dl_confirmed_ratio: float | None = None,
         trait_score: float | None = None,
         trait_label: str | None = None,
+        confidence_mean: float | None = None,
+        confidence_median: float | None = None,
+        dl_detection_count: int | None = None,
     ) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
         info_path = os.path.join(self.output_directory, f"{video_name}_verification_Info.csv")
+        _ensure_verification_header(info_path, VERIFICATION_COLUMNS)
         should_write_header = not os.path.exists(info_path)
-        conf_value = "" if confidence is None else f"{confidence:.6f}"
-        distance_value = "" if distance is None else f"{distance:.3f}"
-        displacement_value = "" if displacement is None else f"{displacement:.3f}"
-        dl_confirmed_ratio_value = "" if dl_confirmed_ratio is None else f"{dl_confirmed_ratio:.6f}"
-        trait_score_value = "" if trait_score is None else f"{trait_score:.6f}"
-        trait_label_value = "" if trait_label is None else trait_label
-        with open(info_path, "a") as f:
+
+        def _fmt(value, digits=6):
+            return "" if value is None else f"{value:.{digits}f}"
+
+        row = {
+            "filename": track_filename,
+            "verification": str(verified),
+            "confidence": _fmt(confidence),
+            "track_length": track_length,
+            "detected_frames": detected_frames,
+            "distance": _fmt(distance, 3),
+            "displacement": _fmt(displacement, 3),
+            "dl_confirmed_ratio": _fmt(dl_confirmed_ratio),
+            "trait_score": _fmt(trait_score),
+            "trait_label": "" if trait_label is None else trait_label,
+            "confidence_mean": _fmt(confidence_mean),
+            "confidence_median": _fmt(confidence_median),
+            "dl_detection_count": "" if dl_detection_count is None else str(dl_detection_count),
+        }
+        with open(info_path, "a", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)
             if should_write_header:
-                f.write(
-                    "filename,verification,confidence,track_length,detected_frames,distance,displacement,"
-                    "dl_confirmed_ratio,trait_score,trait_label\n"
-                )
-            f.write(
-                f"{track_filename},{str(verified)},{conf_value},"
-                f"{track_length},{detected_frames},{distance_value},{displacement_value},"
-                f"{dl_confirmed_ratio_value},{trait_score_value},{trait_label_value}\n"
-            )
+                writer.writeheader()
+            writer.writerow(row)
 
     def _track_metrics(self, insect_track: list) -> tuple[int, int, float | None, float | None]:
         valid_positions = [r for r in insect_track if r[1] is not None and r[2] is not None]

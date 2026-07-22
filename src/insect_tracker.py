@@ -389,6 +389,44 @@ class FGBG_Detector(TrackingMethods):
         )
         return 1.0 + min(excess * self.activity_gain, self.activity_scale_cap - 1.0)
 
+    def _grid_cell_indices(self, detections: np.ndarray, frame_h: int, frame_w: int):
+        """Maps each blob centroid onto an NxN grid over the frame (N =
+        wind_dispersion_grid). Shared by _blob_dispersion (scene-wide spread)
+        and _max_cell_blob_count (local cluster density)."""
+        g = self.wind_dispersion_grid
+        xs = np.clip((detections[:, 0] / max(frame_w, 1) * g).astype(int), 0, g - 1)
+        ys = np.clip((detections[:, 1] / max(frame_h, 1) * g).astype(int), 0, g - 1)
+        return xs, ys
+
+    def _blob_dispersion(self, detections: np.ndarray, frame_h: int, frame_w: int) -> float:
+        """
+        Fraction of an NxN grid over the frame whose cells contain at least
+        one blob centroid. Wind sweeping the whole scene produces many blobs
+        spread widely (high fraction); a few real insects stay concentrated
+        in a handful of cells (low fraction).
+        """
+        if len(detections) == 0:
+            return 0.0
+
+        xs, ys = self._grid_cell_indices(detections, frame_h, frame_w)
+        occupied = len(set(zip(xs.tolist(), ys.tolist())))
+        return occupied / float(self.wind_dispersion_grid ** 2)
+
+    def _max_cell_blob_count(self, detections: np.ndarray, frame_h: int, frame_w: int) -> int:
+        """
+        Most blobs packed into any single grid cell. Catches the case
+        _blob_dispersion misses: a single rustling bush/clump concentrated
+        in one part of the frame - low scene-wide dispersion, but far denser
+        in its own cell than real insects (which rarely pack together this
+        tightly) would ever produce.
+        """
+        if len(detections) == 0:
+            return 0
+
+        xs, ys = self._grid_cell_indices(detections, frame_h, frame_w)
+        _cells, counts = np.unique(np.stack([xs, ys], axis=1), axis=0, return_counts=True)
+        return int(counts.max())
+
     def process_foreground_blobs(self,
                                  contours: np.ndarray)-> np.ndarray:
 
@@ -563,6 +601,18 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             self._candidate_thin_growth = getattr(wind_props, "candidate_thin_growth", self._candidate_thin_growth)
             self._candidate_thin_max_steps = getattr(wind_props, "candidate_thin_max_steps", self._candidate_thin_max_steps)
 
+            # Wind mode: YOLO gets first look at every track for a frame whose
+            # FGBG blobs look like wind-blown foliage - either scene-wide sway
+            # or a dense localized clump - rather than insects. FGBG only gets
+            # to rescue a track YOLO missed that frame if the match is tight
+            # enough to trust (see _detect_wind_mode / _confident_fgbg_rescue).
+            self.wind_yolo_only = getattr(wind_props, "wind_yolo_only", False)
+            self.wind_excess_blob_margin = getattr(wind_props, "wind_excess_blob_margin", 5)
+            self.wind_dispersion_grid = getattr(wind_props, "wind_dispersion_grid", 8)
+            self.wind_min_cell_fraction = getattr(wind_props, "wind_min_cell_fraction", 0.2)
+            self.wind_cluster_blob_threshold = getattr(wind_props, "wind_cluster_blob_threshold", 6)
+            self.wind_fallback_gate_scale = getattr(wind_props, "wind_fallback_gate_scale", 0.5)
+
         self.predictions = []
         self.max_interframe_travel = config.jump_distance
         self.compressed_video = source_config.compressed_video
@@ -706,6 +756,19 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             fgbg_associated_detections, fgbg_unassociated_detections, fg_detections = [], [], []
             fgbg_missing_insects = [i[0] for i in self.predictions]
 
+        wind_mode = self.fgbg_detector and self.dl_detector and self._detect_wind_mode(
+            fg_detections, self.predictions, frame.shape
+        )
+
+        if wind_mode:
+            LOGGER.info(
+                f"Wind mode (frame {nframe}): {len(fg_detections)} FGBG blobs vs "
+                f"{len(self.predictions)} tracked insects -> YOLO-first, "
+                f"confident-FGBG-fallback"
+            )
+            fgbg_associated_detections, fgbg_unassociated_detections = [], []
+            fgbg_missing_insects = [i[0] for i in self.predictions]
+
         new_insects_fgbg = fgbg_unassociated_detections if self.fgbg_detector else []
 
         if self.dl_detector is True:
@@ -716,7 +779,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 #     dl_predictions = np.vstack([dl_predictions,([row for row in self.predictions if fgbg_missing_insects[pred] == row[0]])])
             if ((len(fgbg_missing_insects) > 0 or len(fgbg_unassociated_detections) > 0)
                 or len(unverified_track_ids) > 0
-                or self.fgbg_detector is False):
+                or self.fgbg_detector is False
+                or wind_mode):
 
                 
                 dl_detections = self.run_dl_detector(frame, fg_detections)
@@ -753,7 +817,13 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 else:
                     new_insects = []
 
-                if len(dl_missing_insects) > 0 and len(fgbg_associated_detections) > 0:
+                # Outside wind mode this only runs once FGBG has already shown
+                # it found something this frame (len(fgbg_associated_detections) > 0
+                # from the pre-DL pass above). In wind mode that pass was
+                # skipped on purpose - YOLO gets first look at every track -
+                # so this is opted back in unconditionally for wind_mode,
+                # gated instead by _confident_fgbg_rescue below.
+                if len(dl_missing_insects) > 0 and (len(fgbg_associated_detections) > 0 or wind_mode):
                     missing_set = set(dl_missing_insects)
                     fg_pred_rows = [row for row in self.predictions if row[0] in missing_set]
                     fg_predictions = np.array(fg_pred_rows, dtype=float) if fg_pred_rows else np.zeros(shape=(0, 3))
@@ -761,6 +831,20 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                     fg_detections = self.remove_associated_detections(fg_detections, dl_associated_detections)
 
                     fgbg_associated_detections, fgbg_missing_insects, _ = self.process_detections(fg_detections, None, fg_predictions)
+
+                    if wind_mode:
+                        fgbg_associated_detections = self._confident_fgbg_rescue(
+                            fgbg_associated_detections, fg_predictions
+                        )
+                        rescued_ids = (
+                            set(int(d[0]) for d in fgbg_associated_detections)
+                            if len(fgbg_associated_detections) > 0 else set()
+                        )
+                        fgbg_missing_insects = [mid for mid in dl_missing_insects if mid not in rescued_ids]
+                        LOGGER.info(
+                            f"Wind mode fallback (frame {nframe}): confidently rescued "
+                            f"{len(rescued_ids)}/{len(missing_set)} YOLO-missed track(s) via FGBG"
+                        )
 
                     dl_missing_insects = fgbg_missing_insects
 
@@ -824,7 +908,67 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             low_conf_associated_detections,
             self.activity_scale,
         )
-    
+
+    def _detect_wind_mode(self, fg_detections: np.ndarray, predictions, frame_shape) -> bool:
+        """
+        True when this frame's FGBG blobs look like wind-blown foliage rather
+        than insects: more blobs than tracked insects, AND either
+          - scene-wide sway: blobs spread across a wide area of the frame, or
+          - a localized clump: blobs packed far more densely into one grid
+            cell than real insects (which stay comparatively spread out and
+            few) would ever produce - e.g. a single rustling bush confined
+            to one part of the frame, which stays scene-wide-dispersion-low.
+        """
+        if not self.wind_yolo_only:
+            return False
+
+        if len(fg_detections) <= len(predictions) + self.wind_excess_blob_margin:
+            return False
+
+        frame_h, frame_w = frame_shape[0], frame_shape[1]
+
+        dispersion = self._blob_dispersion(fg_detections, frame_h, frame_w)
+        if dispersion >= self.wind_min_cell_fraction:
+            return True
+
+        max_cell_count = self._max_cell_blob_count(fg_detections, frame_h, frame_w)
+        return max_cell_count >= self.wind_cluster_blob_threshold
+
+    def _confident_fgbg_rescue(self, fgbg_associated: np.ndarray, fg_predictions: np.ndarray) -> np.ndarray:
+        """
+        During wind mode, YOLO gets first look at every track; this filters
+        the FGBG-side rescue attempted afterwards for whatever YOLO missed
+        (see run_tracker) down to only "confident" matches. A raw FGBG blob
+        carries no model confidence score the way a DL detection does, so
+        the stand-in used here is positional: keep a match only if it lands
+        within wind_fallback_gate_scale x the track's own normal adaptive
+        gate (_build_gate_vector) of where it was predicted to be. A real
+        insect moves predictably frame to frame, so it stays tight to its
+        prediction even when YOLO happens to miss it; a wind blob landing
+        that close to an unrelated track's prediction, under a tightened
+        gate, is much less likely to be a coincidence.
+        """
+        if len(fgbg_associated) == 0 or len(fg_predictions) == 0:
+            return fgbg_associated
+
+        base_gate = self.max_interframe_travel[1] * self.wind_fallback_gate_scale
+        gate_vector = self._build_gate_vector(fg_predictions, base_gate)
+        pred_by_id = {
+            int(fg_predictions[i, 0]): (fg_predictions[i, 1], fg_predictions[i, 2], gate_vector[i])
+            for i in range(len(fg_predictions))
+        }
+
+        kept = []
+        for det in fgbg_associated:
+            entry = pred_by_id.get(int(det[0]))
+            if entry is None:
+                continue
+            px, py, gate = entry
+            dist = float(np.hypot(det[1] - px, det[2] - py))
+            if dist <= gate:
+                kept.append(det)
+
+        return np.array(kept) if kept else np.zeros((0, fgbg_associated.shape[1]))
 
     def clean_detections(self, prev_detections, current_detections, distance_thresh=3.0, area_ratio_thresh=0.25):
         """

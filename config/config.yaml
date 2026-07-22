@@ -173,6 +173,31 @@ insect_tracking:
       candidate_thin_growth: 1.5       # Per-step area-threshold growth when thinning excess candidates.
       candidate_thin_max_steps: 5      # Max thinning steps before falling back to keep-largest-N.
 
+      # Wind mode: when a frame's FGBG blobs look like wind-blown foliage
+      # rather than insects, YOLO gets first look at every tracked insect for
+      # that frame - YOLO is trained on insects and isn't fooled by moving
+      # plants the way blob detection is. FGBG isn't fully switched off
+      # though: a track YOLO misses that frame can still be rescued by FGBG,
+      # but only if the matched blob sits very close to where the track was
+      # predicted to be (wind_fallback_gate_scale) - tight enough that it's
+      # unlikely to be coincidental wind noise. This avoids fragmenting a
+      # real insect's track into several IDs just because YOLO missed one
+      # frame of it during a gust. Wind mode triggers on EITHER of two
+      # patterns (plus the excess-blob-count gate below, always required):
+      #   - scene-wide sway: blobs spread across a wide area of the frame
+      #     (wind_min_cell_fraction), or
+      #   - a localized clump: blobs packed far more densely into one grid
+      #     cell than real insects would (wind_cluster_blob_threshold) - e.g.
+      #     a single rustling bush confined to one part of the frame, which
+      #     stays scene-wide-dispersion-low but is locally very dense.
+      wind_yolo_only: False             # Enable wind mode.
+      wind_excess_blob_margin: 5        # Wind requires FGBG blob count > tracked insects + this margin.
+      wind_dispersion_grid: 8           # Frame split into an NxN grid for both metrics below.
+      wind_min_cell_fraction: 0.2       # Scene-wide: blobs must occupy >= this fraction of grid cells.
+      wind_cluster_blob_threshold: 6    # Localized: blobs packed into any single grid cell >= this count.
+      wind_fallback_gate_scale: 0.5     # FGBG may rescue a YOLO-missed track only within this x the
+                                        # normal FGBG jump gate of its predicted position (tighter = stricter).
+
   spatial_filtering:
     use_include_zone: False
     include_zone_coord: [0, 0, 0, 0]
