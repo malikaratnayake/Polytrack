@@ -283,6 +283,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._bindings: list[dict] = []
         self._zone_label: QLabel | None = None
         self._tags_label: QLabel | None = None
+        self._flower_tags_label: QLabel | None = None
         self._build()
         self._autoload()
 
@@ -485,6 +486,21 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(50, 0, 5000, 1, unit="px"),
                   ["insect_tracking", "jump_distance", 0], "num_index")
 
+        self._group(v, "Track verification")
+        verify_note = _label(
+            "A saved track is marked verified once at least this fraction of its detected "
+            "frames are DL detections - regardless of whether it started as an FGBG blob or "
+            "a DL detection. Below the bar it's \"DL unverified\" (some DL evidence, not enough); "
+            "with no DL evidence at all it's \"FGBG only\".", size=10, tone="text_dim")
+        verify_note.setWordWrap(True)
+        v.addWidget(verify_note)
+        self._add(v, "Verified confidence ratio", "Fraction of a track's detections that must be high-confidence DL for it to count as verified",
+                  Slider(0.25, 0.0, 1.0, is_float=True, decimals=2,
+                         display_fn=lambda v: f"{int(round(v * 100))}%"),
+                  ["insect_tracking", "verified_confidence_ratio_threshold"], "num")
+        self._add(v, "Enable TRAIT scoring", "Score every saved track with TRAIT, a trajectory-shape insect classifier (informational only)",
+                  ToggleSwitch(), ["insect_tracking", "trait", "enabled"], "bool")
+
         self._group(v, "Adaptive association gate")
         self._add(v, "Speed multiplier", "Widens the gate per px/frame of a track's recent speed",
                   Stepper(2.0, 0.0, 10.0, 0.1, is_float=True, decimals=2),
@@ -643,6 +659,12 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._group(v, "Tracking")
         self._add(v, "Track flowers", "Enable flower detection & shading",
                   ToggleSwitch(), ["flower_tracking", "track"], "bool")
+        flower_tags_row = QWidget(); ftr = QHBoxLayout(flower_tags_row); ftr.setContentsMargins(0, 0, 0, 0); ftr.setSpacing(8)
+        self._flower_tags_label = StatusPill("flower · class 0", tone="yellow")
+        edit_flower_tags = PolyButton("Edit", variant="ghost", small=True)
+        edit_flower_tags.clicked.connect(self._edit_flower_tags)
+        ftr.addWidget(self._flower_tags_label); ftr.addWidget(edit_flower_tags)
+        v.addWidget(form_row("Flower species", "One or more flower classes from the detection model - each gets its own colour in the output video once more than one is set", flower_tags_row))
         self._add(v, "Position source", "detection = YOLO model, annotation = manual YOLO-format .txt files",
                   Segmented(["detection", "annotation"]), ["flower_tracking", "position_source"], "seg")
         self._add(v, "Annotation directory", "Folder of YOLO-format .txt files (used when position source is annotation)",
@@ -771,6 +793,7 @@ class SetupScreen(BackgroundMixin, QWidget):
             except Exception:
                 pass
         self._refresh_tags()
+        self._refresh_flower_tags()
         self._refresh_zone()
 
     def _collect(self):
@@ -876,6 +899,40 @@ class SetupScreen(BackgroundMixin, QWidget):
         set_path(self._config, ["insect_tracking", "labels"], new_labels)
         set_path(self._config, ["insect_tracking", "classes"], new_classes)
         self._refresh_tags()
+
+    def _refresh_flower_tags(self):
+        labels = get_path(self._config, ["flower_tracking", "labels"]) or []
+        classes = get_path(self._config, ["flower_tracking", "classes"]) or []
+        parts = []
+        for i, lab in enumerate(labels):
+            cls = classes[i] if i < len(classes) else "?"
+            parts.append(f"{lab} · class {cls}")
+        if self._flower_tags_label:
+            self._flower_tags_label.set_tone("yellow", "  |  ".join(parts) if parts else "none")
+
+    def _edit_flower_tags(self):
+        labels = get_path(self._config, ["flower_tracking", "labels"]) or []
+        classes = get_path(self._config, ["flower_tracking", "classes"]) or []
+        lab_txt, ok = QInputDialog.getText(self, "Flower species",
+                                           "Comma-separated labels:", text=", ".join(map(str, labels)))
+        if not ok:
+            return
+        cls_txt, ok = QInputDialog.getText(self, "Flower classes",
+                                           "Comma-separated class IDs:", text=", ".join(map(str, classes)))
+        if not ok:
+            return
+        new_labels = [s.strip() for s in lab_txt.split(",") if s.strip()]
+        new_classes = []
+        for s in cls_txt.split(","):
+            s = s.strip()
+            if s:
+                try:
+                    new_classes.append(int(s))
+                except ValueError:
+                    new_classes.append(s)
+        set_path(self._config, ["flower_tracking", "labels"], new_labels)
+        set_path(self._config, ["flower_tracking", "classes"], new_classes)
+        self._refresh_flower_tags()
 
     def _refresh_validity(self) -> bool:
         required = ["directories", "source", "output", "insect_tracking", "flower_tracking"]

@@ -66,9 +66,11 @@ def _to_int(value) -> int | None:
 
 def dl_category(row: dict) -> str:
     """Coarse DL-evidence bucket for the Validation queue's filter
-    checkboxes: "verified" (DL-confirmed track), "detected" (DL saw it at
-    least once but it was never confirmed), or "fgbg" (no DL evidence at
-    all). Prefers the honest dl_detection_count signal (added alongside
+    checkboxes: "verified" (>= verified_confidence_ratio_threshold of the
+    track's detected frames are DL, regardless of whether it originated
+    from FGBG or DL), "dl_unverified" (DL saw it at least once but the
+    ratio never cleared the bar), or "fgbg" (no DL evidence at all).
+    Prefers the honest dl_detection_count signal (added alongside
     confidence_mean/median); falls back to the older confidence-is-NaN
     check for *_verification_Info.csv files written before those columns
     existed."""
@@ -76,8 +78,8 @@ def dl_category(row: dict) -> str:
         return "verified"
     count = row.get("dl_detection_count")
     if count is not None:
-        return "detected" if count > 0 else "fgbg"
-    return "detected" if row.get("confidence") is not None else "fgbg"
+        return "dl_unverified" if count > 0 else "fgbg"
+    return "dl_unverified" if row.get("confidence") is not None else "fgbg"
 
 
 def discover_verification_rows(tracks_dir: Path) -> list[dict]:

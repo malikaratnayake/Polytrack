@@ -49,7 +49,7 @@ def looks_like_track_csv(csv_path: Path) -> bool:
 
 
 _PASSTHROUGH_COLUMNS = (
-    "insect_area", "detection_method", "confidence",
+    "flower", "insect_area", "detection_method", "confidence",
     "yolo_x", "yolo_y", "yolo_w", "yolo_h",
 )
 
@@ -57,7 +57,7 @@ _PASSTHROUGH_COLUMNS = (
 def load_track_csv(csv_path: Path) -> pd.DataFrame:
     """Load a track CSV robustly and normalise column names to nframe/x/y,
     plus (whichever exist - see insect_recorder.py's header comment for
-    the raw, whitespace-padded layout) insect_area/detection_method/
+    the raw, whitespace-padded layout) flower/insect_area/detection_method/
     confidence/yolo_x/yolo_y/yolo_w/yolo_h. dataset.py needs these
     trailing columns for bbox derivation; playback only ever asks for
     nframe/x/y (see track_points_by_frame)."""

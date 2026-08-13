@@ -244,22 +244,28 @@ class FlowerRecorder():
     
     def get_last_recorded_flower_positions(self):
         """
-        Returns [flower_id, cx, cy, radius] per flower, using the
+        Returns [flower_id, cx, cy, radius, species] per flower, using the
         EMA-smoothed position/radius (not the raw last detection) - this is
         what drives visit detection and the video overlay, so a single
         jittery detection can't move a flower's effective position outright.
+
+        species (flower_tracks[i][1]) is fixed at the flower's creation and
+        carried along unchanged - it is not part of the smoothing, just
+        along for the ride so callers (e.g. per-species overlay colouring)
+        don't need a separate lookup.
         """
         last_recorded_flowers = []
 
         for flower in self.flower_tracks:
             flower_id = flower[0]
+            species = flower[1]
             smoothed = self.flower_smoothed.get(flower_id)
             if smoothed is not None:
-                last_recorded_flowers.append([flower_id, smoothed["x"], smoothed["y"], smoothed["radius"]])
+                last_recorded_flowers.append([flower_id, smoothed["x"], smoothed["y"], smoothed["radius"], species])
             else:
                 # Defensive fallback; every flower gets a smoothed entry the
                 # moment it's first recorded, so this should not trigger.
-                last_recorded_flowers.append([flower_id, flower[2][-1][1], flower[2][-1][2], flower[2][-1][3]])
+                last_recorded_flowers.append([flower_id, flower[2][-1][1], flower[2][-1][2], flower[2][-1][3], species])
 
         return last_recorded_flowers
     

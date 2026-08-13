@@ -60,7 +60,7 @@ def test_discover_verification_rows_old_schema_new_keys_are_none(tmp_path):
     assert row["dl_detection_count"] is None
     # dl_category falls back to the confidence-is-present check when
     # dl_detection_count is absent (pre-upgrade file).
-    assert row["dl_category"] == "detected"
+    assert row["dl_category"] == "dl_unverified"
 
 
 def test_discover_verification_rows_nested_dirs(tmp_path):
@@ -82,7 +82,7 @@ def test_discover_verification_rows_nested_dirs(tmp_path):
 
 def test_dl_category_fgbg_when_no_dl_evidence():
     assert dl_category({"verified": False, "dl_detection_count": 0}) == "fgbg"
-    assert dl_category({"verified": False, "dl_detection_count": 2}) == "detected"
+    assert dl_category({"verified": False, "dl_detection_count": 2}) == "dl_unverified"
     assert dl_category({"verified": True, "dl_detection_count": 0}) == "verified"
 
 

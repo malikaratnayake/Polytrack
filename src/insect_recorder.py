@@ -24,6 +24,7 @@ import numpy as np
 import os
 import logging
 import math
+import shutil
 import statistics
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -111,6 +112,7 @@ class VideoWriter:
                  flower_display_shape: str = "Circle",
                  show_flower_border_extension: bool = True,
                  mark_insects_on_flower: bool = True,
+                 flower_species_colouring: bool = False,
                  frame_pipe: str | None = None) -> None:
 
         self.width, self.height, self.fps = input_video_dimensions[0], input_video_dimensions[1], framerate
@@ -130,6 +132,10 @@ class VideoWriter:
         self.flower_display_shape = flower_display_shape
         self.show_flower_border_extension = show_flower_border_extension
         self.mark_insects_on_flower = mark_insects_on_flower
+        # Only colour-code flowers by species once there's more than one
+        # species configured - keeps the original single-colour overlay
+        # unchanged for existing single-class ("flower") setups.
+        self.flower_species_colouring = flower_species_colouring
 
         if self.save_video_output or self.show_video_output:
             self.trajectory_frame = np.zeros((input_video_dimensions[1],input_video_dimensions[0],3), np.uint8)
@@ -240,7 +246,8 @@ class VideoWriter:
             self.rebuild_trajectory = False
 
         verified_ids = getattr(self, "dl_confirmed_tracks", set())
-        
+        dl_sources = getattr(self, "track_sources", {})
+
         try:
             if len(self.latest_flower_positions) > 0 and self.updated_flower_positions_recorded is False:
                 for flower in self.latest_flower_positions:
@@ -248,8 +255,9 @@ class VideoWriter:
                     _center_x = int(flower[1])
                     _center_y = int(flower[2])
                     _radius = int(flower[3])
+                    _species = int(flower[4]) if len(flower) > 4 else 0
                     _expanded_radius = int(round(_radius * self.flower_border))
-                    self._shade_flower_area((_center_x, _center_y), _radius, _expanded_radius)
+                    self._shade_flower_area((_center_x, _center_y), _radius, _expanded_radius, self._flower_colour(_species))
                     cv2.putText(self.trajectory_frame, 'F' + str(_flower_num), (_center_x + _expanded_radius, _center_y), cv2.FONT_HERSHEY_DUPLEX , 0.7, (0,255,255), 1, cv2.LINE_AA)
                 self.updated_flower_positions_recorded = True
         except Exception as e:
@@ -259,6 +267,8 @@ class VideoWriter:
         for detection in detections_for_predictions:
             _insect_num, _x0, _y0, _x1, _y1 = detection[:5]
             if _insect_num in missing_ids:
+                continue
+            if _insect_num not in verified_ids and dl_sources.get(_insect_num) != "dl":
                 continue
             colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
 
@@ -274,6 +284,8 @@ class VideoWriter:
 
         for record in new_insect_detections:
             _insect_num,_species, _x, _y = record
+            if _insect_num not in verified_ids and dl_sources.get(_insect_num) != "dl":
+                continue
             colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
             cv2.circle(self.trajectory_frame, (_x, _y), 3, colour, 4)
             cv2.putText(self.trajectory_frame, str(self.tracking_insects[int(_species)])+' ' + str(_insect_num), (_x+20, _y+20), cv2.FONT_HERSHEY_DUPLEX , 0.7, colour, 1, cv2.LINE_AA) 
@@ -342,7 +354,20 @@ class VideoWriter:
         cv2.line(self.trajectory_frame, (_x - size, _y), (_x + size, _y), colour, thickness)
         cv2.line(self.trajectory_frame, (_x, _y - size), (_x, _y + size), colour, thickness)
 
-    def _shade_flower_area(self, center: tuple[int, int], radius: int, expanded_radius: int) -> None:
+    def _flower_colour(self, species: int) -> tuple[int, int, int]:
+        """
+        Overlay colour for a flower. With a single configured flower
+        species this stays the original fixed teal/yellow so existing
+        single-class setups render unchanged; with multiple species
+        configured, each species gets its own colour from the same
+        palette used for insect tracks so species are visually
+        distinguishable in the output video.
+        """
+        if not self.flower_species_colouring:
+            return (0, 220, 255)
+        return self.track_colour(int(species))
+
+    def _shade_flower_area(self, center: tuple[int, int], radius: int, expanded_radius: int, colour: tuple[int, int, int] = (0, 220, 255)) -> None:
         overlay = self.trajectory_frame.copy()
         shape = str(self.flower_display_shape).lower()
         if shape == "box":
@@ -351,12 +376,12 @@ class VideoWriter:
             y1 = int(center[1] - r)
             x2 = int(center[0] + r)
             y2 = int(center[1] + r)
-            cv2.rectangle(overlay, (x1, y1), (x2, y2), (0, 220, 255), -1)
+            cv2.rectangle(overlay, (x1, y1), (x2, y2), colour, -1)
         else:
-            cv2.circle(overlay, center, radius, (0, 220, 255), -1)
+            cv2.circle(overlay, center, radius, colour, -1)
         self.trajectory_frame = cv2.addWeighted(overlay, 0.3, self.trajectory_frame, 0.7, 0)
         if shape != "box" and self.show_flower_border_extension:
-            self._draw_dotted_circle(center, expanded_radius, (0, 220, 255), 2)
+            self._draw_dotted_circle(center, expanded_radius, colour, 2)
 
     def _draw_dotted_circle(
         self,
@@ -418,16 +443,20 @@ class VideoWriter:
             _center_x = int(flower[1])
             _center_y = int(flower[2])
             _radius = int(flower[3])
+            _species = int(flower[4]) if len(flower) > 4 else 0
             _expanded_radius = int(round(_radius * self.flower_border))
-            self._shade_flower_area((_center_x, _center_y), _radius, _expanded_radius)
+            self._shade_flower_area((_center_x, _center_y), _radius, _expanded_radius, self._flower_colour(_species))
             cv2.putText(self.trajectory_frame, 'F' + str(_flower_num), (_center_x + _expanded_radius, _center_y), cv2.FONT_HERSHEY_DUPLEX , 0.7, (0,255,255), 1, cv2.LINE_AA)
 
     def _redraw_insect_tracks(self) -> None:
         if not hasattr(self, "insect_tracks"):
             return
         verified_ids = getattr(self, "dl_confirmed_tracks", set())
+        dl_sources = getattr(self, "track_sources", {})
         for track in self.insect_tracks:
             _insect_num = int(track[0])
+            if _insect_num not in verified_ids and dl_sources.get(_insect_num) != "dl":
+                continue
             colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
             records = track[3]
             prev_x = prev_y = None
@@ -461,7 +490,9 @@ class Recorder(VideoWriter):
         flower_display_shape = getattr(flower_config, "output_shape", "Circle") if flower_config is not None else "Circle"
         show_flower_border_extension = getattr(flower_config, "show_border_extension", True) if flower_config is not None else True
         mark_insects_on_flower = getattr(flower_config, "mark_insects_on_flower", True) if flower_config is not None else True
-        
+        flower_labels = getattr(flower_config, "labels", []) if flower_config is not None else []
+        flower_species_colouring = len(flower_labels or []) > 1
+
         VideoWriter.__init__(self,
                             input_video_dimensions = video_resolution,
                             output_video_dimensions = output_config.resolution,
@@ -477,6 +508,7 @@ class Recorder(VideoWriter):
                             flower_display_shape = flower_display_shape,
                             show_flower_border_extension = show_flower_border_extension,
                             mark_insects_on_flower = mark_insects_on_flower,
+                            flower_species_colouring = flower_species_colouring,
                             frame_pipe = frame_pipe)
         
         self.insect_tracks = []
@@ -497,6 +529,15 @@ class Recorder(VideoWriter):
         self.compressed_time_as_filename = output_config.compressed_time_as_filename
         self.spatial_filtering = insect_config.spatial_filtering
         self.new_track_distance_thresh = getattr(insect_config, "new_track_distance_thresh", 20)
+        # A saved track is "verified" once at least this fraction of its
+        # detected (non-missing) frames are DL detections - regardless of
+        # whether the track originated from FGBG or DL. Unlike the older
+        # origin-gated dl_confirmed_tracks check (which could never mark a
+        # DL-origin track verified no matter how many DL hits it had), this
+        # judges every track by the same evidence-ratio bar. See save_track.
+        self.verified_confidence_ratio_threshold = getattr(
+            insect_config, "verified_confidence_ratio_threshold", 0.25
+        )
         self.track_sources = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
@@ -1256,7 +1297,22 @@ class Recorder(VideoWriter):
         detected_positions = len([record[1] for record in insect_track if record[1] is not None])
         if detected_positions >= self.min_track_length:
             filename = str(insect_species)+'_'+str(insect_num)
-            output_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'.csv'
+
+            # Verification status has to be known before we pick where to
+            # write the track, so it can be routed into an "unverified"
+            # subfolder rather than the main output folder. Indices 1/5/6
+            # (position/detection_method/confidence) are unaffected by the
+            # yolo-bbox padding below, so this is safe to compute first.
+            dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track)
+            verified = bool(dl_confirmed_ratio) and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
+
+            if verified:
+                save_directory = self.output_directory
+            else:
+                save_directory = os.path.join(self.output_directory, 'unverified')
+                os.makedirs(save_directory, exist_ok=True)
+
+            output_filepath = os.path.join(save_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'.csv'
             insect_track = [
                 record + [None] * (self.insect_record_length - len(record))
                 if len(record) < self.insect_record_length
@@ -1279,7 +1335,7 @@ class Recorder(VideoWriter):
                         f.write(f"{record[0]},{record[1]},{record[2]},{record[3]},{record[4]},{record[5]},{record[6]}\n")
 
             if self.compressed_video is True:
-                interpolated_output_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'-post_processed.csv'
+                interpolated_output_filepath = os.path.join(save_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'-post_processed.csv'
 
                 with open(interpolated_output_filepath, 'w') as f:
                     insect_track = self.process_and_interpolate_track(insect_track)
@@ -1300,7 +1356,6 @@ class Recorder(VideoWriter):
 
 
             LOGGER.info(f'Completed tracking {insect_species}_{insect_num}. Insect track saved: {filename}')
-            verified = track_id in self.dl_confirmed_tracks
             # Union of (a) DL confidences recorded into the track's own
             # frames and (b) sub-threshold DL associations held aside while
             # the track was unconfirmed. For a verified track (b) is empty
@@ -1323,9 +1378,12 @@ class Recorder(VideoWriter):
                 dl_detection_count = 0
             track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
             trait_score, trait_label = self._trait_score(insect_track)
-            dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track)
+            track_filename = (
+                os.path.basename(output_filepath) if verified
+                else os.path.join('unverified', os.path.basename(output_filepath))
+            )
             self._append_verification_info(
-                os.path.basename(output_filepath),
+                track_filename,
                 verified,
                 max_conf,
                 track_length,
@@ -1342,6 +1400,15 @@ class Recorder(VideoWriter):
             self.saved_track_ids.add(track_id)
             if verified:
                 self.saved_verified_track_ids.add(track_id)
+            else:
+                # manual_verification() wrote the snapshot into the flat
+                # output directory at track-graduation time, before
+                # verification status was known - relocate it alongside the
+                # unverified track CSV so per-track outputs stay together.
+                snapshot_filename = os.path.basename(self.output_directory)+'_'+str(insect_species)+'_'+str(insect_num)+'_img.png'
+                old_snapshot_path = os.path.join(self.output_directory, snapshot_filename)
+                if os.path.exists(old_snapshot_path):
+                    shutil.move(old_snapshot_path, os.path.join(save_directory, snapshot_filename))
 
         else:
             LOGGER.info(f'Insect {insect_species}_{insect_num} was not tracked long enough. Insect track not saved')
@@ -1467,12 +1534,17 @@ class Recorder(VideoWriter):
     def _dl_confirmed_ratio(self, insect_track: list) -> float | None:
         """
         Fraction of a track's detected (non-missing) frames whose
-        detection_method is "dl" rather than "fgbg". A track built almost
-        entirely from FGBG blobs with few/no DL hits is far more likely to
-        be wind-blown debris than a real insect - the model never agreed
-        it was there. Cheap to compute (one pass) and, unlike verified/
-        trait_score, available for every saved track regardless of
-        whether secondary_verification or TRAIT are enabled.
+        detection_method is "dl" rather than "fgbg". Every in-track "dl"
+        record already cleared the class's detection_confidence threshold
+        (sub-threshold hits go to low_confidence_hits instead - see
+        __process_dl_detections), so this doubles as "fraction of detections
+        above the confidence threshold" and is what save_track compares
+        against verified_confidence_ratio_threshold to decide `verified`.
+        A track built almost entirely from FGBG blobs with few/no DL hits
+        is far more likely to be wind-blown debris than a real insect - the
+        model never agreed it was there. Cheap to compute (one pass) and
+        available for every saved track regardless of whether
+        secondary_verification or TRAIT are enabled.
         """
         detected = [r for r in insect_track if len(r) > 5 and r[1] is not None and r[5] is not None]
         if not detected:

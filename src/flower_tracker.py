@@ -6,8 +6,14 @@ Flower detection and frame-to-frame tracking for Polytrack.
 Classes
 -------
 DL_Flower_Detector
-    Wraps a YOLOv8 model to detect flower bounding boxes and convert them
-    to circle representations (centre + radius) for compact tracking.
+    Wraps an Ultralytics YOLO model (any architecture the installed
+    ultralytics package supports, e.g. YOLOv8 through YOLO26 - the
+    checkpoint's architecture is auto-detected on load) to detect flower
+    bounding boxes and convert them to circle representations (centre +
+    radius) for compact tracking. Multiple flower classes are supported
+    end-to-end: config.classes/config.labels may list more than one
+    species, and detections keep their class id through merging,
+    tracking, and recording.
 
 FlowerTracker
     Combines DL_Flower_Detector with TrackingMethods to associate detected
@@ -92,11 +98,17 @@ def load_yolo_annotations(annotation_file: str, frame_width: int, frame_height: 
 
 class DL_Flower_Detector():
     """
-    YOLOv8-based detector that returns flower positions as (cx, cy, radius).
+    Ultralytics YOLO-based detector that returns flower positions as
+    (cx, cy, radius, class, confidence). Works with any YOLO checkpoint the
+    installed ultralytics package can load (YOLOv8-YOLO26); the class name
+    passed to the ultralytics YOLO() constructor doesn't change across
+    architectures, so no version-specific handling is needed here.
 
-    After raw YOLO inference, overlapping bounding boxes are merged and each
-    merged box is converted to a minimum-enclosing circle so that downstream
-    tracking only needs to deal with a single scalar radius per flower.
+    After raw YOLO inference, overlapping bounding boxes of the *same
+    class* are merged (see _merge_overlaps) and each merged box is
+    converted to a minimum-enclosing circle so that downstream tracking
+    only needs to deal with a single scalar radius per flower. Overlapping
+    boxes from different flower classes are kept separate.
     """
 
     def __init__(self,
@@ -178,7 +190,12 @@ class DL_Flower_Detector():
                 i = 0
                 while i < len(merged):
                     other = merged[i]
-                    if self._overlap_ratio_xyxy(np.array(base[:4]), np.array(other[:4])) >= overlap_thresh:
+                    # Only merge boxes of the same class - with multiple flower
+                    # species, two overlapping detections of different species
+                    # (e.g. one flower growing through another) must stay separate
+                    # rather than collapsing into a single mixed-species blob.
+                    same_class = int(round(bclass)) == int(round(other[4]))
+                    if same_class and self._overlap_ratio_xyxy(np.array(base[:4]), np.array(other[:4])) >= overlap_thresh:
                         bx1 = min(bx1, other[0])
                         by1 = min(by1, other[1])
                         bx2 = max(bx2, other[2])

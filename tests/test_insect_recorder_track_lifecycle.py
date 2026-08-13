@@ -7,7 +7,7 @@ import numpy as np
 from insect_recorder import Recorder
 
 
-def _make_recorder(tmp_path, min_track_length: int = 1) -> Recorder:
+def _make_recorder(tmp_path, min_track_length: int = 1, verified_confidence_ratio_threshold: float = 0.25) -> Recorder:
     insect_config = SimpleNamespace(
         edge_analysis=SimpleNamespace(
             edge_pixels=40,
@@ -27,6 +27,7 @@ def _make_recorder(tmp_path, min_track_length: int = 1) -> Recorder:
         ),
         new_track_distance_thresh=5,
         record_yolo_bbox=False,
+        verified_confidence_ratio_threshold=verified_confidence_ratio_threshold,
     )
     output_config = SimpleNamespace(
         resolution=[100, 100],
@@ -191,14 +192,21 @@ def test_confidence_mean_is_mean_not_running_max_for_low_confidence_track(tmp_pa
     assert int(rows[0]["dl_detection_count"]) == 3
 
 
-def test_dl_sourced_unconfirmed_track_records_its_dl_confidences(tmp_path):
+def test_dl_sourced_track_is_verified_by_confidence_ratio_not_origin(tmp_path):
     """
-    A track can be DL-sourced (track_sources[id] == "dl") without ever
-    being added to dl_confirmed_tracks, since that set is only populated
-    for fgbg-sourced tracks that later get a DL hit (record_DL_detections).
-    Before the union fix, such a track's real in-track "dl" confidences
-    were discarded in favour of an empty low_confidence_hits lookup,
-    leaving `confidence` blank despite the track having DL evidence.
+    verified is decided purely by dl_confirmed_ratio (fraction of detected
+    frames that are DL) against verified_confidence_ratio_threshold - it no
+    longer matters whether the track originated from FGBG or DL. A track
+    can be DL-sourced (track_sources[id] == "dl") without ever being added
+    to the legacy dl_confirmed_tracks set (that set is only populated for
+    fgbg-sourced tracks that later get a DL hit - see record_DL_detections),
+    but it must still show up as verified here since 100% of its detected
+    frames are DL, well above the default 0.25 threshold.
+
+    This also regression-tests the union fix: such a track's real in-track
+    "dl" confidences must not be discarded in favour of an empty
+    low_confidence_hits lookup, which would leave `confidence` blank
+    despite the track having DL evidence.
     """
     recorder = _make_recorder(tmp_path, min_track_length=1)
     insect_id = _new_insect(recorder)  # graduates via a "dl" hit at 0.9
@@ -211,10 +219,102 @@ def test_dl_sourced_unconfirmed_track_records_its_dl_confidences(tmp_path):
 
     rows = _verification_info_rows(recorder)
     assert len(rows) == 1
-    assert rows[0]["verification"] == "False"
+    assert rows[0]["verification"] == "True"
+    assert float(rows[0]["dl_confirmed_ratio"]) == 1.0
     assert float(rows[0]["confidence"]) == 0.9
     assert float(rows[0]["confidence_mean"]) == 0.9
     assert int(rows[0]["dl_detection_count"]) == 1
+
+
+def _set_track_records(recorder, position, records):
+    recorder.insect_tracks[position][3] = records
+
+
+def test_verified_at_exactly_the_ratio_threshold(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.25)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # 1 dl + 3 fgbg = 4 detected frames, ratio exactly 0.25 (>= threshold).
+    _set_track_records(recorder, position, [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 51, 51, None, 100, "fgbg", None],
+        [3, 52, 52, None, 100, "fgbg", None],
+        [4, 53, 53, None, 100, "fgbg", None],
+    ])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.25
+    assert rows[0]["verification"] == "True"
+
+
+def test_dl_unverified_below_ratio_threshold(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.25)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # 1 dl + 4 fgbg = 5 detected frames, ratio 0.2 (< 0.25 threshold) - has
+    # DL evidence but not enough to be verified ("dl_unverified" bucket).
+    _set_track_records(recorder, position, [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 51, 51, None, 100, "fgbg", None],
+        [3, 52, 52, None, 100, "fgbg", None],
+        [4, 53, 53, None, 100, "fgbg", None],
+        [5, 54, 54, None, 100, "fgbg", None],
+    ])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.2
+    assert rows[0]["verification"] == "False"
+
+
+def test_verified_ratio_threshold_is_configurable(tmp_path):
+    """The same 0.2 ratio that fails the default 0.25 threshold must pass
+    once the threshold is configured lower."""
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    _set_track_records(recorder, position, [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 51, 51, None, 100, "fgbg", None],
+        [3, 52, 52, None, 100, "fgbg", None],
+        [4, 53, 53, None, 100, "fgbg", None],
+        [5, 54, 54, None, 100, "fgbg", None],
+    ])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.2
+    assert rows[0]["verification"] == "True"
+
+
+def test_fgbg_only_track_never_verified_even_at_zero_threshold(tmp_path):
+    """
+    "No DL evidence at all" (fgbg only) is a harder floor than "ratio below
+    the bar" (dl_unverified) - a zero-DL track must never be verified, even
+    if an operator sets the ratio threshold all the way down to 0.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.0)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    _set_track_records(recorder, position, [[1, 50, 50, None, 100, "fgbg", None]])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.0
+    assert rows[0]["verification"] == "False"
 
 
 def test_confidence_columns_blank_for_fgbg_only_track(tmp_path):

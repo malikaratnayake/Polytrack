@@ -178,7 +178,11 @@ class TracknRecord():
                     predicted_position = self.TrackInsects.predict_next(for_predictions)
 
 
-                    if self.TrackFlowers is not None and ((self.compressed_video and (nframe in self.full_frame_numbers)) or (not self.compressed_video and (nframe == 5 or nframe % self.flower_detection_interval == 0))):
+                    if self.TrackFlowers is not None and (
+                        nframe == 1
+                        or (self.compressed_video and (nframe in self.full_frame_numbers))
+                        or (not self.compressed_video and nframe % self.flower_detection_interval == 0)
+                    ):
                         associated_flower_detections, missing_flowers, new_flower_detections = self.TrackFlowers.run_flower_tracker(frame, flower_predictions)
                         flower_detections_for_predictions, latest_flower_positions = self.RecordFlowers.record_flowers(mapped_frame_num, associated_flower_detections, missing_flowers, new_flower_detections)
                         flower_predictions = self.TrackFlowers.predict_next(flower_detections_for_predictions)
@@ -749,19 +753,31 @@ if __name__ == "__main__":
             # Create a new Config object with the updated configuration
             this_config = Config(this_config_dict)
 
-            # Pass this_config to the main function
-            main(
-                this_config,
-                INSECT_CONFIG,
-                FLOWER_CONFIG,
-                OUTPUT_CONFIG,
-                SOURCE_CONFIG,
-                video_index=video_index,
-                total_videos=total_videos,
-                override_output=override_output,
-                skip_existing=skip_existing,
-                frame_pipe=frame_pipe,
-            )
+            # Pass this_config to the main function. A crash partway through one
+            # video (bad frame, model error, ...) must not take the rest of the
+            # queue down with it - log it and move on to the next video, same
+            # as the >1-worker path already does per-future below.
+            video_name = Path(combo[0]).name
+            try:
+                main(
+                    this_config,
+                    INSECT_CONFIG,
+                    FLOWER_CONFIG,
+                    OUTPUT_CONFIG,
+                    SOURCE_CONFIG,
+                    video_index=video_index,
+                    total_videos=total_videos,
+                    override_output=override_output,
+                    skip_existing=skip_existing,
+                    frame_pipe=frame_pipe,
+                )
+            except KeyboardInterrupt:
+                raise
+            except SystemExit:
+                raise
+            except Exception as exc:
+                LOGGER.error(f"Video failed: {video_name}: {exc}")
+                print(f"[{video_index}/{total_videos}] FAILED: {video_name}: {exc}")
     else:
         work_items = []
         for video_index, combo in enumerate(parameter_combos, start=1):

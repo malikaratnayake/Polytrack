@@ -71,9 +71,9 @@ class FiltersPanel(QWidget):
         lay.addWidget(_eyebrow("Track filters"))
 
         self.chk_verified = QCheckBox("DL verified")
-        self.chk_detected = QCheckBox("DL detected")
+        self.chk_unverified = QCheckBox("DL unverified")
         self.chk_fgbg = QCheckBox("FGBG only")
-        for chk in (self.chk_verified, self.chk_detected, self.chk_fgbg):
+        for chk in (self.chk_verified, self.chk_unverified, self.chk_fgbg):
             chk.setChecked(True)
             chk.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             chk.stateChanged.connect(lambda _: self.changed.emit())
@@ -84,8 +84,8 @@ class FiltersPanel(QWidget):
         allowed = set()
         if self.chk_verified.isChecked():
             allowed.add("verified")
-        if self.chk_detected.isChecked():
-            allowed.add("detected")
+        if self.chk_unverified.isChecked():
+            allowed.add("dl_unverified")
         if self.chk_fgbg.isChecked():
             allowed.add("fgbg")
         return allowed
@@ -796,7 +796,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.lbl_ratio.setText(_fmt(row.get("dl_confirmed_ratio")))
         self.lbl_length.setText(_fmt(row.get("track_length"), digits=0))
         category = row.get("dl_category", "?")
-        tone = {"verified": "ok", "detected": "info", "fgbg": "text_dim"}.get(category, "text_dim")
+        tone = {"verified": "ok", "dl_unverified": "info", "fgbg": "text_dim"}.get(category, "text_dim")
         self.lbl_category.set_tone(tone, category)
 
     # ---- labelling ----
