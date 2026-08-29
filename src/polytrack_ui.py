@@ -494,7 +494,7 @@ class SetupScreen(BackgroundMixin, QWidget):
             "with no DL evidence at all it's \"FGBG only\".", size=10, tone="text_dim")
         verify_note.setWordWrap(True)
         v.addWidget(verify_note)
-        self._add(v, "Verified confidence ratio", "Fraction of a track's detections that must be high-confidence DL for it to count as verified",
+        self._add(v, "Verified confidence ratio", "Fraction of a track's dl+fgbg evidence that must be DL (confidence >= detection_confidence_floor) for it to count as verified",
                   Slider(0.25, 0.0, 1.0, is_float=True, decimals=2,
                          display_fn=lambda v: f"{int(round(v * 100))}%"),
                   ["insect_tracking", "verified_confidence_ratio_threshold"], "num")

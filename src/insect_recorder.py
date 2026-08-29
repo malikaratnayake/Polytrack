@@ -538,11 +538,14 @@ class Recorder(VideoWriter):
         self.spatial_filtering = insect_config.spatial_filtering
         self.new_track_distance_thresh = getattr(insect_config, "new_track_distance_thresh", 20)
         # A saved track is "verified" once at least this fraction of its
-        # detected (non-missing) frames are DL detections - regardless of
-        # whether the track originated from FGBG or DL. Unlike the older
-        # origin-gated dl_confirmed_tracks check (which could never mark a
-        # DL-origin track verified no matter how many DL hits it had), this
-        # judges every track by the same evidence-ratio bar. See save_track.
+        # dl+fgbg evidence is DL - counting any DL association that cleared
+        # detection_confidence_floor (not just the stricter
+        # detection_confidence gate) - regardless of whether the track
+        # originated from FGBG or DL. Unlike the older origin-gated
+        # dl_confirmed_tracks check (which could never mark a DL-origin
+        # track verified no matter how many DL hits it had), this judges
+        # every track by the same evidence-ratio bar. See save_track and
+        # _dl_confirmed_ratio.
         self.verified_confidence_ratio_threshold = getattr(
             insect_config, "verified_confidence_ratio_threshold", 0.25
         )
@@ -1315,7 +1318,7 @@ class Recorder(VideoWriter):
             # subfolder rather than the main output folder. Indices 1/5/6
             # (position/detection_method/confidence) are unaffected by the
             # yolo-bbox padding below, so this is safe to compute first.
-            dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track)
+            dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track, track_id)
             verified = bool(dl_confirmed_ratio) and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
 
             if verified:
@@ -1543,26 +1546,32 @@ class Recorder(VideoWriter):
         confidences = self._dl_confidence_values(insect_track)
         return max(confidences) if confidences else None
 
-    def _dl_confirmed_ratio(self, insect_track: list) -> float | None:
+    def _dl_confirmed_ratio(self, insect_track: list, track_id: int | None = None) -> float | None:
         """
-        Fraction of a track's detected (non-missing) frames whose
-        detection_method is "dl" rather than "fgbg". Every in-track "dl"
-        record already cleared the class's detection_confidence threshold
-        (sub-threshold hits go to low_confidence_hits instead - see
-        __process_dl_detections), so this doubles as "fraction of detections
-        above the confidence threshold" and is what save_track compares
+        dl / (dl + fgbg) evidence ratio for the track, where "dl" counts
+        every DL association whose confidence cleared
+        detector_properties.dl_detection.detection_confidence_floor -
+        i.e. in-track "dl" records (which already cleared the stricter
+        detection_confidence gate) plus the sub-threshold hits parked in
+        low_confidence_hits by __process_dl_detections/
+        record_low_confidence_detections. Those low-confidence hits never
+        become per-frame track records, so they're added to both the
+        numerator and denominator here rather than counted against
+        detected's existing frame set. This is what save_track compares
         against verified_confidence_ratio_threshold to decide `verified`.
-        A track built almost entirely from FGBG blobs with few/no DL hits
-        is far more likely to be wind-blown debris than a real insect - the
-        model never agreed it was there. Cheap to compute (one pass) and
+        A track built almost entirely from FGBG blobs with little DL
+        agreement (even at the floor) is far more likely to be wind-blown
+        debris than a real insect. Cheap to compute (one pass) and
         available for every saved track regardless of whether
         secondary_verification or TRAIT are enabled.
         """
         detected = [r for r in insect_track if len(r) > 5 and r[1] is not None and r[5] is not None]
-        if not detected:
-            return None
         dl_hits = sum(1 for r in detected if r[5] == "dl")
-        return dl_hits / len(detected)
+        low_conf_count = len(self.low_confidence_hits.get(track_id, [])) if track_id is not None else 0
+        total = len(detected) + low_conf_count
+        if total == 0:
+            return None
+        return (dl_hits + low_conf_count) / total
 
     def _trait_score(self, insect_track: list) -> tuple[float | None, str | None]:
         """

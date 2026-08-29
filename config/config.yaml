@@ -105,11 +105,11 @@ insect_tracking:
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 
   # A saved track is marked "verified" once at least this fraction of its
-  # detected (non-missing) frames are DL detections - regardless of whether
-  # the track started as an FGBG blob or a DL detection. Every in-track DL
-  # detection already cleared detector_properties.dl_detection.detection_confidence
-  # (sub-threshold hits never count), so this is literally "fraction of
-  # detections above the confidence threshold".
+  # dl+fgbg evidence is DL - regardless of whether the track started as an
+  # FGBG blob or a DL detection. Counts any DL association that cleared
+  # detector_properties.dl_detection.detection_confidence_floor, including
+  # sub-threshold hits that fell short of detection_confidence itself - see
+  # _dl_confirmed_ratio in insect_recorder.py.
   verified_confidence_ratio_threshold: 0.25
 
   # Optional: score every saved track with TRAIT, a trajectory-shape

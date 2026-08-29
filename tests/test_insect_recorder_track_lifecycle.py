@@ -158,6 +158,55 @@ def test_dl_confirmed_ratio_blank_for_track_with_no_detected_frames(tmp_path):
     assert recorder._dl_confirmed_ratio([[1, None, None, None, None, None, None]]) is None
 
 
+def test_dl_confirmed_ratio_counts_floor_cleared_low_confidence_hits(tmp_path):
+    """
+    dl_confirmed_ratio is dl / (dl + fgbg), where "dl" includes not just
+    in-track "dl" records (which cleared detection_confidence) but also
+    sub-threshold associations parked in low_confidence_hits that only
+    cleared detection_confidence_floor. Those hits never become per-frame
+    track records, so they must be added to both the numerator and the
+    denominator - not just the numerator - to keep the ratio a true
+    fraction of dl+fgbg evidence.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # 1 fgbg detected frame, no full-confidence dl hits in-track.
+    recorder.insect_tracks[position][3] = [[1, 50, 50, None, 100, "fgbg", None]]
+    # 3 floor-cleared but sub-threshold DL associations for this track.
+    recorder.record_low_confidence_detections(
+        np.array([[insect_id, 0, 0, 0, 0, 0.06], [insect_id, 0, 0, 0, 0, 0.08], [insect_id, 0, 0, 0, 0, 0.1]])
+    )
+
+    insect_track = recorder.insect_tracks[position][3]
+    # dl=3 (low-conf), fgbg=1 -> 3 / (3 + 1) = 0.75.
+    assert recorder._dl_confirmed_ratio(insect_track, insect_id) == 0.75
+
+
+def test_low_confidence_hits_can_tip_a_track_into_verified(tmp_path):
+    """Floor-cleared low-confidence hits count toward verification, not
+    just reporting - a track with no full-confidence dl hits can still be
+    verified once enough sub-threshold associations clear the floor."""
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.5)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    recorder.dl_confirmed_tracks.discard(insect_id)
+    recorder.insect_tracks[position][3] = [[1, 50, 50, None, 100, "fgbg", None]]
+    recorder.record_low_confidence_detections(
+        np.array([[insect_id, 0, 0, 0, 0, 0.06], [insect_id, 0, 0, 0, 0, 0.08]])
+    )
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    # dl=2 (low-conf), fgbg=1 -> 2/3 = 0.667 >= 0.5 threshold.
+    assert abs(float(rows[0]["dl_confirmed_ratio"]) - 2 / 3) < 1e-6
+    assert rows[0]["verification"] == "True"
+
+
 def test_confidence_mean_is_mean_not_running_max_for_low_confidence_track(tmp_path):
     """
     Regression test for the switch from a running max to real aggregates:
