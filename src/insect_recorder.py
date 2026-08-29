@@ -270,16 +270,20 @@ class VideoWriter:
                 continue
             if _insect_num not in verified_ids and dl_sources.get(_insect_num) != "dl":
                 continue
-            colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
+            is_verified = _insect_num in verified_ids
+            colour = (0, 0, 255) if is_verified else self.track_colour(_insect_num)
 
-            if _x0 is not None:
+            # Unverified tracks are de-emphasised: a thin trail line only,
+            # no position marker - so they don't visually compete with
+            # verified tracks in a busy scene.
+            if _x0 is not None and is_verified:
                 cv2.circle(self.trajectory_frame, (int(_x0), int(_y0)), 3, colour, 4)
                 if self.mark_insects_on_flower and len(self.latest_flower_positions) > 0:
                     if self._in_flower_radius(int(_x0), int(_y0)):
                         self._draw_plus((int(_x0), int(_y0)), (255, 255, 255), 2)
 
             if _x0 is not None and _x1 is not None:
-                cv2.line(self.trajectory_frame, (int(_x1),int(_y1)),(int(_x0),int(_y0)),colour,2)
+                cv2.line(self.trajectory_frame, (int(_x1),int(_y1)),(int(_x0),int(_y0)),colour,2 if is_verified else 1)
 
 
         for record in new_insect_detections:
@@ -457,7 +461,8 @@ class VideoWriter:
             _insect_num = int(track[0])
             if _insect_num not in verified_ids and dl_sources.get(_insect_num) != "dl":
                 continue
-            colour = (0, 0, 255) if _insect_num in verified_ids else self.track_colour(_insect_num)
+            is_verified = _insect_num in verified_ids
+            colour = (0, 0, 255) if is_verified else self.track_colour(_insect_num)
             records = track[3]
             prev_x = prev_y = None
             for record in records:
@@ -465,9 +470,12 @@ class VideoWriter:
                 y = record[2]
                 method = record[5] if len(record) > 5 else None
                 if x is not None and y is not None:
-                    cv2.circle(self.trajectory_frame, (int(x), int(y)), 3, colour, 2)
-                    if method == "dl":
-                        self._draw_x((int(x), int(y)), (0, 0, 255), 2)
+                    # Unverified tracks are de-emphasised: a thin trail line
+                    # only, no position markers - see process_video_output.
+                    if is_verified:
+                        cv2.circle(self.trajectory_frame, (int(x), int(y)), 3, colour, 2)
+                        if method == "dl":
+                            self._draw_x((int(x), int(y)), (0, 0, 255), 2)
                     if prev_x is not None and prev_y is not None:
                         cv2.line(self.trajectory_frame, (int(prev_x), int(prev_y)), (int(x), int(y)), colour, 1)
                     prev_x, prev_y = x, y
@@ -663,7 +671,7 @@ class Recorder(VideoWriter):
         fig_width = max(6.0, fig_height * aspect_ratio)
         fig, ax = plt.subplots(figsize=(fig_width, fig_height))
 
-        def _plot_track(filename: str, linestyle: str, alpha: float, annotate: bool) -> None:
+        def _plot_track(filename: str, linestyle: str, alpha: float, annotate: bool, verified: bool) -> None:
             track_path = os.path.join(self.output_directory, filename)
             if not os.path.exists(track_path):
                 return
@@ -686,17 +694,21 @@ class Recorder(VideoWriter):
                     except ValueError:
                         continue
             if xs and ys:
-                ax.plot(xs, ys, linewidth=1.0, alpha=alpha, linestyle=linestyle)
-                ax.scatter(xs, ys, s=8, alpha=max(0.3, alpha - 0.1))
+                # Unverified tracks are de-emphasised: a thin line only, no
+                # scatter markers - so a plot dense with low-confidence
+                # tracks doesn't visually drown out the verified ones.
+                ax.plot(xs, ys, linewidth=1.0 if verified else 0.5, alpha=alpha, linestyle=linestyle)
+                if verified:
+                    ax.scatter(xs, ys, s=8, alpha=max(0.3, alpha - 0.1))
                 if annotate:
                     ax.annotate(insect_num, (xs[-1], ys[-1]), textcoords="offset points", xytext=(4, -4), fontsize=8)
 
         for filename in verified_files:
-            _plot_track(filename, linestyle="-", alpha=0.7, annotate=True)
+            _plot_track(filename, linestyle="-", alpha=0.7, annotate=True, verified=True)
         for filename in low_conf_files:
             if filename in verified_files:
                 continue
-            _plot_track(filename, linestyle="--", alpha=0.5, annotate=False)
+            _plot_track(filename, linestyle="--", alpha=0.5, annotate=False, verified=False)
 
         flower_positions_path = os.path.join(
             self.output_directory,

@@ -222,7 +222,7 @@ class HeaderBar(QWidget):
 RAIL_SECTIONS = [
     ("A", "Input & Output", "Folders, device, video output"),
     ("B", "Insect Tracking", "Detection, motion model, zones"),
-    ("C", "Detection Models", "YOLOv8 + foreground segmentation"),
+    ("C", "Detection Models", "YOLO/RF-DETR + foreground segmentation"),
     ("D", "Flower Tracking", "Pollination targets & shading"),
 ]
 
@@ -557,13 +557,16 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section C : Detection Models ----
     def _sec_models(self) -> QWidget:
-        w, v = self._section_widget("Detection Models", "YOLOv8 + foreground segmentation")
+        w, v = self._section_widget("Detection Models", "YOLO/RF-DETR + foreground segmentation")
         dlp = ["insect_tracking", "detector_properties", "dl_detection"]
 
-        self._group(v, "Primary detector (YOLOv8)")
-        self._add(v, "Model file", "Path to the primary .pt weights",
-                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine)"),
+        self._group(v, "Primary detector")
+        self._add(v, "Model file", "Path to the primary model weights (.pt/.onnx/.engine for YOLO, .pth for RF-DETR)",
+                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine *.pth)"),
                   dlp + ["model"], "path")
+        self._add(v, "Architecture", "Detection backend - Auto infers it from the model file's extension",
+                  Segmented(["auto", "yolo", "rfdetr"]),
+                  dlp + ["architecture"], "seg")
         self._add(v, "Detection confidence", "Minimum confidence for valid detections",
                   Stepper(0.2, 0.0, 1.0, 0.05, is_float=True, decimals=3),
                   dlp + ["detection_confidence"], "num_list")
@@ -575,17 +578,34 @@ class SetupScreen(BackgroundMixin, QWidget):
                   dlp + ["image_size", 0], "num_index")
         self._add(v, "Use FP16", "Half-precision inference on CUDA GPUs",
                   ToggleSwitch(), dlp + ["use_fp16"], "bool")
+        self._add(v, "Optimize for inference", "RF-DETR only: trace/compile the model once at load for faster inference. Ignored on the YOLO backend",
+                  ToggleSwitch(), dlp + ["optimize_for_inference"], "bool")
+        rfdetr_variant_edit = QLineEdit()
+        rfdetr_variant_edit.setFixedHeight(32)
+        rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
+        register_style(rfdetr_variant_edit, _style_field)
+        self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
+                  rfdetr_variant_edit, dlp + ["rfdetr_variant"], "path")
 
         self._group(v, "Secondary verification")
         svp = ["insect_tracking", "detector_properties", "secondary_verification"]
         self._add(v, "Enable", "Validate new detections with a 2nd model", ToggleSwitch(),
                   ["insect_tracking", "detectors_secondary_verification"], "detector_toggle")
-        self._add(v, "Model file", "Path to the secondary .pt weights",
-                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine)"),
+        self._add(v, "Model file", "Path to the secondary model weights (.pt/.onnx/.engine for YOLO, .pth for RF-DETR)",
+                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine *.pth)"),
                   svp + ["model"], "path")
+        self._add(v, "Architecture", "Detection backend - Auto infers it from the model file's extension",
+                  Segmented(["auto", "yolo", "rfdetr"]),
+                  svp + ["architecture"], "seg")
         self._add(v, "Detection confidence", "Confidence for the primary class",
                   Stepper(0.5, 0.0, 1.0, 0.05, is_float=True, decimals=3),
                   svp + ["detection_confidence"], "num_list")
+        sec_rfdetr_variant_edit = QLineEdit()
+        sec_rfdetr_variant_edit.setFixedHeight(32)
+        sec_rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
+        register_style(sec_rfdetr_variant_edit, _style_field)
+        self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
+                  sec_rfdetr_variant_edit, svp + ["rfdetr_variant"], "path")
 
         self._group(v, "Foreground segmentation")
         fgp = ["insect_tracking", "detector_properties", "fgbg_detection"]
@@ -665,13 +685,22 @@ class SetupScreen(BackgroundMixin, QWidget):
         edit_flower_tags.clicked.connect(self._edit_flower_tags)
         ftr.addWidget(self._flower_tags_label); ftr.addWidget(edit_flower_tags)
         v.addWidget(form_row("Flower species", "One or more flower classes from the detection model - each gets its own colour in the output video once more than one is set", flower_tags_row))
-        self._add(v, "Position source", "detection = YOLO model, annotation = manual YOLO-format .txt files",
+        self._add(v, "Position source", "detection = trained model, annotation = manual YOLO-format .txt files",
                   Segmented(["detection", "annotation"]), ["flower_tracking", "position_source"], "seg")
         self._add(v, "Annotation directory", "Folder of YOLO-format .txt files (used when position source is annotation)",
                   PathPicker(pick_dir=True), ["flower_tracking", "annotation_directory"], "path")
-        self._add(v, "Model file", "Path to the flower detection model",
-                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine)"),
+        self._add(v, "Model file", "Path to the flower detection model (.pt/.onnx/.engine for YOLO, .pth for RF-DETR)",
+                  PathPicker(pick_dir=False, file_filter="Model (*.pt *.onnx *.engine *.pth)"),
                   fdp + ["model"], "path")
+        self._add(v, "Architecture", "Detection backend - Auto infers it from the model file's extension",
+                  Segmented(["auto", "yolo", "rfdetr"]),
+                  fdp + ["architecture"], "seg")
+        flower_rfdetr_variant_edit = QLineEdit()
+        flower_rfdetr_variant_edit.setFixedHeight(32)
+        flower_rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
+        register_style(flower_rfdetr_variant_edit, _style_field)
+        self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
+                  flower_rfdetr_variant_edit, fdp + ["rfdetr_variant"], "path")
         self._add(v, "Detection confidence", "Minimum confidence for valid detections",
                   Stepper(0.1, 0.0, 1.0, 0.05, is_float=True, decimals=3),
                   fdp + ["detection_confidence"], "num")

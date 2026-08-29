@@ -131,19 +131,37 @@ insect_tracking:
 
   detector_properties:
     dl_detection:
-      model: "REPLACE_WITH_INSECT_MODEL_PATH.pt"    # Path to the primary YOLO insect-detection model.
+      model: "REPLACE_WITH_INSECT_MODEL_PATH.pt"    # Path to the primary insect-detection model
+                                                      # (.pt/.onnx/.engine for YOLO, .pth for RF-DETR).
+      architecture: "auto"                           # "auto" (infer from file extension), "yolo", or "rfdetr".
+                                                      # See src/detection_backends.py for what each backend supports.
       detection_confidence:
         - 0.2                                       # Minimum confidence per tracked class.
       detection_confidence_floor:
         - 0.05                                      # Inference floor; below this, detections are discarded.
       use_fp16: False                                # Use FP16 inference on CUDA-capable GPUs.
-      iou_threshold: 0
+      iou_threshold: 0                               # NMS IoU threshold. Ultralytics only - RF-DETR does its
+                                                      # own set prediction and ignores this.
       image_size:
         - 1024
         - 1024
+      optimize_for_inference: False                  # RF-DETR only: trace/compile the model once at load for
+                                                      # faster inference. Ignored by the YOLO backend.
+      # rfdetr_variant: "small"                      # RF-DETR only, and only needed if loading fails with
+                                                      # "Could not infer model class..." - this checkpoint's own
+                                                      # metadata doesn't say which size it is. Set to whichever
+                                                      # size you trained: nano/small/medium/base/large.
+      # class_id_offset: 1                           # RF-DETR only. Some checkpoints (e.g. trained from a
+                                                      # Roboflow-exported COCO dataset) come out with every real
+                                                      # detection shifted one class id above what `classes:`
+                                                      # above expects - symptom: this detector never contributes
+                                                      # any tracks even though the model clearly loads and the
+                                                      # boxes look right at threshold 0. Set to 1 to compensate.
+                                                      # See src/detection_backends.py's "Class id offset" note.
 
     secondary_verification:
       model: ""                                      # Path to the secondary verification model (optional).
+      architecture: "auto"                           # "auto", "yolo", or "rfdetr".
       detection_confidence:
         - 0.5
       black_pixel_threshold: 0.5
@@ -268,13 +286,24 @@ flower_tracking:
   visit_dwell_close_seconds: 0.5
 
   detector_properties:
-    model: "REPLACE_WITH_FLOWER_MODEL_PATH.pt"        # Path to the flower-detection model (used when track: True).
+    model: "REPLACE_WITH_FLOWER_MODEL_PATH.pt"        # Path to the flower-detection model (used when track: True;
+                                                        # .pt/.onnx/.engine for YOLO, .pth for RF-DETR).
+    architecture: "auto"                               # "auto" (infer from file extension), "yolo", or "rfdetr".
     detection_confidence: 0.1
     use_fp16: False
     image_size:
       - 1024
       - 1024
-    iou_threshold: 0.95
+    iou_threshold: 0.95                                # NMS IoU threshold. Ultralytics only - RF-DETR ignores
+                                                        # this for inference (same-class box merging above still
+                                                        # runs on either backend's output).
+    optimize_for_inference: False                      # RF-DETR only: trace/compile the model once at load.
+    # rfdetr_variant: "large"                           # RF-DETR only, and only needed if loading fails with
+                                                          # "Could not infer model class..." - this checkpoint's
+                                                          # own metadata doesn't say which size it is. Set to
+                                                          # whichever size you trained: nano/small/medium/base/large.
+    # class_id_offset: 1                                 # RF-DETR only - see the same field under
+                                                          # insect_tracking.detector_properties.dl_detection above.
 
 # Tracklet stitching (offline post-process - see tools/stitch_tracks.py).
 #

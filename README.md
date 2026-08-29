@@ -9,22 +9,24 @@ Polytrack is designed to track multiple species of insect pollinators in diverse
 
 ### What's New
 
-- **Enhanced object detection and streamlined integration:** Now powered by Ultralytics YOLOv8 for improved tracking and easier implementation.
-- **Specialized models for targeted tracking:** Offers separate YOLOv8 models for insect tracking and flower tracking, tailored to specific use cases.
+- **Pluggable detection backends:** Insect and flower detection can each run on Ultralytics YOLO (v8 through YOLO26) or [RF-DETR](https://github.com/roboflow/rf-detr) - set `architecture: auto|yolo|rfdetr` per model (auto infers it from the weights file extension: `.pt`/`.onnx`/`.engine` for YOLO, `.pth` for RF-DETR). See `src/detection_backends.py` for the full contract between backends and the tracker.
+- **Enhanced object detection and streamlined integration:** Powered by Ultralytics YOLO for improved tracking and easier implementation.
+- **Specialized models for targeted tracking:** Offers separate models for insect tracking and flower tracking, tailored to specific use cases.
 - **Simplified workflow:** A more intuitive and efficient user experience.
-- **Additional insect verification:** A larger YOLOv8 model with higher recall and preceision can be used to verify new insect detections, minimising false positive track generation.
+- **Additional insect verification:** A larger model with higher recall and precision can be used to verify new insect detections, minimising false positive track generation.
 - **Motion compression video track reconstruction:** Explore the ability to reconstruct tracks from motion compression-based videos generated using [EcoMotionZip](https://github.com/malikaratnayake/EcoMotionZip).
 
 ## Installation and Dependencies
 
-Polytrack utilizes OpenCV for image processing and Ultralytics YOLOv8 for deep learning-based object detection. Dependencies related to this code are provided in the requirements.txt and environment_polytrack.yml files.
+Polytrack utilizes OpenCV for image processing, and either Ultralytics YOLO or RF-DETR for deep learning-based object detection. Dependencies related to this code are provided in the requirements.txt and environment_polytrack.yml files (`rfdetr` is only required if you use an RF-DETR model - see `architecture` below).
 
-### Training YOLOv8 Object detection model 
+### Training an object detection model
 
-Polytrack uses a YOLOv8 object detection model to accurately detect insects and flowers in videos. It offers the option to use separate YOLOv8 models for insect and flower detection, enabling the use of existing annotated datasets. For more information on training YOLOv8 models, please refer to the YOLOv8 tutorials below.
+Polytrack uses an Ultralytics YOLO or RF-DETR object detection model to accurately detect insects and flowers in videos. It offers the option to use separate models for insect and flower detection, enabling the use of existing annotated datasets. For more information on training a model, refer to the tutorials below.
 
 - [How to Train YOLOv8 Object Detection on a Custom Dataset](https://blog.roboflow.com/how-to-train-yolov8-on-a-custom-dataset/)
 - [Model Training with Ultralytics YOLO](https://docs.ultralytics.com/modes/train/)
+- [Training RF-DETR on a Custom Dataset](https://github.com/roboflow/rf-detr#training)
 
 Alternatively, you can download a pre-trained YOLOv8 model for detecting four insect types (Honeybee, Syrphids, Lepidoptera, and Vespids) and strawberry flowers [here.](https://drive.google.com/drive/folders/1yklR4kOtzVzgwknWcgWC7yKiby1JMjBt?usp=sharing). This model is associated with the research article [Spatial monitoring and insect behavioural analysis using computer vision for precision pollination](https://link.springer.com/article/10.1007/s11263-022-01715-4) and the [Spatial monitoring and insect behavioural analysis dataset](https://doi.org/10.26180/21533760).
 

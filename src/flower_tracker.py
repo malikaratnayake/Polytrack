@@ -6,13 +6,13 @@ Flower detection and frame-to-frame tracking for Polytrack.
 Classes
 -------
 DL_Flower_Detector
-    Wraps an Ultralytics YOLO model (any architecture the installed
-    ultralytics package supports, e.g. YOLOv8 through YOLO26 - the
-    checkpoint's architecture is auto-detected on load) to detect flower
-    bounding boxes and convert them to circle representations (centre +
-    radius) for compact tracking. Multiple flower classes are supported
-    end-to-end: config.classes/config.labels may list more than one
-    species, and detections keep their class id through merging,
+    Wraps a configurable detection backend (Ultralytics YOLO - any
+    architecture the installed ultralytics package supports, e.g. YOLOv8
+    through YOLO26 - or RF-DETR; see detection_backends.py) to detect
+    flower bounding boxes and convert them to circle representations
+    (centre + radius) for compact tracking. Multiple flower classes are
+    supported end-to-end: config.classes/config.labels may list more than
+    one species, and detections keep their class id through merging,
     tracking, and recording.
 
 FlowerTracker
@@ -21,7 +21,7 @@ FlowerTracker
 """
 
 import numpy as np
-from ultralytics import YOLO
+from detection_backends import load_detector
 import math
 from tracking_methods import TrackingMethods
 import logging
@@ -42,9 +42,10 @@ def load_yolo_annotations(annotation_file: str, frame_width: int, frame_height: 
     optionally followed by a trailing confidence, all normalized to [0,1])
     and return an (N, 6) array ``[xmin, ymin, xmax, ymax, class, confidence]``
     in pixel coordinates - the same shape produced by
-    DL_Flower_Detector._decode_flower_detections. Rows that are malformed or
-    fall outside [0,1] are skipped with a warning. Confidence defaults to 1.0
-    when not present in the row.
+    detection_backends._decode_ultralytics_results /
+    _decode_rfdetr_detections. Rows that are malformed or fall outside
+    [0,1] are skipped with a warning. Confidence defaults to 1.0 when not
+    present in the row.
     """
     detections = []
 
@@ -98,17 +99,17 @@ def load_yolo_annotations(annotation_file: str, frame_width: int, frame_height: 
 
 class DL_Flower_Detector():
     """
-    Ultralytics YOLO-based detector that returns flower positions as
-    (cx, cy, radius, class, confidence). Works with any YOLO checkpoint the
-    installed ultralytics package can load (YOLOv8-YOLO26); the class name
-    passed to the ultralytics YOLO() constructor doesn't change across
-    architectures, so no version-specific handling is needed here.
+    Detects flower positions as (cx, cy, radius, class, confidence) using a
+    configurable backend (Ultralytics YOLO - any checkpoint the installed
+    ultralytics package can load, YOLOv8-YOLO26 - or RF-DETR; see
+    detection_backends.py). The backend is resolved once at load time, so
+    no architecture-specific handling is needed below this point.
 
-    After raw YOLO inference, overlapping bounding boxes of the *same
-    class* are merged (see _merge_overlaps) and each merged box is
-    converted to a minimum-enclosing circle so that downstream tracking
-    only needs to deal with a single scalar radius per flower. Overlapping
-    boxes from different flower classes are kept separate.
+    After raw detection, overlapping bounding boxes of the *same class*
+    are merged (see _merge_overlaps) and each merged box is converted to a
+    minimum-enclosing circle so that downstream tracking only needs to
+    deal with a single scalar radius per flower. Overlapping boxes from
+    different flower classes are kept separate.
     """
 
     def __init__(self,
@@ -120,18 +121,30 @@ class DL_Flower_Detector():
                 device: str,
                 use_fp16: bool,
                 position_source: str = "detection",
-                annotation_file: str | None = None) -> None:
+                annotation_file: str | None = None,
+                architecture: str | None = "auto",
+                optimize_for_inference: bool = False,
+                rfdetr_variant: str | None = None,
+                class_id_offset: int = 0) -> None:
         self.device = device
         self.position_source = position_source
         self.annotation_file = annotation_file
         self._annotation_cache = None
 
         if self.position_source == "annotation":
-            # Manual annotations replace the model; skip loading YOLO entirely.
+            # Manual annotations replace the model; skip loading a detector entirely.
             self.flower_detector = None
         else:
-            self.flower_detector = YOLO(flower_detector)
-            self.flower_detector.to(self.device)
+            self.flower_detector = load_detector(
+                flower_detector,
+                device=self.device,
+                architecture=architecture,
+                use_fp16=use_fp16,
+                optimize_for_inference=optimize_for_inference,
+                variant=rfdetr_variant,
+                class_id_offset=class_id_offset,
+                role="flower detector",
+            )
 
         self.flower_iou_threshold = flower_iou_threshold
         self.flower_detection_confidence = flower_detection_confidence
@@ -140,26 +153,6 @@ class DL_Flower_Detector():
         self.use_fp16 = bool(use_fp16) and str(self.device).startswith("cuda")
 
         return None
-    
-    def _decode_flower_detections(self, 
-                           _results: np.ndarray) -> np.ndarray:
-        
-        # Extract the classes, confidence scores, and bounding boxes from the results
-        _results_cpu = _results[0].boxes.cpu()
-        classes = _results_cpu.cls
-        conf = _results_cpu.conf
-        boxes = _results_cpu.xyxy
-
-        # Create array in the format [xmin, ymin, xmax, ymax, class, confidence]
-        detections = np.zeros((len(classes), 6))
-        detections[:, 0] = boxes[:, 0]
-        detections[:, 1] = boxes[:, 1]
-        detections[:, 2] = boxes[:, 2]
-        detections[:, 3] = boxes[:, 3]
-        detections[:, 4] = classes
-        detections[:, 5] = conf
-
-        return detections
 
     def _overlap_ratio_xyxy(self, a: np.ndarray, b: np.ndarray) -> float:
         x1 = max(a[0], b[0])
@@ -247,23 +240,14 @@ class DL_Flower_Detector():
         if self.position_source == "annotation":
             return self._run_annotation_source(frame)
 
-        predict_kwargs = {
-            "source": frame,
-            "conf": self.flower_detection_confidence,
-            "show": False,
-            "verbose": False,
-            "iou": self.flower_iou_threshold,
-            "classes": self.flower_classes,
-            "half": self.use_fp16,
-            "device": self.device,
-        }
-        if self.flower_image_size and len(self.flower_image_size) >= 2:
-            # Config stores [width, height]; Ultralytics expects (height, width).
-            predict_kwargs["imgsz"] = (self.flower_image_size[1], self.flower_image_size[0])
+        detections = self.flower_detector.predict(
+            frame,
+            confidence=self.flower_detection_confidence,
+            classes=self.flower_classes,
+            image_size=self.flower_image_size,
+            iou_threshold=self.flower_iou_threshold,
+        )
 
-        results = self.flower_detector.predict(**predict_kwargs)
-
-        detections = self._decode_flower_detections(results)
         processed_detections = self._calculate_cog(detections)
 
         return processed_detections
@@ -302,7 +286,11 @@ class FlowerTracker(DL_Flower_Detector, TrackingMethods):
                              device=device,
                              use_fp16 = getattr(config.detector_properties, "use_fp16", False),
                              position_source = getattr(config, "position_source", "detection"),
-                             annotation_file = annotation_file)
+                             annotation_file = annotation_file,
+                             architecture = getattr(config.detector_properties, "architecture", "auto"),
+                             optimize_for_inference = getattr(config.detector_properties, "optimize_for_inference", False),
+                             rfdetr_variant = getattr(config.detector_properties, "rfdetr_variant", None),
+                             class_id_offset = getattr(config.detector_properties, "class_id_offset", 0))
 
         self.flower_predictions = []
 

@@ -11,4 +11,5 @@ pandas==2.2.3
 PyYAML==6.0.2
 scipy==1.15.0
 ultralytics>=8.4.0,<9.0.0  # >=8.4.0 required for YOLO26 checkpoint support
+rfdetr>=1.8.0  # RF-DETR detection backend (see src/detection_backends.py)
 xgboost==3.2.0

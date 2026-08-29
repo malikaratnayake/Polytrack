@@ -33,6 +33,17 @@ runs 8 workers, 2 per GPU on a 4-GPU host).
 """
 
 import os
+
+# Must happen before torch is imported anywhere in this process (directly here,
+# transitively via detection_backends' RF-DETR .pt content-sniffing during
+# validate_config, or via a worker's own device auto-detection) - PyTorch reads
+# this env var when it initializes the MPS backend, not per-op, so setting it
+# any later (e.g. inside RFDETRBackend once a model is actually constructed) is
+# too late to help RF-DETR's antialiased-resize op on Apple Silicon. See
+# detection_backends._enable_mps_fallback_if_needed for the op-level detail;
+# this is a no-op on CUDA/CPU and won't override a value the user already set.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 import logging
 import time
 import yaml
@@ -51,6 +62,7 @@ from insect_recorder import Recorder
 from event_logger import EventLogger
 from flower_tracker import FlowerTracker
 from flower_recorder import FlowerRecorder
+from detection_backends import resolve_backend, UnsupportedArchitectureError
 import argparse
 
 LOGGER = logging.getLogger()
@@ -473,17 +485,30 @@ def main(
     
 
 
+def _validate_architecture(architecture: str | None, model_path: str, config_key: str, errors: list[str]) -> None:
+    """
+    Resolve a detector's `architecture` setting against its model path,
+    appending to `errors` on an unknown architecture name or an "auto"
+    guess that can't be inferred from the file extension (e.g. a `.pt`
+    RF-DETR checkpoint someone renamed) - see detection_backends.py.
+    """
+    try:
+        resolve_backend(architecture, model_path)
+    except UnsupportedArchitectureError as exc:
+        errors.append(f"{config_key}.architecture: {exc}")
+
+
 def validate_config(directory_config: Config, insect_config: Config, flower_config: Config, config_path: str) -> None:
     """
     Fail fast with actionable, human-readable errors before any video is
-    opened or any YOLO model is loaded.
+    opened or any detection model is loaded.
 
     Without this check, a missing model path or bad directory surfaces as a
-    stack trace from deep inside ultralytics/cv2 after the user has already
-    waited for imports/device detection - and for a directory of videos, only
-    after the first video's setup fails. Collects every problem it finds
-    rather than stopping at the first one, so a user fixing a fresh config
-    doesn't have to run it once per mistake.
+    stack trace from deep inside ultralytics/rfdetr/cv2 after the user has
+    already waited for imports/device detection - and for a directory of
+    videos, only after the first video's setup fails. Collects every
+    problem it finds rather than stopping at the first one, so a user
+    fixing a fresh config doesn't have to run it once per mistake.
     """
     errors: list[str] = []
 
@@ -508,12 +533,22 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
                     errors.append(
                         f"insect_tracking.detector_properties.dl_detection.model not found: {model}"
                     )
+                else:
+                    _validate_architecture(
+                        getattr(dl_props, "architecture", "auto"), model,
+                        "insect_tracking.detector_properties.dl_detection", errors,
+                    )
             if "secondary_verification" in detectors:
                 sec_props = getattr(detector_props, "secondary_verification", None)
                 model = getattr(sec_props, "model", None) if sec_props is not None else None
                 if not model or not Path(model).is_file():
                     errors.append(
                         f"insect_tracking.detector_properties.secondary_verification.model not found: {model}"
+                    )
+                else:
+                    _validate_architecture(
+                        getattr(sec_props, "architecture", "auto"), model,
+                        "insect_tracking.detector_properties.secondary_verification", errors,
                     )
 
     if "fgbg_detection" in detectors:
@@ -537,6 +572,11 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
             if not flower_model or not Path(flower_model).is_file():
                 errors.append(
                     f"flower_tracking.detector_properties.model not found: {flower_model}"
+                )
+            else:
+                _validate_architecture(
+                    getattr(flower_detector_props, "architecture", "auto"), flower_model,
+                    "flower_tracking.detector_properties", errors,
                 )
         elif position_source == "annotation":
             annotation_directory = getattr(flower_config, "annotation_directory", "") or ""

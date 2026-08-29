@@ -6,8 +6,10 @@ Insect detection and multi-frame tracking for Polytrack.
 Classes
 -------
 DL_Detector
-    Runs YOLOv8 inference, applies per-class confidence thresholds, and
-    optionally verifies new detections with a secondary model.
+    Runs deep-learning inference through a configurable detection backend
+    (Ultralytics YOLO or RF-DETR - see detection_backends.py), applies
+    per-class confidence thresholds, and optionally verifies new detections
+    with a secondary model.
 
 FGBG_Detector
     Foreground/background segmentation (MOG2 or frame difference) that
@@ -22,8 +24,8 @@ InsectTracker
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
 import logging
+from detection_backends import load_detector
 from tracking_methods import TrackingMethods
 
 LOGGER = logging.getLogger()
@@ -41,11 +43,30 @@ class DL_Detector():
                 dl_image_size: list,
                 tracking_insect_classes: list,
                 black_pixel_threshold: float | None,
-                device: str) -> None:
-        
+                device: str,
+                architecture: str | None = "auto",
+                secondary_architecture: str | None = "auto",
+                optimize_for_inference: bool = False,
+                rfdetr_variant: str | None = None,
+                secondary_rfdetr_variant: str | None = None,
+                class_id_offset: int = 0,
+                secondary_class_id_offset: int = 0) -> None:
+
         self.device = device
-        self.insect_detector = YOLO(insect_detector)
-        self.insect_detector.to(self.device)
+        # Architecture (Ultralytics YOLO / RF-DETR) is resolved once here;
+        # everything below this line only ever sees decoded
+        # [xmin, ymin, xmax, ymax, class, conf] rows.
+        self.insect_detector = load_detector(
+            insect_detector,
+            device=self.device,
+            architecture=architecture,
+            use_fp16=use_fp16,
+            optimize_for_inference=optimize_for_inference,
+            variant=rfdetr_variant,
+            class_id_offset=class_id_offset,
+            role="insect detector",
+        )
+        self.detector_backend = self.insect_detector.name
         self.tracking_insect_classes = tracking_insect_classes
         self.insect_iou_threshold = insect_iou_threshold
         self.dl_detection_confidence =dl_detection_confidence
@@ -57,11 +78,20 @@ class DL_Detector():
             floor < conf for floor, conf in zip(self.dl_detection_confidence_floor, self.dl_detection_confidence)
         ):
             self.min_detector_confidence = min(self.dl_detection_confidence_floor)
+        # Kept for reporting/back-compat; each backend applies half precision
+        # itself (CUDA-only on both, see detection_backends.py).
         self.use_fp16 = bool(use_fp16) and str(self.device).startswith("cuda")
         self.model_insects_large = None
         if model_insects_large:
-            self.model_insects_large = YOLO(model_insects_large)
-            self.model_insects_large.to(self.device)
+            self.model_insects_large = load_detector(
+                model_insects_large,
+                device=self.device,
+                architecture=secondary_architecture,
+                use_fp16=use_fp16,
+                variant=secondary_rfdetr_variant,
+                class_id_offset=secondary_class_id_offset,
+                role="secondary verification detector",
+            )
         self.black_pixel_threshold = black_pixel_threshold
         self.dl_image_size = dl_image_size
         self.prev_small_dl_candidates = np.zeros((0, 5))
@@ -82,26 +112,6 @@ class DL_Detector():
         if len(vals) < target_len:
             vals.extend([vals[-1]] * (target_len - len(vals)))
         return vals[:target_len]
-    
-    def _decode_DL_results(self, 
-                           _results: np.ndarray) -> np.ndarray:
-        
-        # Extract the classes, confidence scores, and bounding boxes from the results
-        _results_cpu = _results[0].boxes.cpu()
-        classes = _results_cpu.cls
-        conf = _results_cpu.conf
-        boxes = _results_cpu.xyxy
-
-        # Create array in the format [xmin, ymin, xmax, ymax, class, confidence]
-        detections = np.zeros((len(classes), 6))
-        detections[:, 0] = boxes[:, 0]
-        detections[:, 1] = boxes[:, 1]
-        detections[:, 2] = boxes[:, 2]
-        detections[:, 3] = boxes[:, 3]
-        detections[:, 4] = classes
-        detections[:, 5] = conf
-
-        return detections
     
     def __process_dl_detections(self, 
                         _results: np.ndarray,
@@ -141,18 +151,14 @@ class DL_Detector():
                         fg_detections: np.ndarray | None = None) -> np.ndarray:
 
         
-        results = self.insect_detector.predict(source=frame, 
-                                                conf=self.min_detector_confidence, 
-                                                show=False, 
-                                                verbose = False, 
-                                                save = False,
-                                                half=self.use_fp16,
-                                                imgsz = (self.dl_image_size[1], self.dl_image_size[0]),
-                                                iou = self.insect_iou_threshold, 
-                                                classes = self.tracking_insect_classes,
-                                                device=self.device)
-        
-        detections = self._decode_DL_results(results)
+        detections = self.insect_detector.predict(
+            frame,
+            confidence=self.min_detector_confidence,
+            classes=self.tracking_insect_classes,
+            image_size=self.dl_image_size,
+            iou_threshold=self.insect_iou_threshold,
+        )
+
         processed_detections, low_conf_detections = self.__process_dl_detections(detections, fg_detections)
         self.last_low_confidence_detections = low_conf_detections
 
@@ -208,17 +214,13 @@ class DL_Detector():
                 confidence = secondary_verification_confidence[insect_type]
 
 
-                new_insect_results = self.model_insects_large.predict(source=crop, 
-                                                                      conf=confidence, 
-                                                                      show=False, 
-                                                                      verbose = False, 
-                                                                      classes = [insect_type], 
-                                                                      augment =True, 
-                                                                      half=self.use_fp16,
-                                                                      imgsz = (image_size[1],image_size[0]),
-                                                                      device=self.device)
-
-                new_insect_detections = self._decode_DL_results(new_insect_results)
+                new_insect_detections = self.model_insects_large.predict(
+                    crop,
+                    confidence=confidence,
+                    classes=[insect_type],
+                    image_size=image_size,
+                    augment=True,
+                )
 
                 if len(new_insect_detections) == 0:
                     low_confidence.append(dl_detection)
@@ -567,7 +569,14 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                 dl_image_size = config.detector_properties.dl_detection.image_size,
                                 tracking_insect_classes = config.classes,
                                 black_pixel_threshold = secondary_props.black_pixel_threshold if secondary_props is not None else None,
-                                device=device)
+                                device=device,
+                                architecture = getattr(config.detector_properties.dl_detection, "architecture", "auto"),
+                                secondary_architecture = getattr(secondary_props, "architecture", "auto") if secondary_props is not None else "auto",
+                                optimize_for_inference = getattr(config.detector_properties.dl_detection, "optimize_for_inference", False),
+                                rfdetr_variant = getattr(config.detector_properties.dl_detection, "rfdetr_variant", None),
+                                secondary_rfdetr_variant = getattr(secondary_props, "rfdetr_variant", None) if secondary_props is not None else None,
+                                class_id_offset = getattr(config.detector_properties.dl_detection, "class_id_offset", 0),
+                                secondary_class_id_offset = getattr(secondary_props, "class_id_offset", 0) if secondary_props is not None else 0)
             dl_props = config.detector_properties.dl_detection
             self.small_box_area_thresh = getattr(dl_props, "small_box_area_thresh", self.small_box_area_thresh)
             self.small_box_match_distance = getattr(dl_props, "small_box_match_distance", self.small_box_match_distance)
