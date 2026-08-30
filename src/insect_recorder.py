@@ -537,15 +537,19 @@ class Recorder(VideoWriter):
         self.compressed_time_as_filename = output_config.compressed_time_as_filename
         self.spatial_filtering = insect_config.spatial_filtering
         self.new_track_distance_thresh = getattr(insect_config, "new_track_distance_thresh", 20)
-        # A saved track is "verified" once at least this fraction of its
-        # dl+fgbg evidence is DL - counting any DL association that cleared
-        # detection_confidence_floor (not just the stricter
-        # detection_confidence gate) - regardless of whether the track
-        # originated from FGBG or DL. Unlike the older origin-gated
-        # dl_confirmed_tracks check (which could never mark a DL-origin
-        # track verified no matter how many DL hits it had), this judges
-        # every track by the same evidence-ratio bar. See save_track and
-        # _dl_confirmed_ratio.
+        # A saved track is "verified" once it has at least one DL hit that
+        # cleared the full detection_confidence gate AND at least this
+        # fraction of its dl+fgbg evidence is DL - counting any DL
+        # association that cleared detection_confidence_floor (not just the
+        # stricter detection_confidence gate) - regardless of whether the
+        # track originated from FGBG or DL. The full-confidence-hit
+        # requirement keeps noise-only tracks (nothing but sub-threshold
+        # blips accumulated while the track was actually missing) out of
+        # "verified" even if their floor-inclusive ratio is high. Unlike the
+        # older origin-gated dl_confirmed_tracks check (which could never
+        # mark a DL-origin track verified no matter how many DL hits it
+        # had), this judges every track by the same evidence-ratio bar. See
+        # save_track and _dl_confirmed_ratio.
         self.verified_confidence_ratio_threshold = getattr(
             insect_config, "verified_confidence_ratio_threshold", 0.25
         )
@@ -1319,7 +1323,19 @@ class Recorder(VideoWriter):
             # (position/detection_method/confidence) are unaffected by the
             # yolo-bbox padding below, so this is safe to compute first.
             dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track, track_id)
-            verified = bool(dl_confirmed_ratio) and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
+            # dl_confirmed_ratio's numerator/denominator both include
+            # floor-cleared low-confidence hits, which accumulate against a
+            # track's *missing* frames too (see low_conf_associated_detections
+            # in insect_tracker.py) - a track can rack up dozens of these
+            # while lost and never once clear detection_confidence. Requiring
+            # at least one real (>=detection_confidence) DL hit keeps such
+            # noise-only tracks out of "verified" regardless of ratio.
+            has_confirmed_dl_hit = bool(self._dl_confidence_values(insect_track))
+            verified = (
+                has_confirmed_dl_hit
+                and bool(dl_confirmed_ratio)
+                and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
+            )
 
             if verified:
                 save_directory = self.output_directory

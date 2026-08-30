@@ -184,26 +184,64 @@ def test_dl_confirmed_ratio_counts_floor_cleared_low_confidence_hits(tmp_path):
     assert recorder._dl_confirmed_ratio(insect_track, insect_id) == 0.75
 
 
-def test_low_confidence_hits_can_tip_a_track_into_verified(tmp_path):
-    """Floor-cleared low-confidence hits count toward verification, not
-    just reporting - a track with no full-confidence dl hits can still be
-    verified once enough sub-threshold associations clear the floor."""
-    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.5)
+def test_low_confidence_hits_alone_never_verify_a_track(tmp_path):
+    """
+    Regression test: low_confidence_hits accumulate against a track's
+    Kalman-predicted position on every frame it's "unverified", including
+    frames where the track is actually missing (no fgbg or dl detection at
+    all) - see low_conf_associated_detections in insect_tracker.py. A
+    long-missing track can therefore rack up far more low-conf hits than
+    it has real detected frames, pushing dl_confirmed_ratio close to 1.0
+    from noise alone. save_track must not call such a track verified
+    without at least one hit that actually cleared detection_confidence.
+    """
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.1)
     insect_id = _new_insect(recorder)
     position = recorder._find_track_position(insect_id)
 
     recorder.dl_confirmed_tracks.discard(insect_id)
     recorder.insect_tracks[position][3] = [[1, 50, 50, None, 100, "fgbg", None]]
     recorder.record_low_confidence_detections(
-        np.array([[insect_id, 0, 0, 0, 0, 0.06], [insect_id, 0, 0, 0, 0, 0.08]])
+        np.array([[insect_id, 0, 0, 0, 0, 0.06]] * 50)
     )
 
     recorder.save_track(position)
 
     rows = _verification_info_rows(recorder)
     assert len(rows) == 1
-    # dl=2 (low-conf), fgbg=1 -> 2/3 = 0.667 >= 0.5 threshold.
-    assert abs(float(rows[0]["dl_confirmed_ratio"]) - 2 / 3) < 1e-6
+    # dl=50 (low-conf only), fgbg=1 -> 50/51 ~ 0.98, well above the 0.1
+    # threshold, but must still be unverified: zero full-confidence hits.
+    assert float(rows[0]["dl_confirmed_ratio"]) > 0.9
+    assert rows[0]["verification"] == "False"
+
+
+def test_low_confidence_hits_can_tip_a_track_into_verified_given_one_full_hit(tmp_path):
+    """Once a track has at least one full-confidence dl hit, floor-cleared
+    low-confidence hits can still tip an otherwise-below-threshold ratio
+    over the bar."""
+    recorder = _make_recorder(tmp_path, min_track_length=1, verified_confidence_ratio_threshold=0.4)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    # 1 full-confidence dl + 4 fgbg = 5 detected, ratio without floor
+    # inclusion would be 1/5 = 0.2 (< 0.4 threshold).
+    recorder.insect_tracks[position][3] = [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 51, 51, None, 100, "fgbg", None],
+        [3, 52, 52, None, 100, "fgbg", None],
+        [4, 53, 53, None, 100, "fgbg", None],
+        [5, 54, 54, None, 100, "fgbg", None],
+    ]
+    recorder.record_low_confidence_detections(
+        np.array([[insect_id, 0, 0, 0, 0, 0.06], [insect_id, 0, 0, 0, 0, 0.08], [insect_id, 0, 0, 0, 0, 0.1]])
+    )
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    # dl=1+3=4 (full + low-conf), fgbg=4 -> 4/8 = 0.5 >= 0.4 threshold.
+    assert float(rows[0]["dl_confirmed_ratio"]) == 0.5
     assert rows[0]["verification"] == "True"
 
 
