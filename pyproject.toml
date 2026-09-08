@@ -11,10 +11,10 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 
 dependencies = [
-    "matplotlib==3.8.0",
+    "matplotlib==3.9.4",  # >=3.9 required for numpy 2.x compatibility (matplotlib 3.8.0 pins numpy<2)
     "numpy==2.2.1",
-    "opencv_python==4.8.1.78",
-    "opencv_python_headless==4.8.0.74",
+    "opencv_python==4.10.0.84",
+    "opencv_python_headless==4.10.0.84",
     "pandas==2.2.3",
     "PyYAML==6.0.2",
     "scipy==1.15.0",
