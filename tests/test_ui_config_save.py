@@ -193,3 +193,55 @@ def test_every_schema_field_has_a_setup_screen_binding(setup_screen_cls):
                if f.path not in bound_paths and f.path[:-1] not in bound_paths
                and f.path not in custom_ui_paths]
     assert missing == []
+
+
+def test_num_workers_and_gpu_ids_flow_from_setup_to_processing_args(setup_screen_cls, monkeypatch):
+    """docs/refactor-plan.md phase 6: --num-workers/--gpu-ids are CLI flags,
+    not YAML config, so they're threaded through the same on_continue
+    callback SetupScreen already uses for --skip-existing rather than
+    stored on self._config. Only appended when num_workers > 1 (the
+    default of 1 keeps the exact single-process invocation main.py has
+    always had)."""
+    from PySide6.QtCore import QProcess
+    from polytrack.polytrack_ui import ProcessingScreen
+
+    captured = {}
+
+    def fake_start(self, program, args=None, *a, **kw):
+        captured["program"] = program
+        captured["args"] = list(args) if args else []
+
+    monkeypatch.setattr(QProcess, "start", fake_start)
+
+    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen._load_config(str(REPO_ROOT / "config" / "example.yaml"))
+    screen._num_workers.set_value(4)
+    screen._gpu_ids.setText("0,1")
+
+    processing = ProcessingScreen()
+    processing.start_run("/tmp/fake_run.yaml", screen._config, False,
+                          screen._num_workers.value(), screen._gpu_ids.text().strip())
+
+    assert "--num-workers" in captured["args"]
+    assert captured["args"][captured["args"].index("--num-workers") + 1] == "4"
+    assert "--gpu-ids" in captured["args"]
+    assert captured["args"][captured["args"].index("--gpu-ids") + 1] == "0,1"
+
+
+def test_num_workers_left_at_default_omits_both_flags(setup_screen_cls, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from polytrack.polytrack_ui import ProcessingScreen
+
+    captured = {}
+
+    def fake_start(self, program, args=None, *a, **kw):
+        captured["args"] = list(args) if args else []
+
+    monkeypatch.setattr(QProcess, "start", fake_start)
+
+    processing = ProcessingScreen()
+    processing.start_run("/tmp/fake_run.yaml", {"directories": {"output": "/tmp/out"},
+                                                  "output": {"show": False}}, False, 1, "")
+
+    assert "--num-workers" not in captured["args"]
+    assert "--gpu-ids" not in captured["args"]

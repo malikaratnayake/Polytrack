@@ -656,9 +656,10 @@ SCHEMA: tuple[Field, ...] = (
     # tools/stitch_tracks.py, run as a separate offline post-process. Every
     # value is also overridable by an equivalent --flag on that CLI.
     Field(("stitching", "enabled"), bool, False, "Stitching enabled",
-          "Informational for now; tools/stitch_tracks.py must still be run manually "
-          "regardless of this flag (see docs/refactor-plan.md phase 6 for wiring it "
-          "into a one-click post-run step).",
+          "When True, the desktop UI (Processing screen) automatically runs "
+          "tools/stitch_tracks.py after a successful tracking run. Has no effect on "
+          "the CLI/headless path - main.py never reads this block; run "
+          "tools/stitch_tracks.py yourself there.",
           SEC_STITCH, "General", widget="bool"),
     Field(("stitching", "max_gap_frames"), int, 60, "Max gap frames",
           "Longest tracklet-to-tracklet gap (frames) worth even considering.",

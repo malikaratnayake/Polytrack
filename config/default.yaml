@@ -354,7 +354,10 @@ flower_tracking:
 # w_heading (a soft cost, not a gate) rank plausibility instead roughly
 # doubled recall at every gap size tested while also improving precision.
 stitching:
-  enabled: False                     # Informational for now; the CLI above is invoked manually regardless.
+  enabled: False                     # When True, the desktop UI (Processing screen) automatically runs
+                                      # tools/stitch_tracks.py after a successful tracking run. Has no
+                                      # effect on the CLI/headless path - main.py never reads this block;
+                                      # run tools/stitch_tracks.py yourself there.
   max_gap_frames: 60                 # Longest tracklet-to-tracklet gap (frames) worth even considering.
   jump_distance: 35                  # Base association distance (px, gap of 0 frames). See tuning note above.
   gate_speed_multiplier: 2.0         # Gate growth per px/frame of a tracklet's own exit speed.

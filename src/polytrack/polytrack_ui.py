@@ -416,6 +416,27 @@ class SetupScreen(BackgroundMixin, QWidget):
             "Skip videos that already have an output folder (otherwise overwrite)",
             self._skip_existing))
 
+        self._group(v, "Parallelism")
+        # Also run options (not part of the YAML config) — main.py's
+        # --num-workers/--gpu-ids. Distributes a directory of videos across
+        # worker processes instead of one at a time; see main.py's module
+        # docstring for why this uses idle GPU capacity well even on a
+        # single GPU (FGBG only triggers a DL call on a fraction of frames).
+        self._num_workers = Stepper(1, 1, 64, 1, unit="workers")
+        v.addWidget(form_row(
+            "Parallel workers",
+            "Number of videos to process concurrently (1 = sequential, the current default)",
+            self._num_workers))
+        self._gpu_ids = QLineEdit()
+        self._gpu_ids.setFixedHeight(32)
+        self._gpu_ids.setPlaceholderText("leave blank for the default device; e.g. 0,1,2,3")
+        register_style(self._gpu_ids, _style_field)
+        v.addWidget(form_row(
+            "GPU IDs",
+            "Round-robin workers across these GPUs, e.g. 4 workers across \"0,1\" puts 2 "
+            "workers per GPU. Leave blank to use Compute device above for every worker.",
+            self._gpu_ids))
+
         self._group(v, "Source")
         self._add(v, "Compressed video", "Input video is compressed", ToggleSwitch(),
                   ["source", "compressed_video"], "bool")
@@ -931,7 +952,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.addWidget(note)
 
         self._group(v, "General")
-        self._add(v, "Stitching enabled", "Informational for now - tools/stitch_tracks.py must still be run manually regardless",
+        self._add(v, "Stitching enabled", "Automatically run tools/stitch_tracks.py after a successful run (desktop UI only - the CLI/headless path never reads this)",
                   ToggleSwitch(), ["stitching", "enabled"], "bool")
         self._add(v, "Max gap frames", "Longest tracklet-to-tracklet gap worth even considering",
                   Stepper(60, 1, 100000, 1, unit="frames"), ["stitching", "max_gap_frames"], "num")
@@ -1325,7 +1346,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         fd, run_path = tempfile.mkstemp(suffix=".yaml", prefix="polytrack_run_")
         os.close(fd)
         _write_yaml_atomic(run_path, self._config)
-        self._on_continue(run_path, self._config, self._skip_existing.isChecked())
+        self._on_continue(run_path, self._config, self._skip_existing.isChecked(),
+                           self._num_workers.value(), self._gpu_ids.text().strip())
 
 
 # ---------------------------------------------------------------------------
@@ -1503,6 +1525,7 @@ class ProcessingScreen(BackgroundMixin, QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process: QProcess | None = None
+        self._stitch_process: QProcess | None = None
         self._config: dict = {}
         self._config_path: str | None = None
         self._frame_pipe: str | None = None
@@ -1648,7 +1671,8 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self.job_sub.setText(f"video {max(1, self._cur_index)} of {self._total} · {_fmt_time(elapsed)} elapsed")
 
     # ---- run lifecycle ----
-    def start_run(self, config_path: str, config: dict, skip_existing: bool = False):
+    def start_run(self, config_path: str, config: dict, skip_existing: bool = False,
+                   num_workers: int = 1, gpu_ids: str = ""):
         self._config_path = config_path
         self._config = config
         self._show_preview = bool(get_path(config, ["output", "show"]))
@@ -1669,6 +1693,10 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         # makes it redundant but harmless.
         args = ["-m", "polytrack.main", "--config", config_path,
                 "--skip-existing" if skip_existing else "--override-output"]
+        if num_workers and num_workers > 1:
+            args += ["--num-workers", str(num_workers)]
+            if gpu_ids.strip():
+                args += ["--gpu-ids", gpu_ids.strip()]
 
         self._preview.set_enabled(self._show_preview)
         if self._show_preview:
@@ -1925,8 +1953,47 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self._log("[OK] Processing complete.", "ok")
         else:
             self._log(f"[ERROR] Exited with code {exit_code}.", "err")
-        self._cleanup_tmp()
-        self.runFinished.emit(exit_code)
+        if exit_code == 0 and get_path(self._config, ["stitching", "enabled"]):
+            self._run_stitching(exit_code)
+        else:
+            self._cleanup_tmp()
+            self.runFinished.emit(exit_code)
+
+    def _run_stitching(self, run_exit_code: int):
+        """Post-run offline reconstruction (see Stitching section / phase 6
+        of docs/refactor-plan.md): tools/stitch_tracks.py reconnects
+        tracklets the online tracker left fragmented after occlusion
+        timeouts, writing to <output>/stitched without touching the raw
+        output. Runs only when stitching.enabled is set and the tracking
+        run itself succeeded."""
+        tracks_dir = get_path(self._config, ["directories", "output"])
+        if not tracks_dir or not Path(tracks_dir).is_dir():
+            self._log("[WARN] Stitching enabled but no output directory to stitch; skipping.", "warn")
+            self._cleanup_tmp()
+            self.runFinished.emit(run_exit_code)
+            return
+        script = Path(__file__).resolve().parents[2] / "tools" / "stitch_tracks.py"
+        self._log(f"[INFO] Stitching enabled - reconstructing tracklets in {tracks_dir}", "info")
+        self._stitch_process = QProcess(self)
+        self._stitch_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._stitch_process.readyReadStandardOutput.connect(
+            lambda: self._log(bytes(self._stitch_process.readAllStandardOutput()).decode(errors="replace").rstrip(), "text_dim"))
+
+        def _finish(code, _status):
+            if code == 0:
+                self._log("[OK] Stitching complete.", "ok")
+            else:
+                self._log(f"[WARN] Stitching exited with code {code} - raw output is untouched.", "warn")
+            self._cleanup_tmp()
+            self.runFinished.emit(run_exit_code)
+
+        self._stitch_process.finished.connect(_finish)
+        self._stitch_process.errorOccurred.connect(
+            lambda err: self._log(f"[ERROR] Stitching QProcess: {err}", "err"))
+        args = [str(script), tracks_dir]
+        if self._config_path:
+            args += ["--config", self._config_path]
+        self._stitch_process.start(sys.executable, args)
 
     def _cleanup_tmp(self):
         # self._config_path is the mkstemp run-config SetupScreen._continue
@@ -2072,12 +2139,13 @@ class PolytrackApp(QMainWindow):
         self.stack.setCurrentIndex(idx)
         self.header.set_stage(idx)
 
-    def _on_continue(self, config_path: str, config: dict, skip_existing: bool = False):
+    def _on_continue(self, config_path: str, config: dict, skip_existing: bool = False,
+                      num_workers: int = 1, gpu_ids: str = ""):
         self._config_path = config_path
         self._config = config
         self._goto_stage(1)
         self.header.run_pill.set_tone("warn", "● running")
-        self.processing.start_run(config_path, config, skip_existing)
+        self.processing.start_run(config_path, config, skip_existing, num_workers, gpu_ids)
 
     def _on_run_finished(self, exit_code: int):
         if exit_code == 0:
