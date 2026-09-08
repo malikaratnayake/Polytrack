@@ -244,3 +244,17 @@ def test_optional_string_field_empty_string_is_treated_as_unset():
 def test_none_value_is_always_accepted_regardless_of_declared_type():
     d = {"insect_tracking": {"detection_interval": None}}
     assert type_and_range_errors(d) == []
+
+
+def test_docs_configuration_md_is_up_to_date_with_schema():
+    """docs/configuration.md (linked from README.md's Configuration
+    section) is generated, not hand-maintained - see its own header. This
+    is the ratchet: regenerate with `python -m polytrack.config.generate
+    --emit-docs > docs/configuration.md` whenever schema.py changes."""
+    from polytrack.config.generate import emit_docs
+
+    committed = (REPO_ROOT / "docs" / "configuration.md").read_text()
+    assert committed == emit_docs(), (
+        "docs/configuration.md is stale - regenerate with "
+        "`python -m polytrack.config.generate --emit-docs > docs/configuration.md`"
+    )

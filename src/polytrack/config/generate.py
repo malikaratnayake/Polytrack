@@ -72,11 +72,11 @@ def emit_docs() -> str:
              "back to a documented default.", ""]
     for section in sections():
         lines.append(f"## {section}")
-        lines.append("")
         last_group = None
         for f in [x for x in SCHEMA if x.section == section]:
             if f.group != last_group:
                 if f.group:
+                    lines.append("")
                     lines.append(f"### {f.group}")
                     lines.append("")
                 last_group = f.group
