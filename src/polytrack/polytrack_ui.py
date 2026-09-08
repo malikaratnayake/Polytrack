@@ -765,9 +765,14 @@ class SetupScreen(BackgroundMixin, QWidget):
     def _autoload(self):
         candidates = []
         cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        candidates += sorted((cfg_dir / "custom").glob("*.yaml")) if (cfg_dir / "custom").exists() else []
-        if (cfg_dir / "config.yaml").exists():
-            candidates.append(cfg_dir / "config.yaml")
+        candidates += sorted((cfg_dir / "sites").glob("*.yaml")) if (cfg_dir / "sites").exists() else []
+        # example.yaml (a real, fully-populated config with placeholder paths)
+        # is a better first-run default than default.yaml (which is mostly
+        # REPLACE_WITH_... placeholders) once there's no site config yet.
+        if (cfg_dir / "example.yaml").exists():
+            candidates.append(cfg_dir / "example.yaml")
+        if (cfg_dir / "default.yaml").exists():
+            candidates.append(cfg_dir / "default.yaml")
         if candidates:
             self._load_config(str(candidates[0]))
         else:
@@ -775,7 +780,7 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     def _open_config(self):
         cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        start_dir = self._config_path or str((cfg_dir / "custom") if (cfg_dir / "custom").exists() else cfg_dir)
+        start_dir = self._config_path or str((cfg_dir / "sites") if (cfg_dir / "sites").exists() else cfg_dir)
         path, _ = QFileDialog.getOpenFileName(
             self, "Load config", start_dir, "YAML files (*.yaml *.yml)")
         if not path:
@@ -1011,11 +1016,13 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     def _new_template(self):
         cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        src = next((cfg_dir / "custom").glob("*.yaml"), None) if (cfg_dir / "custom").exists() else None
-        if src is None and (cfg_dir / "config.yaml").exists():
-            src = cfg_dir / "config.yaml"
+        src = next((cfg_dir / "sites").glob("*.yaml"), None) if (cfg_dir / "sites").exists() else None
+        if src is None and (cfg_dir / "example.yaml").exists():
+            src = cfg_dir / "example.yaml"
+        if src is None and (cfg_dir / "default.yaml").exists():
+            src = cfg_dir / "default.yaml"
         dest, _ = QFileDialog.getSaveFileName(
-            self, "New config template", str(cfg_dir / "custom"), "YAML files (*.yaml *.yml)")
+            self, "New config template", str(cfg_dir / "sites"), "YAML files (*.yaml *.yml)")
         if not dest:
             return
         dest = _normalise_yaml_save_path(dest)

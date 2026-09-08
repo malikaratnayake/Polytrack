@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from polytrack.validation.configpath import get_path
 
-# insect_tracking.trait.threshold / .enabled - see config/config.yaml.
+# insect_tracking.trait.threshold / .enabled - see config/default.yaml.
 # These are the only config keys evaluate.evaluate()'s output maps onto
 # directly:
 #   - trait_score_sweep_best_at_min_recall -> a track-level TRAIT decision

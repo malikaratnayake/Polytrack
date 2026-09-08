@@ -64,6 +64,7 @@ from polytrack.event_logger import EventLogger
 from polytrack.flower_tracker import FlowerTracker
 from polytrack.flower_recorder import FlowerRecorder
 from polytrack.detection_backends import resolve_backend, UnsupportedArchitectureError
+from polytrack.config.loader import validate_schema
 import argparse
 
 LOGGER = logging.getLogger()
@@ -518,7 +519,8 @@ def _validate_architecture(architecture: str | None, model_path: str, config_key
         errors.append(f"{config_key}.architecture: {exc}")
 
 
-def validate_config(directory_config: Config, insect_config: Config, flower_config: Config, config_path: str) -> None:
+def validate_config(directory_config: Config, insect_config: Config, flower_config: Config,
+                     config_path: str, yaml_config: dict | None = None) -> None:
     """
     Fail fast with actionable, human-readable errors before any video is
     opened or any detection model is loaded.
@@ -529,8 +531,19 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
     videos, only after the first video's setup fails. Collects every
     problem it finds rather than stopping at the first one, so a user
     fixing a fresh config doesn't have to run it once per mistake.
+
+    yaml_config (the raw dict as loaded from YAML, before any --input-dir/
+    --output-dir/--start-frame CLI override is applied) is checked against
+    polytrack.config.schema.SCHEMA for unknown keys and type/range/choice
+    violations - see polytrack/config/loader.py's module docstring for why
+    that's additive to, not a replacement for, the checks below. Optional
+    only so existing callers/tests built against this function's older
+    4-argument signature keep working; main() itself always passes it.
     """
     errors: list[str] = []
+
+    if yaml_config is not None:
+        errors.extend(validate_schema(yaml_config))
 
     source = getattr(directory_config, "source", None)
     if isinstance(source, str) and source and not Path(source).exists():
@@ -659,7 +672,7 @@ def cli_main() -> None:
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 
-    default_config_directory = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
+    default_config_directory = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
 
     # Parse command line arguments
     ap = argparse.ArgumentParser(prog='Polytrack',
@@ -778,7 +791,7 @@ def cli_main() -> None:
         SOURCE_CONFIG.start_frame = start_frame
         EventLogger.temp_log("info", f"Using start-frame override: {start_frame}")
 
-    validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory)
+    validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory, yaml_config)
 
     video_source = DIRECTORY_CONFIG.source
     

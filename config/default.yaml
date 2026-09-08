@@ -71,6 +71,10 @@ insect_tracking:
   max_occlusions: 60                   # Max frames an insect can be occluded and still be tracked.
   max_occlusions_on_flower: 150        # Max frames an insect can be occluded while on a flower.
   missing_jump_scale: 1.5              # Multiplier for relaxed association on missing tracks.
+  # missing_jump_scale_by_class:         # Optional: per-class override of missing_jump_scale above,
+  #   - 1.5                              # in the same order as insect_tracking.classes below - lets
+  #   - 4.0                              # one species (e.g. a fast-flying moth) get a wider missing-
+  #   - 1.5                              # track rescue gate than the rest without loosening it globally.
   new_track_distance_thresh: 5         # Suppress new tracks within this distance of an existing one.
   jump_distance:                       # Base association distance (px) between frames; widened per-track
     - 50                               # by the speed-adaptive gate below. Max jump with AI (DL) detection.
@@ -83,6 +87,11 @@ insect_tracking:
   gate_missing_growth_px: 5.0          # Gate growth per consecutive missing frame.
   gate_missing_growth_cap_frames: 10   # Missing-frame count stops adding to the gate beyond this.
   gate_max_multiplier: 3.0             # Hard ceiling on the adaptive gate, as a multiple of jump_distance.
+  # dl_rescue_require_species_match: True # Optional: when a missing track is rescued by a DL detection
+                                        # at the relaxed missing-track gate, require the detection's
+                                        # class to match the track's own species. Set False to allow a
+                                        # cross-species rescue (e.g. if your model confuses two classes
+                                        # in a way that still tracks the same physical insect correctly).
 
   # New-track persistence gate: a "new insect" detection must be re-seen
   # this many times (matched by proximity) before it becomes a real track,
@@ -102,6 +111,13 @@ insect_tracking:
   new_track_pending_speed_multiplier: 2.0  # Further widens the pending-match gate by a candidate's own
                                         # observed speed (px/frame) between hits, so a fast-moving candidate
                                         # keeps matching its own pending entry instead of spawning duplicates.
+  # new_track_pending_max_age_frames: 60   # Optional: hard cap (frames since first sighting) on how long
+                                        # a pending candidate may keep accumulating hits before it expires
+                                        # outright, independent of new_track_pending_expiry_frames above
+                                        # (which only expires a candidate that stops being re-matched).
+  # allow_fgbg_new_tracks: True           # Optional: whether an FGBG-only sighting (no DL evidence at
+                                        # all) may start a new pending candidate. Set False to require
+                                        # every new track to have at least one DL hit.
   min_track_length: 10                 # Minimum frames a track must span to be saved.
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 
