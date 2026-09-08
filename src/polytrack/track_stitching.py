@@ -41,8 +41,8 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
-from validation.discovery import discover_verification_rows, norm_path
-from validation.tracks import load_track_csv, track_points_by_frame
+from polytrack.validation.discovery import discover_verification_rows, norm_path
+from polytrack.validation.tracks import load_track_csv, track_points_by_frame
 
 STITCH_METHOD = "stitch"
 

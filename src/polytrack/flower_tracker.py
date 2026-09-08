@@ -21,9 +21,9 @@ FlowerTracker
 """
 
 import numpy as np
-from detection_backends import load_detector
+from polytrack.detection_backends import load_detector
 import math
-from tracking_methods import TrackingMethods
+from polytrack.tracking_methods import TrackingMethods
 import logging
 
 LOGGER = logging.getLogger()

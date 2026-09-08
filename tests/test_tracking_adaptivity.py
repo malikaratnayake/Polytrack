@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from tracking_methods import TrackingMethods
+from polytrack.tracking_methods import TrackingMethods
 
 
 def _tm(method="ConstantVelocity"):

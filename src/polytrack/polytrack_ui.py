@@ -28,11 +28,11 @@ from pathlib import Path
 
 import yaml
 
-from validation.configpath import get_path, set_path  # noqa: E402
-from validation.screen import ValidationScreen  # noqa: E402
+from polytrack.validation.configpath import get_path, set_path  # noqa: E402
+from polytrack.validation.screen import ValidationScreen  # noqa: E402
 
 from PySide6.QtCore import (
-    Qt, QProcess, QTimer, QPointF, QRectF, QSize, QObject, Signal,
+    Qt, QProcess, QProcessEnvironment, QTimer, QPointF, QRectF, QSize, QObject, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
@@ -49,15 +49,15 @@ from PySide6.QtWidgets import (
 # ---------------------------------------------------------------------------
 # Theme system + generic chrome (PAL, ThemeManager, GlassPanel, PolyButton,
 # StatusPill, Segmented, PathPicker, ...) live in uikit.py, shared with
-# src/validation/{video,screen}.py so both sides of the Setup/Processing/
+# src/polytrack/validation/{video,screen}.py so both sides of the Setup/Processing/
 # Validation split follow one theme without a circular import (see
 # uikit.py's module docstring). uikit.THEME is set once in main() below;
 # everything else here reaches it indirectly through track_theme()/
 # register_style(), which are themselves defined in uikit.py.
 # ---------------------------------------------------------------------------
 
-import uikit
-from uikit import (
+from polytrack import uikit
+from polytrack.uikit import (
     PAL, ThemeManager, register_style, track_theme, rgba,
     _mono, _ui, BackgroundMixin, GlassPanel, PolyButton, ToggleSwitch,
     Segmented, Stepper, Slider, StatusPill, _style_field, _style_stepbtn,
@@ -764,7 +764,7 @@ class SetupScreen(BackgroundMixin, QWidget):
     # ---- config IO ----
     def _autoload(self):
         candidates = []
-        cfg_dir = Path(__file__).resolve().parent.parent / "config"
+        cfg_dir = Path(__file__).resolve().parents[2] / "config"
         candidates += sorted((cfg_dir / "custom").glob("*.yaml")) if (cfg_dir / "custom").exists() else []
         if (cfg_dir / "config.yaml").exists():
             candidates.append(cfg_dir / "config.yaml")
@@ -774,7 +774,7 @@ class SetupScreen(BackgroundMixin, QWidget):
             self._refresh_validity()
 
     def _open_config(self):
-        cfg_dir = Path(__file__).resolve().parent.parent / "config"
+        cfg_dir = Path(__file__).resolve().parents[2] / "config"
         start_dir = self._config_path or str((cfg_dir / "custom") if (cfg_dir / "custom").exists() else cfg_dir)
         path, _ = QFileDialog.getOpenFileName(
             self, "Load config", start_dir, "YAML files (*.yaml *.yml)")
@@ -1010,7 +1010,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         return path
 
     def _new_template(self):
-        cfg_dir = Path(__file__).resolve().parent.parent / "config"
+        cfg_dir = Path(__file__).resolve().parents[2] / "config"
         src = next((cfg_dir / "custom").glob("*.yaml"), None) if (cfg_dir / "custom").exists() else None
         if src is None and (cfg_dir / "config.yaml").exists():
             src = cfg_dir / "config.yaml"
@@ -1380,8 +1380,12 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         self.pause_btn.setText("❚❚ Pause")
         self._start_time = time.time()
 
-        main_py = str(Path(__file__).parent / "main.py")
-        args = [main_py, "--config", config_path,
+        # Run as `python -m polytrack.main` (not a bare script path) so the
+        # subprocess resolves `polytrack.*` imports correctly regardless of
+        # whether the package is pip-installed - the PYTHONPATH prepend
+        # below covers the not-installed dev case; an editable install
+        # makes it redundant but harmless.
+        args = ["-m", "polytrack.main", "--config", config_path,
                 "--skip-existing" if skip_existing else "--override-output"]
 
         self._preview.set_enabled(self._show_preview)
@@ -1393,15 +1397,21 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self._frame_timer.timeout.connect(self._poll_frame)
             self._frame_timer.start(66)
 
+        src_dir = str(Path(__file__).resolve().parents[1])
+        env = QProcessEnvironment.systemEnvironment()
+        existing_pythonpath = env.value("PYTHONPATH", "")
+        env.insert("PYTHONPATH", src_dir + (os.pathsep + existing_pythonpath if existing_pythonpath else ""))
+
         self._process = QProcess(self)
         self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._process.setWorkingDirectory(str(Path(__file__).parent))
+        self._process.setProcessEnvironment(env)
+        self._process.setWorkingDirectory(src_dir)
         self._process.readyRead.connect(self._on_stdout)
         self._process.finished.connect(self._on_finished)
         self._process.errorOccurred.connect(
             lambda err: self._log(f"[ERROR] QProcess: {err}", "err"))
 
-        self._log(f"[INFO] Launching python {Path(main_py).name}", "info")
+        self._log("[INFO] Launching python -m polytrack.main", "info")
         self._log(f"[INFO] Config: {config_path}", "text_dim")
         self.stop_btn.setEnabled(True)
         if self._total:
@@ -1809,7 +1819,7 @@ def main():
 
     # Module attribute, not a local rebind: track_theme()/register_style()
     # in uikit.py (and every widget across polytrack_ui.py and
-    # src/validation/{video,screen}.py that calls them) read uikit.THEME
+    # src/polytrack/validation/{video,screen}.py that calls them) read uikit.THEME
     # at call-time, so this assignment must land on the module itself -
     # `from uikit import THEME` here would only capture the pre-app None.
     uikit.THEME = ThemeManager(app)

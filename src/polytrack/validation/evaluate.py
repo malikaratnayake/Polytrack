@@ -20,7 +20,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
+from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
 
 DEFAULT_MIN_RECALL = 0.99
 DEFAULT_THRESHOLD_STEPS = 41  # 0.00, 0.025, ..., 1.00

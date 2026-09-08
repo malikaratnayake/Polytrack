@@ -1,4 +1,4 @@
-from main import map_annotations_to_videos
+from polytrack.main import map_annotations_to_videos
 
 
 def _videos(prefix, start, end):

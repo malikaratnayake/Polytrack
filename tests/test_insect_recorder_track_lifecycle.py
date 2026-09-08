@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from insect_recorder import Recorder
+from polytrack.insect_recorder import Recorder
 
 
 def _make_recorder(tmp_path, min_track_length: int = 1, verified_confidence_ratio_threshold: float = 0.25) -> Recorder:

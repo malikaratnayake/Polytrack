@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from detection_backends import (
+from polytrack.detection_backends import (
     UnsupportedArchitectureError,
     normalize_architecture,
     resolve_backend,

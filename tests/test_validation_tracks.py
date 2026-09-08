@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from validation.tracks import (
+from polytrack.validation.tracks import (
     compute_crop_rect,
     compute_track_key,
     find_video_for_csv,

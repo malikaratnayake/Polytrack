@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from validation.scoring import (
+from polytrack.validation.scoring import (
     DEFAULT_WEIGHTS,
     NO_EVIDENCE_SCORE,
     ScoringWeights,

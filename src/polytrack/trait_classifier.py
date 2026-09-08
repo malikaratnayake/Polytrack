@@ -19,7 +19,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from trait_features import ALL_FEATURES, extract_all_features, smooth_coords
+from polytrack.trait_features import ALL_FEATURES, extract_all_features, smooth_coords
 
 LOGGER = logging.getLogger()
 

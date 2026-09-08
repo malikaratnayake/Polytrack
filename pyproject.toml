@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polytrack"
+version = "6.0.0"
+description = "Insect tracking and pollination monitoring for outdoor video footage."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+dependencies = [
+    "matplotlib==3.8.0",
+    "numpy==2.2.1",
+    "opencv_python==4.8.1.78",
+    "opencv_python_headless==4.8.0.74",
+    "pandas==2.2.3",
+    "PyYAML==6.0.2",
+    "scipy==1.15.0",
+    "ultralytics>=8.4.0,<9.0.0",  # >=8.4.0 required for YOLO26 checkpoint support
+    "rfdetr>=1.8.0",              # RF-DETR detection backend (see src/polytrack/detection_backends.py)
+    "xgboost==3.2.0",
+]
+
+[project.optional-dependencies]
+# Desktop UI (polytrack.polytrack_ui, which pulls in the Validation step's
+# video/Qt code). Kept separate so a headless install (a cluster node
+# running `polytrack`/`polytrack-*` tools) never pulls in Qt - only
+# polytrack/uikit.py, polytrack/validation/video.py, and
+# polytrack/validation/screen.py import PySide6; polytrack/validation/
+# {discovery,scoring,evaluate,feedback}.py stay stdlib-only for exactly
+# this reason.
+ui = ["PySide6==6.11.1"]
+# Test-only, on top of the base install (+ [ui] for the pytest-qt-marked
+# GUI tests).
+dev = ["pytest==9.0.3", "pytest-qt>=4.2", "ruff>=0.6"]
+
+[project.scripts]
+polytrack = "polytrack.main:cli_main"
+polytrack-ui = "polytrack.polytrack_ui:main"
+# tools/*.py (stitch_tracks, stitch_eval, analyze_run, evaluate_annotations,
+# run_trait_scoring, move_trait_verified, fgbg_keyimage) each have their own
+# main() and argparse CLI, but live outside src/ and are not part of the
+# installed `polytrack` package - run them directly, e.g.
+# `python tools/stitch_tracks.py --help`. Promoting them to console_scripts
+# would mean moving them under src/polytrack/, which is a bigger structural
+# change than this pass makes (see docs/refactor-plan.md phase 7).
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["src/polytrack/trait_features.py"]  # vendored, see its module docstring
+
+[tool.ruff.lint]
+# Deliberately narrow for now: catches real bugs (undefined names, bad
+# f-strings, etc.) without failing CI on pre-existing style choices this
+# codebase already made on purpose. Two categories excluded for reasons,
+# not oversight - re-enable in a dedicated cleanup pass, not silently:
+#   F401/F841 (unused import/variable): several tools/*.py and
+#     validation/*.py modules deliberately re-export names for tests/
+#     other callers written against them (e.g. tools/evaluate_annotations.py
+#     re-exports validation.evaluate/discovery symbols) - a blanket enable
+#     needs each flagged case checked for cross-module consumers first.
+#   E701/E702/E741, I001: conflict with this codebase's existing compact
+#     single-line-statement style (uikit.py, polytrack_ui.py) and the
+#     sys.path-insert-then-import pattern tools/*.py and tests/conftest.py
+#     use (late imports need # noqa: E402, not import reordering).
+select = ["E9", "F"]
+ignore = ["E501", "F401", "F841"]

@@ -1,8 +1,14 @@
-# Core, headless dependencies - what src/main.py and tools/*.py need to
+# Core, headless dependencies - what src/polytrack/main.py and tools/*.py need to
 # run on a machine with no display (e.g. a cluster node). For the desktop
-# UI (src/polytrack_ui.py, which pulls in the Validation step's video/Qt
+# UI (src/polytrack/polytrack_ui.py, which pulls in the Validation step's video/Qt
 # code), also install requirements-ui.txt. For running the test suite,
 # also install requirements-dev.txt.
+#
+# pyproject.toml is the canonical dependency list (same pins, as [ui]/[dev]
+# optional-dependency groups) and additionally makes the package
+# pip-installable with console scripts - `pip install -e .` /
+# `-e ".[ui]"` / `-e ".[ui,dev]"` is equivalent to these three files and
+# is the recommended way to install for local development.
 matplotlib==3.8.0
 numpy==2.2.1
 opencv_python==4.8.1.78
@@ -11,5 +17,5 @@ pandas==2.2.3
 PyYAML==6.0.2
 scipy==1.15.0
 ultralytics>=8.4.0,<9.0.0  # >=8.4.0 required for YOLO26 checkpoint support
-rfdetr>=1.8.0  # RF-DETR detection backend (see src/detection_backends.py)
+rfdetr>=1.8.0  # RF-DETR detection backend (see src/polytrack/detection_backends.py)
 xgboost==3.2.0

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from insect_tracker import FGBG_Detector
+from polytrack.insect_tracker import FGBG_Detector
 
 
 def _bare_fgbg(**overrides) -> FGBG_Detector:

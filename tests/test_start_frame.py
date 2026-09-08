@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from main import TracknRecord
+from polytrack.main import TracknRecord
 
 FRAME_SIZE = (8, 8)  # (h, w)
 TOTAL_FRAMES = 5

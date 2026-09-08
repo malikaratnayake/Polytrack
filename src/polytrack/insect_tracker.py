@@ -25,8 +25,8 @@ InsectTracker
 import cv2
 import numpy as np
 import logging
-from detection_backends import load_detector
-from tracking_methods import TrackingMethods
+from polytrack.detection_backends import load_detector
+from polytrack.tracking_methods import TrackingMethods
 
 LOGGER = logging.getLogger()
 

@@ -28,20 +28,20 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from uikit import (
+from polytrack.uikit import (
     PAL, BackgroundMixin, GlassPanel, PathPicker, PolyButton, Segmented,
     StatusPill, _eyebrow, _label, _style_console, _style_field, form_row, register_style, track_theme,
 )
-from validation.dataset import DatasetResult, generate_yolo_dataset
-from validation.discovery import (
+from polytrack.validation.dataset import DatasetResult, generate_yolo_dataset
+from polytrack.validation.discovery import (
     append_label, default_labels_path, discover_verification_rows,
     load_labels, rewrite_labels_compact, write_human_label_to_info,
 )
-from validation.evaluate import DEFAULT_MIN_RECALL, evaluate
-from validation.feedback import ConfigChange, propose_config_changes
-from validation.scoring import DEFAULT_WEIGHTS, SortMode, combined_confidence, sort_rows
-from validation.tracks import compute_track_key, find_video_for_csv, load_track_csv, track_points_by_frame
-from validation.video import VideoOverlayWidget
+from polytrack.validation.evaluate import DEFAULT_MIN_RECALL, evaluate
+from polytrack.validation.feedback import ConfigChange, propose_config_changes
+from polytrack.validation.scoring import DEFAULT_WEIGHTS, SortMode, combined_confidence, sort_rows
+from polytrack.validation.tracks import compute_track_key, find_video_for_csv, load_track_csv, track_points_by_frame
+from polytrack.validation.video import VideoOverlayWidget
 
 _SETTINGS_ORG, _SETTINGS_APP = "Polytrack", "PolytrackUI"
 _SORT_LABELS = ["Confidence", "Uncertain", "Random"]
@@ -616,7 +616,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
         Also records `config` as the target for the Evaluate & tune
         dialog's proposed changes - refreshed on every visit, so it always
         reflects whatever's currently open in Setup."""
-        from validation.configpath import get_path
+        from polytrack.validation.configpath import get_path
         self._config = config
         if not self.tracks_picker.text().strip():
             out_dir = get_path(config, ["directories", "output"]) or ""

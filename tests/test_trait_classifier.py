@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from insect_recorder import Recorder
-from trait_classifier import TraitClassifier
+from polytrack.insect_recorder import Recorder
+from polytrack.trait_classifier import TraitClassifier
 
 MODEL_PATH = str(Path(__file__).resolve().parent.parent / "models" / "trait" / "xgboost_prauc.ubj")
 

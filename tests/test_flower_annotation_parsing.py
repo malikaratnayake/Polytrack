@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from flower_tracker import load_yolo_annotations, DL_Flower_Detector
+from polytrack.flower_tracker import load_yolo_annotations, DL_Flower_Detector
 
 
 @pytest.fixture

@@ -1,7 +1,9 @@
-# Test-only dependencies, on top of requirements.txt (+ requirements-ui.txt
+# Test/lint-only dependencies, on top of requirements.txt (+ requirements-ui.txt
 # if you're running the pytest-qt-marked GUI tests).
 #
 # Install with: pip install -r requirements.txt -r requirements-ui.txt -r requirements-dev.txt
+# Equivalent to: pip install -e ".[ui,dev]"  (see pyproject.toml)
 
 pytest==9.0.3
 pytest-qt>=4.2
+ruff>=0.6

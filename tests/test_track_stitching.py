@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from track_stitching import (
+from polytrack.track_stitching import (
     Link,
     StitchConfig,
     Tracklet,

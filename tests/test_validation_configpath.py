@@ -1,4 +1,4 @@
-from validation.configpath import get_path, set_path
+from polytrack.validation.configpath import get_path, set_path
 
 
 def test_get_path_nested_dict():

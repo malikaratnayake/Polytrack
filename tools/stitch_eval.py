@@ -2,7 +2,7 @@
 """
 stitch_eval.py
 ==============
-Ground-truth tuning/evaluation harness for src/track_stitching.py, run
+Ground-truth tuning/evaluation harness for src/polytrack/track_stitching.py, run
 against the labelled Motion-Classification dataset. Pass --data, or set
 the POLYTRACK_MOTION_CLASSIFICATION_DATA environment variable.
 
@@ -49,8 +49,8 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from track_stitching import StitchConfig, build_tracklet, stitch  # noqa: E402
-from validation.tracks import load_track_csv, track_points_by_frame  # noqa: E402
+from polytrack.track_stitching import StitchConfig, build_tracklet, stitch  # noqa: E402
+from polytrack.validation.tracks import load_track_csv, track_points_by_frame  # noqa: E402
 
 
 def _station_key(stem: str) -> str:

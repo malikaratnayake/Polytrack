@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from flower_tracker import FlowerTracker
+from polytrack.flower_tracker import FlowerTracker
 
 
 def _make_flower_tracker(**config_overrides) -> FlowerTracker:

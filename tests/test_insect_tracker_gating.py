@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from insect_tracker import InsectTracker
+from polytrack.insect_tracker import InsectTracker
 
 
 def _bare_tracker(**overrides) -> InsectTracker:

@@ -5,7 +5,7 @@ accumulating the foreground-change areas that Polytrack's FGBG detector
 already computes.
 
 The FGBG stage here is a faithful reimplementation of
-src/insect_tracker.py::FGBG_Detector (MOG2 -> dilate -> threshold ->
+src/polytrack/insect_tracker.py::FGBG_Detector (MOG2 -> dilate -> threshold ->
 21x21 majority filter -> contours -> min/max area gate), including the
 scene-activity EMA that scales the effective minimum blob area. Settings
 are read from a Polytrack YAML config so this stays in step with whatever
@@ -91,7 +91,7 @@ def load_fgbg_settings(config_path: Path | None) -> dict:
 
 
 # ----------------------------------------------------------------------------
-# FGBG stage - mirrors src/insect_tracker.py::FGBG_Detector
+# FGBG stage - mirrors src/polytrack/insect_tracker.py::FGBG_Detector
 # ----------------------------------------------------------------------------
 
 class FGBGStage:

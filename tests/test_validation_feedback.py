@@ -1,6 +1,6 @@
 import copy
 
-from validation.feedback import TRAIT_ENABLED_PATH, TRAIT_THRESHOLD_PATH, propose_config_changes
+from polytrack.validation.feedback import TRAIT_ENABLED_PATH, TRAIT_THRESHOLD_PATH, propose_config_changes
 
 
 def _base_config():

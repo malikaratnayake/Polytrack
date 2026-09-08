@@ -58,12 +58,12 @@ from itertools import product
 import importlib
 import cv2
 import numpy as np
-from insect_tracker import InsectTracker
-from insect_recorder import Recorder
-from event_logger import EventLogger
-from flower_tracker import FlowerTracker
-from flower_recorder import FlowerRecorder
-from detection_backends import resolve_backend, UnsupportedArchitectureError
+from polytrack.insect_tracker import InsectTracker
+from polytrack.insect_recorder import Recorder
+from polytrack.event_logger import EventLogger
+from polytrack.flower_tracker import FlowerTracker
+from polytrack.flower_recorder import FlowerRecorder
+from polytrack.detection_backends import resolve_backend, UnsupportedArchitectureError
 import argparse
 
 LOGGER = logging.getLogger()
@@ -649,11 +649,17 @@ def _process_one_video(work_item: dict) -> str:
     return Path(work_item["directory_config"]["source"]).name
 
 
-if __name__ == "__main__":
+def cli_main() -> None:
+    """Entry point for the ``polytrack`` console script (see pyproject.toml).
+
+    Parses CLI arguments, loads the YAML config, and dispatches each video to
+    ``main()`` above - sequentially, or fanned out across a worker pool when
+    ``--num-workers`` > 1 (see module docstring).
+    """
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 
-    default_config_directory = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
+    default_config_directory = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
 
     # Parse command line arguments
     ap = argparse.ArgumentParser(prog='Polytrack',
@@ -909,3 +915,7 @@ if __name__ == "__main__":
             os._exit(1)
         else:
             executor.shutdown(wait=True)
+
+
+if __name__ == "__main__":
+    cli_main()

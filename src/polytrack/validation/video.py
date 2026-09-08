@@ -27,8 +27,8 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
-from uikit import PAL, rgba, register_style, track_theme
-from validation.tracks import compute_crop_rect
+from polytrack.uikit import PAL, rgba, register_style, track_theme
+from polytrack.validation.tracks import compute_crop_rect
 
 # ~100MB worst case at a 200x200x3 crop; a labelled track is a handful of
 # seconds, so this is generous headroom, not a real limit in practice.

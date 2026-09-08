@@ -2,7 +2,7 @@
 """
 stitch_tracks.py
 ================
-CLI wrapper around src/track_stitching.py: reconstructs full insect
+CLI wrapper around src/polytrack/track_stitching.py: reconstructs full insect
 trajectories from the tracklets a Polytrack run left fragmented after
 occlusion timeouts (see track_stitching.py's module docstring for why).
 
@@ -39,7 +39,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from track_stitching import (  # noqa: E402
+from polytrack.track_stitching import (  # noqa: E402
     StitchConfig,
     load_tracklets_from_dir,
     resolve_chains,

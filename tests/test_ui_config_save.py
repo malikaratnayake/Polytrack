@@ -3,7 +3,7 @@ import pytest
 
 PySide6 = pytest.importorskip("PySide6")
 
-from polytrack_ui import _normalise_yaml_save_path, _write_yaml_atomic
+from polytrack.polytrack_ui import _normalise_yaml_save_path, _write_yaml_atomic
 
 
 def test_normalise_yaml_save_path_adds_yaml_suffix(tmp_path):

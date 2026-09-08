@@ -1,7 +1,7 @@
 import csv
 from pathlib import Path
 
-from validation.discovery import (
+from polytrack.validation.discovery import (
     append_label,
     default_labels_path,
     discover_verification_rows,

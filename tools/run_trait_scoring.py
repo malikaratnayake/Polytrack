@@ -2,7 +2,7 @@
 """
 run_trait_scoring.py
 =====================
-Runs the TRAIT classifier (src/trait_classifier.py) over every track CSV
+Runs the TRAIT classifier (src/polytrack/trait_classifier.py) over every track CSV
 under a tracks directory - independent of whether the original Polytrack
 run had insect_config.trait.enabled set - and writes the results to a new
 CSV. Useful for scoring a dataset retroactively, without re-running
@@ -34,7 +34,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from validation.discovery import (  # noqa: E402
+from polytrack.validation.discovery import (  # noqa: E402
     default_labels_path,
     discover_verification_rows,
     load_annotations,
@@ -91,7 +91,7 @@ def main() -> int:
     out_path = Path(args.out) if args.out else tracks_dir / f"{tracks_dir.name}-trait_scores.csv"
     annotations_path = Path(args.annotations) if args.annotations else default_labels_path(tracks_dir)
 
-    from trait_classifier import TraitClassifier  # local import: needs xgboost, deferred until args validated
+    from polytrack.trait_classifier import TraitClassifier  # local import: needs xgboost, deferred until args validated
 
     classifier = TraitClassifier(args.model, threshold=args.threshold)
 

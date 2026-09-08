@@ -5,7 +5,7 @@ Reads the *_verification_Info.csv files Polytrack's Recorder already
 writes (see VERIFICATION_COLUMNS in insect_recorder.py) and the labels CSV
 Validation writes back, and joins the two. stdlib-only (csv, pathlib) so
 this module can be imported from tools/evaluate_annotations.py on a
-machine with no pandas/Qt install, and from src/validation/scoring.py and
+machine with no pandas/Qt install, and from src/polytrack/validation/scoring.py and
 screen.py without pulling in a second implementation of either.
 
 This supersedes two previously-separate, drifting implementations:

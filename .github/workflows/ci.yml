@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install (headless + UI + dev)
+        run: |
+          # xgboost/rfdetr/ultralytics pull in torch; this is the same
+          # dependency set requirements.txt + requirements-ui.txt +
+          # requirements-dev.txt document.
+          sudo apt-get update && sudo apt-get install -y libegl1 libgl1
+          pip install -e ".[ui,dev]"
+
+      - name: ruff
+        run: ruff check .
+
+      - name: pytest
+        run: |
+          export QT_QPA_PLATFORM=offscreen
+          pytest -q

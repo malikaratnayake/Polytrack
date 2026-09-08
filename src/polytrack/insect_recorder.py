@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 
 if TYPE_CHECKING:
-    from trait_classifier import TraitClassifier
+    from polytrack.trait_classifier import TraitClassifier
 
 
 LOGGER = logging.getLogger()
@@ -40,7 +40,7 @@ LOGGER = logging.getLogger()
 # INCLUDE_BOX = [500, 500, 2500, 2500]  # Include box for insect detection
 
 # Column contract for <video_name>_verification_Info.csv, one row per saved
-# track. Shared with src/validation/discovery.py (which reads these files
+# track. Shared with src/polytrack/validation/discovery.py (which reads these files
 # back for the Validation UI/evaluate_annotations.py) - keep both in sync.
 # confidence is the historical max-DL-confidence figure, kept for back-compat
 # with tools/analyze_run.py and the track-plot code in this module; the
@@ -644,7 +644,7 @@ class Recorder(VideoWriter):
         """
         Optional, non-invasive scoring of saved tracks with TRAIT (a
         trajectory-shape insect/not-insect classifier trained on a separate
-        camera-trap dataset - see src/trait_classifier.py). Disabled unless
+        camera-trap dataset - see src/polytrack/trait_classifier.py). Disabled unless
         insect_config.trait.enabled is set. Any failure to load (missing
         xgboost, missing/unreadable model file) logs a warning and disables
         scoring for the run rather than aborting it.
@@ -652,8 +652,8 @@ class Recorder(VideoWriter):
         if trait_config is None or not getattr(trait_config, "enabled", False):
             return None
         try:
-            from trait_classifier import TraitClassifier
-            default_model_path = str(Path(__file__).resolve().parent.parent / "models" / "trait" / "xgboost_prauc.ubj")
+            from polytrack.trait_classifier import TraitClassifier
+            default_model_path = str(Path(__file__).resolve().parents[2] / "models" / "trait" / "xgboost_prauc.ubj")
             model_path = getattr(trait_config, "model_path", default_model_path)
             threshold = getattr(trait_config, "threshold", 0.53)
             return TraitClassifier(model_path, threshold=threshold)

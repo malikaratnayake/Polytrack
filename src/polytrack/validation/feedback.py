@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from validation.configpath import get_path
+from polytrack.validation.configpath import get_path
 
 # insect_tracking.trait.threshold / .enabled - see config/config.yaml.
 # These are the only config keys evaluate.evaluate()'s output maps onto

@@ -117,7 +117,7 @@ insect_tracking:
   stationary_verified_max_displacement: 6.0  # If dl_confirmed_ratio is 1.0 but displacement is below this, save as unverified.
 
   # Optional: score every saved track with TRAIT, a trajectory-shape
-  # insect/not-insect classifier (see src/trait_classifier.py). Purely
+  # insect/not-insect classifier (see src/polytrack/trait_classifier.py). Purely
   # informational - writes trait_score/trait_label to verification_Info.csv
   # and never affects which tracks are kept. TRAIT was trained on a
   # different camera-trap dataset, so validate its scores against this
@@ -138,7 +138,7 @@ insect_tracking:
       model: "REPLACE_WITH_INSECT_MODEL_PATH.pt"    # Path to the primary insect-detection model
                                                       # (.pt/.onnx/.engine for YOLO, .pth for RF-DETR).
       architecture: "auto"                           # "auto" (infer from file extension), "yolo", or "rfdetr".
-                                                      # See src/detection_backends.py for what each backend supports.
+                                                      # See src/polytrack/detection_backends.py for what each backend supports.
       detection_confidence:
         - 0.2                                       # Minimum confidence per tracked class.
       detection_confidence_floor:
@@ -161,7 +161,7 @@ insect_tracking:
                                                       # above expects - symptom: this detector never contributes
                                                       # any tracks even though the model clearly loads and the
                                                       # boxes look right at threshold 0. Set to 1 to compensate.
-                                                      # See src/detection_backends.py's "Class id offset" note.
+                                                      # See src/polytrack/detection_backends.py's "Class id offset" note.
 
     secondary_verification:
       model: ""                                      # Path to the secondary verification model (optional).
@@ -315,7 +315,7 @@ flower_tracking:
 # several short tracklets whenever an occlusion or a run of missed
 # detections outlasts max_occlusions above - a saved track's id never gets
 # reused once that budget is exceeded, so the same insect reappearing later
-# graduates as a brand-new id (see src/track_stitching.py's module
+# graduates as a brand-new id (see src/polytrack/track_stitching.py's module
 # docstring). This block is NOT read by main.py / the online tracker; run
 # `python tools/stitch_tracks.py OUTPUT_DIR --config path/to/this-file.yaml`
 # after a Polytrack run to reconnect those tracklets into full tracks,

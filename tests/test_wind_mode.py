@@ -1,6 +1,6 @@
 import numpy as np
 
-from insect_tracker import FGBG_Detector, InsectTracker
+from polytrack.insect_tracker import FGBG_Detector, InsectTracker
 
 
 class _WindModeHarness:

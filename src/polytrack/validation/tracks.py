@@ -8,7 +8,7 @@ a track's CSV back to the source video it came from.
 Needs pandas + numpy (for robust CSV parsing and vectorised min/max), so
 it sits above discovery.py/scoring.py/evaluate.py/feedback.py in the
 dependency boundary described in validation/__init__.py - keep it that
-way; nothing downstream (evaluate_annotations.py, src/main.py) may end up
+way; nothing downstream (evaluate_annotations.py, src/polytrack/main.py) may end up
 importing this module.
 
 Ported from Polytrack_Annotator's app_v3.py, which used a lowercase

@@ -41,7 +41,7 @@ from typing import Callable
 import cv2
 import pandas as pd
 
-from validation.tracks import find_video_for_csv, load_track_csv
+from polytrack.validation.tracks import find_video_for_csv, load_track_csv
 
 CLASS_NAME = "insect"
 CLASS_ID = 0

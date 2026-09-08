@@ -2,7 +2,7 @@
 """
 evaluate_annotations.py
 ========================
-CLI wrapper around src/validation/{discovery,evaluate,scoring}.py: turns
+CLI wrapper around src/polytrack/validation/{discovery,evaluate,scoring}.py: turns
 human labels produced by the Validation step (or, historically,
 Polytrack_Annotator) into real precision/recall numbers for Polytrack's
 track-level false-positive signals, and can print the confidence-ranked
@@ -48,13 +48,13 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from validation.discovery import (  # noqa: E402  - re-exported for callers/tests written against this module
+from polytrack.validation.discovery import (  # noqa: E402  - re-exported for callers/tests written against this module
     discover_verification_rows,
     join_labels,
     load_annotations,
     norm_path as _norm_path,
 )
-from validation.evaluate import (  # noqa: E402
+from polytrack.validation.evaluate import (  # noqa: E402
     DEFAULT_MIN_RECALL,
     _confusion,
     best_threshold_for_min_recall,
@@ -62,7 +62,7 @@ from validation.evaluate import (  # noqa: E402
     evaluate_verified_flag,
     threshold_sweep,
 )
-from validation.scoring import combined_confidence, rank_key  # noqa: E402
+from polytrack.validation.scoring import combined_confidence, rank_key  # noqa: E402
 
 
 def _fmt(value) -> str:

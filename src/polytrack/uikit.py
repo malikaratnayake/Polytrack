@@ -4,7 +4,7 @@ uikit.py
 Theme system (PAL palette + ThemeManager) and the generic, reusable
 PySide6 chrome (GlassPanel, PolyButton, StatusPill, Segmented, PathPicker,
 etc.) for the Polytrack UI. Extracted out of polytrack_ui.py so it can be
-shared with src/validation/{video,screen}.py without a circular import:
+shared with src/polytrack/validation/{video,screen}.py without a circular import:
 polytrack_ui.py imports ValidationScreen from validation.screen, so
 validation.screen (and video.py) must not import polytrack_ui back - both
 sides instead import this module, which imports neither.

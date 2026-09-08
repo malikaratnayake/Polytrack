@@ -41,10 +41,13 @@ echo "Checking YOLO/Ultralytics:"
 python -c "import ultralytics; print(ultralytics.__version__)"
 
 cd "$REPO_DIR"
+# Package lives under src/ (src/polytrack/); no editable install assumed,
+# so make it importable for this job the same way tests/conftest.py does.
+export PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 
 echo "Starting Polytrack (headless)..."
-echo "python -u src/main.py --config $CONFIG_FILE --skip-existing"
-python -u src/main.py --config "$CONFIG_FILE" --skip-existing
+echo "python -u -m polytrack.main --config $CONFIG_FILE --skip-existing"
+python -u -m polytrack.main --config "$CONFIG_FILE" --skip-existing
 
 echo "=========================================="
 echo "Job finished on: $(date)"

@@ -9,6 +9,6 @@ Module dependency boundary (deliberate, see each module's docstring):
   tracks                                                   -> + pandas, cv2
   video / screen                                           -> + PySide6
 
-src/main.py and tools/evaluate_annotations.py must be able to import the
+src/polytrack/main.py and tools/evaluate_annotations.py must be able to import the
 stdlib-only modules without pulling in Qt or pandas.
 """
