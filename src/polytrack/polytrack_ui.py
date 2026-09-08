@@ -18,6 +18,7 @@ Run
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import sys
@@ -224,6 +225,7 @@ RAIL_SECTIONS = [
     ("B", "Insect Tracking", "Detection, motion model, zones"),
     ("C", "Detection Models", "YOLO/RF-DETR + foreground segmentation"),
     ("D", "Flower Tracking", "Pollination targets & shading"),
+    ("E", "Stitching", "Offline tracklet reconstruction"),
 ]
 
 
@@ -279,6 +281,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         super().__init__(parent)
         self._on_continue = on_continue
         self._config: dict = {}
+        self._config_as_loaded: dict = {}
         self._config_path: str | None = None
         self._bindings: list[dict] = []
         self._zone_label: QLabel | None = None
@@ -322,7 +325,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         cv.setContentsMargins(0, 0, 0, 0)
         self._stack = QStackedWidget()
         cv.addWidget(self._stack)
-        for builder in (self._sec_io, self._sec_insect, self._sec_models, self._sec_flower):
+        for builder in (self._sec_io, self._sec_insect, self._sec_models, self._sec_flower,
+                        self._sec_stitching):
             self._stack.addWidget(self._scroll(builder()))
         right.addWidget(content_panel, 1)
 
@@ -383,12 +387,15 @@ class SetupScreen(BackgroundMixin, QWidget):
         layout.addWidget(line)
 
     # ---- binding registration ----
-    def _bind(self, control, path, kind, opts=None):
-        self._bindings.append({"control": control, "path": path, "kind": kind, "opts": opts or {}})
+    def _bind(self, control, path, kind, opts=None, optional=False):
+        self._bindings.append({
+            "control": control, "path": path, "kind": kind, "opts": opts or {},
+            "optional": optional, "populated_value": None,
+        })
         return control
 
-    def _add(self, layout, title, desc, control, path, kind, opts=None):
-        self._bind(control, path, kind, opts)
+    def _add(self, layout, title, desc, control, path, kind, opts=None, optional=False):
+        self._bind(control, path, kind, opts, optional=optional)
         layout.addWidget(form_row(title, desc, control))
 
     # ---- Section A : Input & Output ----
@@ -420,6 +427,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Compute device", "Inference device",
                   Segmented(["auto", "cpu", "cuda:0", "mps"]),
                   ["source", "device"], "seg")
+        self._add(v, "Compression info CSV", "Sidecar CSV path, if Compressed video is on",
+                  PathPicker(pick_dir=False, file_filter="CSV (*.csv)"),
+                  ["source", "compression_info"], "path")
 
         self._group(v, "Output video")
         res = QWidget(); rh = QHBoxLayout(res); rh.setContentsMargins(0, 0, 0, 0); rh.setSpacing(8)
@@ -431,14 +441,16 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.addWidget(form_row("Resolution", "Output width × height", res))
         self._add(v, "Codec", "FourCC codec for output video",
                   Segmented(["mp4v", "avc1", "XVID", "MJPG"]), ["output", "codec"], "seg")
-        self._add(v, "Save output video", "Write annotated video to disk", ToggleSwitch(),
+        self._add(v, "Save output video", "Write annotated video to disk", ToggleSwitch(True),
                   ["output", "save"], "bool")
         self._add(v, "Show preview", "Display frames during processing", ToggleSwitch(),
                   ["output", "show"], "bool")
-        self._add(v, "Save insect snapshots", "Per-insect crops for verification", ToggleSwitch(),
+        self._add(v, "Save insect snapshots", "Per-insect crops for verification", ToggleSwitch(True),
                   ["output", "save_insect_snapshots"], "bool")
         self._add(v, "Log level", "Console / file logging verbosity",
-                  Segmented(["DEBUG", "INFO", "WARNING", "ERROR"]), ["output", "log_level"], "seg")
+                  Segmented(["DEBUG", "INFO", "WARNING", "ERROR"], "INFO"), ["output", "log_level"], "seg")
+        self._add(v, "Compressed time as filename", "Use compressed-video time as filenames for insect detections",
+                  ToggleSwitch(), ["output", "compressed_time_as_filename"], "bool")
         v.addStretch()
         return w
 
@@ -475,6 +487,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Max occlusions", "Frames an insect may stay hidden",
                   Stepper(60, 0, 9999, 1, unit="frames"),
                   ["insect_tracking", "max_occlusions"], "num")
+        self._add(v, "Max occlusions on flower", "Frames an insect may stay hidden while on a flower",
+                  Stepper(150, 0, 9999, 1, unit="frames"),
+                  ["insect_tracking", "max_occlusions_on_flower"], "num")
         self._add(v, "New-track distance", "Suppress new tracks near existing ones",
                   Stepper(5, 0, 5000, 1, unit="px"),
                   ["insect_tracking", "new_track_distance_thresh"], "num")
@@ -488,6 +503,14 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Jump distance", "Max px an insect moves between frames",
                   Stepper(50, 0, 5000, 1, unit="px"),
                   ["insect_tracking", "jump_distance", 0], "num_index")
+        self._add(v, "Boundary extension", "Scale factor to extend the boundary around detected insects",
+                  Stepper(2.5, 1.0, 20.0, 0.1, is_float=True, decimals=2),
+                  ["insect_tracking", "insect_boundary_extension"], "num")
+        self._add(v, "IoU threshold", "IoU threshold for validating insect detections",
+                  Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
+                  ["insect_tracking", "iou_threshold"], "num")
+        self._add(v, "Record YOLO bbox", "Also save normalized YOLO-format bbox columns in the insect CSV",
+                  ToggleSwitch(), ["insect_tracking", "record_yolo_bbox"], "bool")
 
         self._group(v, "Track verification")
         verify_note = _label(
@@ -506,6 +529,16 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["insect_tracking", "stationary_verified_max_displacement"], "num")
         self._add(v, "Enable TRAIT scoring", "Score every saved track with TRAIT, a trajectory-shape insect classifier (informational only)",
                   ToggleSwitch(), ["insect_tracking", "trait", "enabled"], "bool")
+        self._add(v, "TRAIT threshold", "Score >= threshold => \"insect\" (matches TRAIT's own tuned threshold)",
+                  Stepper(0.53, 0.0, 1.0, 0.01, is_float=True, decimals=2),
+                  ["insect_tracking", "trait", "threshold"], "num")
+        trait_model_edit = QLineEdit()
+        trait_model_edit.setFixedHeight(32)
+        trait_model_edit.setPlaceholderText("leave blank to use the bundled model")
+        register_style(trait_model_edit, _style_field)
+        self._add(v, "TRAIT model path", "Defaults to the bundled model (models/trait/xgboost_prauc.ubj) if unset",
+                  trait_model_edit, ["insect_tracking", "trait", "model_path"], "path",
+                  optional=True)
 
         self._group(v, "Adaptive association gate")
         self._add(v, "Missing rescue scale", "Multiplier for the relaxed second-pass association on missing tracks",
@@ -523,6 +556,20 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Gate ceiling", "Adaptive gate can never exceed this multiple of jump distance",
                   Stepper(3.0, 1.0, 20.0, 0.5, is_float=True, decimals=2),
                   ["insect_tracking", "gate_max_multiplier"], "num")
+        self._add(v, "DL rescue requires species match",
+                  "When a missing track is rescued by a DL detection at the relaxed gate, "
+                  "require the detection's class to match the track's own species",
+                  ToggleSwitch(True), ["insect_tracking", "dl_rescue_require_species_match"], "bool", optional=True)
+        missing_scale_edit = QLineEdit()
+        missing_scale_edit.setFixedHeight(32)
+        missing_scale_edit.setPlaceholderText("leave blank to use Missing rescue scale for every class")
+        register_style(missing_scale_edit, _style_field)
+        self._add(v, "Missing rescue scale by class",
+                  "Optional per-class override of Missing rescue scale above, comma-separated "
+                  "in the same order as Tracked labels (e.g. a fast-flying species can get a "
+                  "wider rescue gate than the rest without loosening it globally)",
+                  missing_scale_edit, ["insect_tracking", "missing_jump_scale_by_class"],
+                  "num_csv_list", optional=True)
 
         self._group(v, "New-track persistence")
         self._add(v, "DL hits required", "Consecutive sightings before a DL-detected candidate becomes a track",
@@ -537,30 +584,83 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Pending expiry", "Drop a candidate not re-matched within this many frames",
                   Stepper(5, 1, 1000, 1, unit="frames"),
                   ["insect_tracking", "new_track_pending_expiry_frames"], "num")
-        self._add(v, "Pending match distance", "Distance to match a new detection to a pending candidate",
+        self._add(v, "Pending match distance",
+                  "Distance to match a new detection to a pending candidate. Leave "
+                  "unset to default to Jump distance (DL) above - a much wider gate "
+                  "than this widget's own display value, tuned for a real insect's "
+                  "actual speed rather than for suppressing near-duplicate candidates.",
                   Stepper(5, 0, 5000, 1, unit="px"),
-                  ["insect_tracking", "new_track_pending_match_distance"], "num")
+                  ["insect_tracking", "new_track_pending_match_distance"], "num",
+                  optional=True)
+        self._add(v, "Pending speed multiplier",
+                  "Further widens the pending-match gate by a candidate's own observed "
+                  "speed between hits, so a fast-moving candidate keeps matching its own "
+                  "pending entry instead of spawning duplicates",
+                  Stepper(2.0, 0.0, 20.0, 0.1, is_float=True, decimals=2),
+                  ["insect_tracking", "new_track_pending_speed_multiplier"], "num")
+        self._add(v, "Pending max age",
+                  "Optional hard cap (frames since first sighting) on how long a pending "
+                  "candidate may keep accumulating hits before it expires outright",
+                  Stepper(60, 1, 100000, 1, unit="frames"),
+                  ["insect_tracking", "new_track_pending_max_age_frames"], "num",
+                  optional=True)
+        self._add(v, "Allow FGBG new tracks",
+                  "Whether an FGBG-only sighting (no DL evidence at all) may start a new "
+                  "pending candidate",
+                  ToggleSwitch(True), ["insect_tracking", "allow_fgbg_new_tracks"], "bool", optional=True)
 
         self._group(v, "Kalman filter (advanced)")
         kalman_note = _label("Only used when Motion prediction above is set to Kalman or EKF.", size=10, tone="text_dim")
         v.addWidget(kalman_note)
         self._add(v, "Initial covariance", "Starting position uncertainty for a new filter",
                   Stepper(1000.0, 1.0, 100000.0, 100.0, is_float=True, decimals=1),
-                  ["insect_tracking", "kalman_initial_covariance"], "num")
+                  ["insect_tracking", "kalman_initial_covariance"], "num", optional=True)
         self._add(v, "Process noise", "How much the filter trusts its own motion model",
                   Stepper(0.1, 0.0, 100.0, 0.01, is_float=True, decimals=3),
-                  ["insect_tracking", "kalman_process_noise"], "num")
+                  ["insect_tracking", "kalman_process_noise"], "num", optional=True)
         self._add(v, "Observation noise", "How much the filter trusts each new detection",
                   Stepper(30.0, 0.0, 1000.0, 1.0, is_float=True, decimals=2),
-                  ["insect_tracking", "kalman_observation_noise"], "num")
+                  ["insect_tracking", "kalman_observation_noise"], "num", optional=True)
+
+        self._group(v, "Edge / compressed video (advanced)")
+        self._add(v, "Compressed time jump", "Time jump after which edge insects are re-evaluated (compressed video)",
+                  Stepper(100, 0, 1000000, 10, unit="frames"),
+                  ["insect_tracking", "compressed_video_time_jump"], "num")
+        self._add(v, "Edge pixels", "Pixels from the frame edge considered a border case",
+                  Stepper(40, 0, 5000, 1, unit="px"),
+                  ["insect_tracking", "edge_analysis", "edge_pixels"], "num")
+        self._add(v, "Max edge occlusions", "Max occlusion frames near the frame edge",
+                  Stepper(32, 0, 9999, 1, unit="frames"),
+                  ["insect_tracking", "edge_analysis", "max_edge_occlusions"], "num")
+        self._add(v, "Continuous edge analysis", "Enable continuous analysis of edge insects",
+                  ToggleSwitch(), ["insect_tracking", "edge_analysis", "continious_analysis"], "bool")
+        self._add(v, "Edge compressed time jump", "Time jump for edge re-evaluation, compressed-video variant",
+                  Stepper(100, 0, 1000000, 10, unit="frames"),
+                  ["insect_tracking", "edge_analysis", "compressed_video_time_jump"], "num")
 
         self._group(v, "Spatial filtering — include zone")
         self._add(v, "Restrict tracking to a region", "x1, y1 → x2, y2 in source pixels",
                   ToggleSwitch(), ["insect_tracking", "spatial_filtering", "use_include_zone"], "bool")
+        inc_zone = QWidget(); iz = QHBoxLayout(inc_zone); iz.setContentsMargins(0, 0, 0, 0); iz.setSpacing(6)
+        for i, lbl in enumerate(("x1", "y1", "x2", "y2")):
+            st = Stepper(0, 0, 100000, 1, unit="px")
+            self._bind(st, ["insect_tracking", "spatial_filtering", "include_zone_coord", i], "num_index")
+            iz.addWidget(_label(lbl, size=10, tone="text_dim")); iz.addWidget(st)
+        v.addWidget(form_row("Include zone", "Only track insects inside this box", inc_zone))
         self._zone_label = _label("—", size=11, tone="text_dim")
         zrow = QWidget(); zl = QHBoxLayout(zrow); zl.setContentsMargins(0, 0, 0, 0)
         zl.addStretch(); zl.addWidget(self._zone_label)
         v.addWidget(zrow)
+
+        self._group(v, "Spatial filtering — exclude zone (advanced)")
+        self._add(v, "Exclude a region", "Ignore insects inside this box",
+                  ToggleSwitch(), ["insect_tracking", "spatial_filtering", "use_exclude_zone"], "bool")
+        exc_zone = QWidget(); ez = QHBoxLayout(exc_zone); ez.setContentsMargins(0, 0, 0, 0); ez.setSpacing(6)
+        for i, lbl in enumerate(("x1", "y1", "x2", "y2")):
+            st = Stepper(0, 0, 100000, 1, unit="px")
+            self._bind(st, ["insect_tracking", "spatial_filtering", "exclude_zone_coord", i], "num_index")
+            ez.addWidget(_label(lbl, size=10, tone="text_dim")); ez.addWidget(st)
+        v.addWidget(form_row("Exclude zone", "x1, y1 → x2, y2 in source pixels", exc_zone))
         v.addStretch()
         return w
 
@@ -594,7 +694,15 @@ class SetupScreen(BackgroundMixin, QWidget):
         rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
         register_style(rfdetr_variant_edit, _style_field)
         self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
-                  rfdetr_variant_edit, dlp + ["rfdetr_variant"], "path")
+                  rfdetr_variant_edit, dlp + ["rfdetr_variant"], "path", optional=True)
+        self._add(v, "NMS IoU threshold", "Ultralytics only - RF-DETR ignores this",
+                  Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
+                  dlp + ["iou_threshold"], "num")
+        self._add(v, "Class ID offset",
+                  "Some checkpoints (e.g. Roboflow-exported COCO) come out with every real "
+                  "detection shifted one class id above what Tracked class IDs expects. "
+                  "Set to 1 to compensate.",
+                  Stepper(0, 0, 100, 1), dlp + ["class_id_offset"], "num", optional=True)
 
         self._group(v, "Secondary verification")
         svp = ["insect_tracking", "detector_properties", "secondary_verification"]
@@ -614,7 +722,19 @@ class SetupScreen(BackgroundMixin, QWidget):
         sec_rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
         register_style(sec_rfdetr_variant_edit, _style_field)
         self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
-                  sec_rfdetr_variant_edit, svp + ["rfdetr_variant"], "path")
+                  sec_rfdetr_variant_edit, svp + ["rfdetr_variant"], "path", optional=True)
+        self._add(v, "Black pixel threshold", "Fraction of black pixels in a crop above which it's rejected",
+                  Stepper(0.5, 0.0, 1.0, 0.05, is_float=True, decimals=2),
+                  svp + ["black_pixel_threshold"], "num")
+        sec_img = QWidget(); sih = QHBoxLayout(sec_img); sih.setContentsMargins(0, 0, 0, 0); sih.setSpacing(8)
+        siw = Stepper(640, 64, 8192, 32, unit="px")
+        sih_ = Stepper(640, 64, 8192, 32, unit="px")
+        sih.addWidget(siw); sih.addWidget(_label("×", size=13, tone="text_dim")); sih.addWidget(sih_)
+        self._bind(siw, svp + ["image_size", 0], "num_index")
+        self._bind(sih_, svp + ["image_size", 1], "num_index")
+        v.addWidget(form_row("Image size", "Inference width × height", sec_img))
+        self._add(v, "Class ID offset", "See the primary detector's Class ID offset note",
+                  Stepper(0, 0, 100, 1), svp + ["class_id_offset"], "num", optional=True)
 
         self._group(v, "Foreground segmentation")
         fgp = ["insect_tracking", "detector_properties", "fgbg_detection"]
@@ -626,6 +746,28 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(4, 0, 64, 1, unit="px"), fgp + ["dilate_kernel_size"], "num")
         self._add(v, "Warmup frames", "MOG2 background warmup",
                   Stepper(5, 0, 1000, 1, unit="frames"), fgp + ["warmup_frames"], "num")
+        self._add(v, "Downscale factor", "Downscale the frame before FGBG (1 = no downscale)",
+                  Stepper(1, 1, 32, 1), fgp + ["downscale_factor"], "num")
+        self._add(v, "Detect shadows",
+                  "MOG2 shadow detection. Only meaningful if Movement threshold >= 127 - "
+                  "below that, shadow pixels already pass as foreground either way",
+                  ToggleSwitch(), fgp + ["detect_shadows"], "bool")
+        self._add(v, "Show FGBG debug window", "Display the raw FGBG mask during processing",
+                  ToggleSwitch(), fgp + ["show"], "bool")
+        self._add(v, "Clean detections",
+                  "Remove FGBG blobs that closely track a previous-frame blob's position/area "
+                  "(likely static noise, not an insect)",
+                  ToggleSwitch(), fgp + ["clean_detections"], "bool")
+        self._add(v, "Clean distance threshold", "Max centroid drift (px) still counted as the same static blob",
+                  Stepper(3.0, 0.0, 1000.0, 0.5, is_float=True, decimals=1, unit="px"),
+                  fgp + ["clean_distance_thresh"], "num")
+        self._add(v, "Clean area ratio threshold", "Max relative area change still counted as the same static blob",
+                  Stepper(0.25, 0.0, 5.0, 0.05, is_float=True, decimals=2),
+                  fgp + ["clean_area_ratio_thresh"], "num")
+        self._add(v, "Max FGBG candidates",
+                  "Above this count, thin gracefully rather than discarding every FGBG "
+                  "detection for the frame",
+                  Stepper(500, 1, 100000, 10), fgp + ["max_fgbg_candidates"], "num")
 
         self._group(v, "Wind robustness (adaptive)")
         wind_note = _label("Reuses the foreground mask to detect gusts and thin candidates gracefully instead of dropping every FGBG detection.", size=10, tone="text_dim")
@@ -709,15 +851,33 @@ class SetupScreen(BackgroundMixin, QWidget):
         flower_rfdetr_variant_edit.setPlaceholderText("leave blank unless loading fails")
         register_style(flower_rfdetr_variant_edit, _style_field)
         self._add(v, "RF-DETR variant", "nano/small/medium/base/large - only needed if this checkpoint's own metadata doesn't already say (loading fails with \"Could not infer model class\")",
-                  flower_rfdetr_variant_edit, fdp + ["rfdetr_variant"], "path")
+                  flower_rfdetr_variant_edit, fdp + ["rfdetr_variant"], "path", optional=True)
+        self._add(v, "Class ID offset", "See the insect primary detector's Class ID offset note",
+                  Stepper(0, 0, 100, 1), fdp + ["class_id_offset"], "num", optional=True)
         self._add(v, "Detection confidence", "Minimum confidence for valid detections",
                   Stepper(0.1, 0.0, 1.0, 0.05, is_float=True, decimals=3),
                   fdp + ["detection_confidence"], "num")
         self._add(v, "Detection interval", "Frames between flower detection updates",
                   Stepper(4000, 1, 1000000, 100, unit="frames"),
                   ["flower_tracking", "detection_interval"], "num")
-        self._add(v, "Image size", "Inference image width",
-                  Stepper(1024, 64, 8192, 32, unit="px"), fdp + ["image_size", 0], "num_index")
+        flower_img = QWidget(); fih = QHBoxLayout(flower_img); fih.setContentsMargins(0, 0, 0, 0); fih.setSpacing(8)
+        fiw = Stepper(1024, 64, 8192, 32, unit="px")
+        fih_ = Stepper(1024, 64, 8192, 32, unit="px")
+        fih.addWidget(fiw); fih.addWidget(_label("×", size=13, tone="text_dim")); fih.addWidget(fih_)
+        self._bind(fiw, fdp + ["image_size", 0], "num_index")
+        self._bind(fih_, fdp + ["image_size", 1], "num_index")
+        v.addWidget(form_row("Image size", "Inference width × height", flower_img))
+        self._add(v, "Use FP16", "Half-precision inference on CUDA-capable GPUs",
+                  ToggleSwitch(), fdp + ["use_fp16"], "bool")
+        self._add(v, "NMS IoU threshold",
+                  "Ultralytics only - RF-DETR ignores this for inference (same-class box "
+                  "merging still runs on either backend's output)",
+                  Stepper(0.95, 0.0, 1.0, 0.05, is_float=True, decimals=2),
+                  fdp + ["iou_threshold"], "num")
+        self._add(v, "Optimize for inference", "RF-DETR only: trace/compile the model once at load",
+                  ToggleSwitch(), fdp + ["optimize_for_inference"], "bool")
+        self._add(v, "Prediction method", "Algorithm for predicting flower position between detections",
+                  Segmented(["ConstantVelocity"]), ["flower_tracking", "prediction_method"], "seg")
 
         self._group(v, "Position smoothing")
         smoothing_note = _label("Flowers can drift between re-detections (wind, sun tracking); a time-adaptive smoother is used instead of the raw last detection.", size=10, tone="text_dim")
@@ -751,7 +911,60 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(2.5, 0.1, 20.0, 0.1, is_float=True, decimals=2),
                   ["flower_tracking", "border_extension"], "num")
         self._add(v, "Mark insects on flower", "Mark insect positions inside flower radius",
-                  ToggleSwitch(), ["flower_tracking", "mark_insects_on_flower"], "bool")
+                  ToggleSwitch(True), ["flower_tracking", "mark_insects_on_flower"], "bool")
+        self._add(v, "Show border extension", "Draw the extended border (not just the flower's own radius) in the output video",
+                  ToggleSwitch(True), ["flower_tracking", "show_border_extension"], "bool")
+        v.addStretch()
+        return w
+
+    # ---- Section E : Stitching ----
+    def _sec_stitching(self) -> QWidget:
+        w, v = self._section_widget("Stitching", "Offline tracklet reconstruction")
+        note = _label(
+            "Polytrack's online tracker fragments one insect's trajectory into several "
+            "short tracklets whenever an occlusion or a run of missed detections outlasts "
+            "Max occlusions (Insect Tracking). This block is read only by "
+            "tools/stitch_tracks.py, run as a separate offline post-process after "
+            "tracking - not by the online tracker itself.",
+            size=10, tone="text_dim")
+        note.setWordWrap(True)
+        v.addWidget(note)
+
+        self._group(v, "General")
+        self._add(v, "Stitching enabled", "Informational for now - tools/stitch_tracks.py must still be run manually regardless",
+                  ToggleSwitch(), ["stitching", "enabled"], "bool")
+        self._add(v, "Max gap frames", "Longest tracklet-to-tracklet gap worth even considering",
+                  Stepper(60, 1, 100000, 1, unit="frames"), ["stitching", "max_gap_frames"], "num")
+        self._add(v, "Jump distance", "Base association distance (px, gap of 0 frames)",
+                  Stepper(35.0, 0.0, 5000.0, 1.0, is_float=True, decimals=1, unit="px"),
+                  ["stitching", "jump_distance"], "num")
+        self._add(v, "Species strict", "Forbid linking two DL-confirmed tracklets of different species",
+                  ToggleSwitch(True), ["stitching", "species_strict"], "bool")
+
+        self._group(v, "Adaptive gate")
+        self._add(v, "Speed multiplier", "Gate growth per px/frame of a tracklet's own exit speed",
+                  Stepper(2.0, 0.0, 20.0, 0.1, is_float=True, decimals=2),
+                  ["stitching", "gate_speed_multiplier"], "num")
+        self._add(v, "Missing-frame growth", "Gate growth per frame of the gap being bridged",
+                  Stepper(5.0, 0.0, 200.0, 1.0, is_float=True, decimals=1, unit="px"),
+                  ["stitching", "gate_missing_growth_px"], "num")
+        self._add(v, "Growth cap", "Gap-length contribution to the gate stops growing beyond this",
+                  Stepper(10, 0, 1000, 1, unit="frames"),
+                  ["stitching", "gate_missing_growth_cap_frames"], "num")
+        self._add(v, "Gate ceiling", "Hard ceiling on the gate, as a multiple of jump distance",
+                  Stepper(3.0, 1.0, 20.0, 0.5, is_float=True, decimals=2),
+                  ["stitching", "gate_max_multiplier"], "num")
+
+        self._group(v, "Plausibility ranking")
+        self._add(v, "Heading hard cutoff", "Hard reject beyond this angle between a tracklet's exit heading and the candidate link",
+                  Stepper(150.0, 0.0, 180.0, 5.0, is_float=True, decimals=1, unit="deg"),
+                  ["stitching", "heading_max_deg"], "num")
+        self._add(v, "Heading cost weight", "Soft per-degree cost weight - the main plausibility ranking signal",
+                  Stepper(2.0, 0.0, 50.0, 0.5, is_float=True, decimals=2),
+                  ["stitching", "w_heading"], "num")
+        self._add(v, "Appearance cost weight", "Extra cost weight for an optional appearance/crop-similarity term",
+                  Stepper(0.0, 0.0, 50.0, 0.5, is_float=True, decimals=2),
+                  ["stitching", "w_appearance"], "num")
         v.addStretch()
         return w
 
@@ -795,9 +1008,42 @@ class SetupScreen(BackgroundMixin, QWidget):
             QMessageBox.critical(self, "Load error", str(exc))
             return
         self._config_path = path
+        self._config_as_loaded = copy.deepcopy(self._config)
         self._file_lbl.setText(os.path.basename(path))
         self._populate()
         self._refresh_validity()
+
+    def _read_widget_value(self, ctrl, kind, opts):
+        """The value _collect() would currently write for this binding -
+        shared between _collect() (the real write) and _populate() (which
+        snapshots it right after loading, so _collect() can tell an
+        optional field the user never touched from one they set to a
+        value that happens to match its widget's own display default)."""
+        if hasattr(ctrl, "_on_edit"):
+            ctrl._on_edit()
+        if kind == "bool":
+            return bool(ctrl.isChecked())
+        if kind == "seg":
+            return ctrl.current()
+        if kind == "seg_list":
+            return [ctrl.current()]
+        if kind == "seg_map_list":
+            return [opts["map"][ctrl.current()]]
+        if kind in ("num", "num_index"):
+            return ctrl.value()
+        if kind == "num_list":
+            return [ctrl.value()]
+        if kind == "path":
+            return ctrl.text().strip()
+        if kind == "num_csv_list":
+            txt = ctrl.text().strip()
+            if not txt:
+                return None
+            try:
+                return [float(x.strip()) for x in txt.split(",") if x.strip()]
+            except ValueError:
+                return txt  # left as-is; _collect()'s try/except reports it
+        return None  # detector_toggle: never optional, not read via this path
 
     def _populate(self):
         cfg = self._config
@@ -806,7 +1052,8 @@ class SetupScreen(BackgroundMixin, QWidget):
             val = get_path(cfg, path)
             try:
                 if kind == "bool":
-                    ctrl.setChecked(bool(val))
+                    if val is not None:
+                        ctrl.setChecked(bool(val))
                 elif kind == "seg":
                     if val is not None:
                         ctrl.set_current(str(val))
@@ -830,11 +1077,18 @@ class SetupScreen(BackgroundMixin, QWidget):
                         ctrl.set_value(val)
                 elif kind == "path":
                     ctrl.setText(str(val) if val else "")
+                elif kind == "num_csv_list":
+                    ctrl.setText(", ".join(str(x) for x in val) if isinstance(val, list) else "")
                 elif kind == "detector_toggle":
                     dets = get_path(cfg, ["insect_tracking", "detectors"]) or []
                     ctrl.setChecked("secondary_verification" in dets)
             except Exception:
                 pass
+            if b["optional"]:
+                try:
+                    b["populated_value"] = self._read_widget_value(ctrl, kind, opts)
+                except Exception:
+                    b["populated_value"] = None
         self._refresh_tags()
         self._refresh_flower_tags()
         self._refresh_zone()
@@ -847,6 +1101,23 @@ class SetupScreen(BackgroundMixin, QWidget):
             try:
                 if hasattr(ctrl, "_on_edit"):
                     ctrl._on_edit()
+                if b["optional"] and get_path(self._config_as_loaded, path) is None:
+                    # Was absent when this config was loaded (or this is a
+                    # brand-new template - _config_as_loaded is {} then, so
+                    # every optional field starts "absent" until touched).
+                    # Only write it if the user actually changed it from
+                    # what _populate() displayed - see docs/refactor-plan.md
+                    # §3.3 for the bug this prevents: every bound widget's
+                    # value used to be written unconditionally, so loading
+                    # a config that correctly omitted e.g.
+                    # new_track_pending_match_distance and pressing Save
+                    # would materialise that widget's constructor default
+                    # (5px) in its place - 7-14x tighter than the tuned
+                    # jump_distance[0]-based default the code actually
+                    # falls back to when the key is genuinely absent.
+                    current = self._read_widget_value(ctrl, kind, opts)
+                    if current == b["populated_value"]:
+                        continue
                 if kind == "bool":
                     set_path(cfg, path, bool(ctrl.isChecked()))
                 elif kind == "seg":
@@ -863,6 +1134,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                     set_path(cfg, path, ctrl.value())
                 elif kind == "path":
                     set_path(cfg, path, ctrl.text().strip())
+                elif kind == "num_csv_list":
+                    current = self._read_widget_value(ctrl, kind, opts)
+                    if current is not None:
+                        set_path(cfg, path, current)
                 elif kind == "detector_toggle":
                     dets = get_path(cfg, ["insect_tracking", "detectors"])
                     if not isinstance(dets, list):
