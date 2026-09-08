@@ -1,3 +1,17 @@
 data/
 config/config_WSU.yaml
 config/config_ijcv.yaml
+config/sites/
+
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.DS_Store
+
+runs/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/

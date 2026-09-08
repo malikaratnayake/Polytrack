@@ -3,8 +3,8 @@
 stitch_eval.py
 ==============
 Ground-truth tuning/evaluation harness for src/track_stitching.py, run
-against the labelled Motion-Classification dataset
-(default: /path/to/Documents/GitHub/Motion-Classification/data).
+against the labelled Motion-Classification dataset. Pass --data, or set
+the POLYTRACK_MOTION_CLASSIFICATION_DATA environment variable.
 
 Polytrack itself has no labelled field data to compute real
 track-reconstruction metrics against (see analyze_run.py's proxy-only
@@ -35,6 +35,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import zlib
@@ -304,7 +305,11 @@ def print_table(rows: list[dict], label_col: str, label_fmt=str) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data", type=Path, default=Path("/path/to/Documents/GitHub/Motion-Classification/data"))
+    default_data = os.environ.get("POLYTRACK_MOTION_CLASSIFICATION_DATA")
+    parser.add_argument("--data", type=Path, required=default_data is None,
+                         default=Path(default_data) if default_data else None,
+                         help="Path to the labelled Motion-Classification dataset. Falls back to "
+                              "the POLYTRACK_MOTION_CLASSIFICATION_DATA env var if unset.")
     parser.add_argument("--min-len", type=int, default=120, help="Minimum detected frames for a track to be fragmented.")
     parser.add_argument("--max-stations", type=int, default=30)
     parser.add_argument("--max-fragment-tracks-per-station", type=int, default=8)

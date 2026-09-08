@@ -89,19 +89,6 @@ class Config:
             for key, value in self.__dict__.items()
         }
 
-    def save_to_yaml(self, file_path):
-        """
-        Save the updated configuration to a YAML file.
-
-        Args:
-            file_path (str): Path to the YAML file where the configuration will be saved.
-        """
-        with open(file_path, 'w') as f:
-            yaml.dump(self.to_dict(), f)
-
-
-
-
 class TracknRecord():
 
     def __init__(self,

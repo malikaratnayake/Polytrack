@@ -32,7 +32,7 @@ from validation.configpath import get_path, set_path  # noqa: E402
 from validation.screen import ValidationScreen  # noqa: E402
 
 from PySide6.QtCore import (
-    Qt, QProcess, QTimer, QPointF, QRectF, QSize, QObject, Signal, QSettings,
+    Qt, QProcess, QTimer, QPointF, QRectF, QSize, QObject, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
@@ -1616,60 +1616,6 @@ class ProcessingScreen(BackgroundMixin, QWidget):
                 self._process.terminate()
                 if not self._process.waitForFinished(3000):
                     self._process.kill()
-
-    # ---- Polytrack_Annotator handoff ----
-    # Annotator lives in a sibling repo (Polytrack_Annotator), not inside
-    # this one, so there's no in-tree path to hardcode. Resolution order:
-    # a path the user has already located once (remembered via QSettings,
-    # independent of any single run's YAML config), then the sibling
-    # checkout this codebase actually ships as (…/GitHub/Polytrack-OptiPoll
-    # and …/GitHub/Polytrack_Annotator side by side), then finally prompt.
-    _ANNOTATOR_SETTINGS_KEY = "annotator/app_v3_path"
-
-    def _resolve_annotator_path(self) -> str | None:
-        settings = QSettings("Polytrack", "PolytrackUI")
-        remembered = settings.value(self._ANNOTATOR_SETTINGS_KEY, "", type=str)
-        if remembered and Path(remembered).exists():
-            return remembered
-
-        sibling = Path(__file__).resolve().parents[2] / "Polytrack_Annotator" / "app_v3.py"
-        if sibling.exists():
-            return str(sibling)
-
-        return None
-
-    def _prompt_for_annotator_path(self) -> str | None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Locate Polytrack_Annotator (app_v3.py)", "", "Python files (*.py)"
-        )
-        if not path:
-            return None
-        QSettings("Polytrack", "PolytrackUI").setValue(self._ANNOTATOR_SETTINGS_KEY, path)
-        return path
-
-    def _open_annotator(self):
-        tracks_dir = get_path(self._config, ["directories", "output"]) or ""
-        if not tracks_dir:
-            self._log("[WARN] No output directory known for this run yet.", "warn")
-            return
-
-        annotator_path = self._resolve_annotator_path()
-        if annotator_path is None:
-            self._log("[INFO] Polytrack_Annotator not found automatically — locate app_v3.py.", "info")
-            annotator_path = self._prompt_for_annotator_path()
-            if annotator_path is None:
-                return
-
-        videos_dir = get_path(self._config, ["directories", "source"]) or ""
-        args = [annotator_path, "--tracks-dir", tracks_dir]
-        if videos_dir:
-            args += ["--videos-dir", videos_dir]
-
-        started, _pid = QProcess.startDetached(sys.executable, args)
-        if started:
-            self._log(f"[INFO] Launched Polytrack Annotator on {tracks_dir}", "info")
-        else:
-            self._log("[ERROR] Failed to launch Polytrack Annotator.", "err")
 
     def _on_finished(self, exit_code: int, _status):
         if self._frame_timer:

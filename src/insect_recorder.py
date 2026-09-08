@@ -1787,27 +1787,6 @@ class Recorder(VideoWriter):
             prev = (x, y)
 
         return track_length, detected_frames, distance, displacement
-    
-    def plot_insect_track(self,
-                            insect_track: list,
-                            insect_num: int,
-                            insect_species:str) -> None:
-        
-        x = [record[1] for record in insect_track if record[1] is not None]
-        y = [self.video_frame_height - record[2] for record in insect_track if record[2] is not None]
-
-        plt.plot(x, y)
-        plt.xlabel('x')
-        plt.ylabel('y')
-        plt.xlim(0, self.video_frame_width)
-        plt.ylim(0, self.video_frame_height)
-        plt.grid()
-        plt.title(str(insect_species)+'_'+str(insect_num))
-        filename = str(insect_species)+'_'+str(insect_num)
-        output_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'.png'
-        plt.savefig(output_filepath)
-
-
 
     def detected_on_edge(self, 
                                      last_x: int,

@@ -1434,49 +1434,6 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             })
 
         return filtered_detections
-    
-    def remove_duplicate_detections(self, 
-                                    dl_detections: np.ndarray, 
-                                    bs_detections: np.ndarray) -> np.ndarray:
-        """
-        Removes duplicate detections from the deep learning (DL) detections by comparing them 
-        to the baseline (BS) detections using Intersection over Union (IoU).
-
-        Args:
-            dl_detections (np.ndarray): Array of detections from deep learning model (shape: [N, 3])
-            bs_detections (np.ndarray): Array of baseline detections (shape: [M, 3])
-
-        Returns:
-            np.ndarray: Filtered DL detections with duplicates removed.
-        """
-        if len(dl_detections) == 0 or len(bs_detections) == 0:
-            return dl_detections  # No duplicates to remove if either list is empty
-
-        # Compute IoU for all DL detections against BS detections using broadcasting
-        iou_matrix = np.array([
-            [self.calculate_iou(bs_box, dl_box, self.insect_boundary_extension) for dl_box in dl_detections]
-            for bs_box in bs_detections
-        ])
-
-        # Get indices of duplicate detections where IoU exceeds the threshold
-        duplicate_indices = np.unique(np.where(iou_matrix > self.iou_threshold)[1])
-
-        # Remove duplicates
-        filtered_detections = np.delete(dl_detections, duplicate_indices, axis=0)
-
-        # Logging for debugging
-        if LOGGER.isEnabledFor(logging.DEBUG):
-            LOGGER.debug({
-                "Total DL Detections": len(dl_detections),
-                "Total BS Detections": len(bs_detections),
-                "Duplicate Indices": duplicate_indices.tolist(),
-                "Remaining Detections": len(filtered_detections)
-            })
-
-        return filtered_detections
-    
-
-    
 
     def calculate_iou(self, bs_bounding_box: np.ndarray, dl_bounding_box: np.ndarray, insect_boundary_extension: float) -> float:
         """

@@ -1,0 +1,184 @@
+directories:
+  source: "REPLACE_WITH_INPUT_VIDEO_OR_DIRECTORY"   # Path to a video file, or a directory of videos.
+  output: "REPLACE_WITH_OUTPUT_DIRECTORY"            # Path to write processed output.
+source:
+  compressed_video: false
+  compression_info: ''
+  skip_frames: false
+  device: auto
+  start_frame: 0
+output:
+  resolution:
+  - 1280
+  - 720
+  codec: mp4v
+  show: true
+  save: true
+  compressed_time_as_filename: false
+  save_insect_snapshots: false
+  log_level: DEBUG
+insect_tracking:
+  labels:
+  - honeybee
+  - moth
+  - hoverfly
+  classes:
+  - 0
+  - 1
+  - 2
+  prediction_method:
+  - ConstantVelocity
+  assignment_method:
+  - HungarianMethod
+  detectors:
+  - dl_detection
+  - fgbg_detection
+  detection_interval: 300
+  min_blob_area: 10
+  max_blob_area: 5000
+  insect_boundary_extension: 2.5
+  iou_threshold: 0
+  max_occlusions: 65
+  max_occlusions_on_flower: 180
+  missing_jump_scale: 1.5
+  missing_jump_scale_by_class:
+  - 1.5
+  - 4.0
+  - 1.5
+  new_track_distance_thresh: 10
+  allow_fgbg_new_tracks: false
+  jump_distance:
+  - 70
+  - 35
+  min_track_length: 5
+  record_yolo_bbox: true
+  verified_confidence_ratio_threshold: 0.05
+  stationary_verified_max_displacement: 6.0
+  trait:
+    enabled: false
+    threshold: 0.53
+  compressed_video_time_jump: 100
+  edge_analysis:
+    edge_pixels: 40
+    max_edge_occlusions: 32
+    continious_analysis: false
+    compressed_video_time_jump: 100
+  detector_properties:
+    dl_detection:
+      model: "REPLACE_WITH_INSECT_MODEL_PATH.pt"    # Path to the primary insect-detection model (RF-DETR small).
+      detection_confidence:
+      - 0.3
+      detection_confidence_floor:
+      - 0.05
+      use_fp16: true
+      iou_threshold: 0
+      image_size:
+      - 832
+      - 832
+      architecture: auto
+      optimize_for_inference: true
+      rfdetr_variant: small
+      class_id_offset: 1
+    secondary_verification:
+      model: "REPLACE_WITH_SECONDARY_MODEL_PATH.pt" # Path to the secondary verification model (optional).
+      detection_confidence:
+      - 0.5
+      black_pixel_threshold: 0.5
+      image_size:
+      - 640
+      - 640
+      architecture: auto
+      rfdetr_variant: ''
+    fgbg_detection:
+      model:
+      - FrameDifference
+      downscale_factor: 1
+      dilate_kernel_size: 4
+      movement_threshold: 70
+      detect_shadows: false
+      warmup_frames: 5
+      show: false
+      clean_detections: false
+      clean_distance_thresh: 3.0
+      clean_area_ratio_thresh: 0.25
+      max_fgbg_candidates: 500
+      wind_yolo_only: false
+      wind_excess_blob_margin: 5
+      wind_dispersion_grid: 8
+      wind_min_cell_fraction: 0.2
+      wind_cluster_blob_threshold: 6
+      wind_fallback_gate_scale: 0.5
+      activity_ema_alpha: 0.05
+      activity_gain: 40.0
+      activity_scale_cap: 4.0
+      candidate_thin_growth: 1.5
+      candidate_thin_max_steps: 5
+  spatial_filtering:
+    use_include_zone: false
+    include_zone_coord:
+    - 500
+    - 200
+    - 3500
+    - 2500
+    use_exclude_zone: false
+    exclude_zone_coord:
+    - 775
+    - 300
+    - 950
+    - 750
+  gate_speed_multiplier: 3.0
+  gate_missing_growth_px: 5.0
+  gate_missing_growth_cap_frames: 10
+  gate_max_multiplier: 4.0
+  dl_rescue_require_species_match: true
+  new_track_min_hits_dl: 2
+  new_track_min_hits_fgbg: 3
+  new_track_activity_hit_growth: 3.0
+  new_track_pending_expiry_frames: 5
+  new_track_pending_max_age_frames: 30
+  new_track_pending_match_distance: 220
+  kalman_initial_covariance: 1000.0
+  kalman_process_noise: 0.1
+  kalman_observation_noise: 30.0
+flower_tracking:
+  track: true
+  position_source: detection
+  annotation_directory: "REPLACE_WITH_ANNOTATION_DIRECTORY"  # Folder of YOLO-format .txt files (position_source: annotation).
+  output_shape: Circle
+  show_border_extension: true
+  mark_insects_on_flower: true
+  labels:
+  - flower
+  classes:
+  - 0
+  detection_interval: 4000
+  border_extension: 2.5
+  prediction_method: ConstantVelocity
+  detector_properties:
+    model: "REPLACE_WITH_FLOWER_MODEL_PATH.pt"        # Path to the flower-detection model (RF-DETR small).
+    detection_confidence: 0.2
+    use_fp16: true
+    image_size:
+    - 1280
+    - 1280
+    iou_threshold: 0.95
+    architecture: auto
+    rfdetr_variant: small
+    class_id_offset: 1
+  flower_smoothing_half_life_seconds: 60.0
+  match_distance: 40.0
+  match_radius_scale: 2.0
+  visit_dwell_open_seconds: 0.3
+  visit_dwell_close_seconds: 0.5
+stitching:
+  enabled: false
+  max_gap_frames: 60
+  jump_distance: 35
+  gate_speed_multiplier: 3.0
+  gate_missing_growth_px: 5.0
+  gate_missing_growth_cap_frames: 10
+  gate_max_multiplier: 4.0
+  heading_max_deg: 150
+  w_heading: 2.0
+  w_appearance: 0.0
+  species_strict: false
