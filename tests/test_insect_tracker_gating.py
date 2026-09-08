@@ -93,9 +93,11 @@ def _bare_tracker_for_process_detections(**overrides) -> InsectTracker:
     tracker = _bare_tracker(**overrides)
     tracker.max_interframe_travel = [50, 50]
     tracker.assignment_method = "HungarianMethod"
-    tracker.missing_jump_scale = 1.5
+    tracker.missing_jump_scale = getattr(tracker, "missing_jump_scale", 1.5)
+    tracker.missing_jump_scale_by_class = getattr(tracker, "missing_jump_scale_by_class", None)
     tracker.associated_columns = 8
     tracker.dl_detector = False  # skip the DL-only IoU dedup tail, irrelevant here
+    tracker.dl_rescue_require_species_match = True
     return tracker
 
 
@@ -129,3 +131,52 @@ def test_process_detections_respects_tight_gate_for_stationary_track():
 
     assert len(associated) == 0
     assert missing == [1]
+
+
+def test_wide_dl_rescue_does_not_cross_species():
+    tracker = _bare_tracker_for_process_detections(missing_jump_scale=4.0)
+
+    predictions = [[200001000547, 0.0, 0.0]]  # species digit 2 -> class index 1 (moth)
+    honeybee_detection = np.array([[90.0, 0.0, 100.0, 0.0, 0.9]])
+
+    associated, missing, unassociated = tracker.process_detections(
+        fg_detections=None, dl_detections=honeybee_detection, predictions=predictions
+    )
+
+    assert len(associated) == 0
+    assert missing == [200001000547]
+    assert len(unassociated) == 1
+
+    moth_detection = np.array([[90.0, 0.0, 100.0, 1.0, 0.9]])
+    associated, missing, unassociated = tracker.process_detections(
+        fg_detections=None, dl_detections=moth_detection, predictions=predictions
+    )
+
+    assert len(associated) == 1
+    assert int(associated[0][0]) == 200001000547
+    assert missing == []
+
+
+def test_class_specific_rescue_scale_keeps_moth_wide_without_honeybee_jump():
+    tracker = _bare_tracker_for_process_detections(
+        missing_jump_scale=1.5,
+        missing_jump_scale_by_class=[1.5, 4.0, 1.5],
+    )
+
+    detections = np.array([
+        [180.0, 0.0, 100.0, 0.0, 0.9],
+        [180.0, 500.0, 100.0, 1.0, 0.9],
+    ])
+    predictions = np.array([
+        [100001000547, 0.0, 0.0],      # honeybee: 50 * 1.5 = 75px rescue limit
+        [200001000548, 0.0, 500.0],    # moth: 50 * 4.0 = 200px rescue limit
+    ])
+
+    associated, missing, unassociated = tracker.process_detections(
+        fg_detections=None, dl_detections=detections, predictions=predictions
+    )
+
+    assert [int(row[0]) for row in associated] == [200001000548]
+    assert missing == [100001000547]
+    assert len(unassociated) == 1
+    assert unassociated[0][3] == pytest.approx(0.0)

@@ -69,9 +69,12 @@ class DL_Detector():
         self.detector_backend = self.insect_detector.name
         self.tracking_insect_classes = tracking_insect_classes
         self.insect_iou_threshold = insect_iou_threshold
-        self.dl_detection_confidence =dl_detection_confidence
+        num_insect_classes = max(tracking_insect_classes) + 1 if tracking_insect_classes else 1
+        self.dl_detection_confidence = self._normalize_conf_list(
+            dl_detection_confidence, num_insect_classes, dl_detection_confidence
+        )
         self.dl_detection_confidence_floor = self._normalize_conf_list(
-            dl_detection_confidence_floor, len(self.dl_detection_confidence), self.dl_detection_confidence
+            dl_detection_confidence_floor, num_insect_classes, self.dl_detection_confidence
         )
         self.min_detector_confidence = min(self.dl_detection_confidence)
         if any(
@@ -641,6 +644,9 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.clean_distance_thresh = getattr(fgbg_props, "clean_distance_thresh", 3.0)
         self.clean_area_ratio_thresh = getattr(fgbg_props, "clean_area_ratio_thresh", 0.25)
         self.missing_jump_scale = getattr(config, "missing_jump_scale", 1.5)
+        self.missing_jump_scale_by_class = self._normalize_missing_jump_scale_by_class(
+            getattr(config, "missing_jump_scale_by_class", None)
+        )
         self.associated_columns = 8
 
         # Speed-adaptive association gate: jump_distance is a single fixed
@@ -656,6 +662,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.gate_missing_growth_px = getattr(config, "gate_missing_growth_px", 5.0)
         self.gate_missing_growth_cap_frames = getattr(config, "gate_missing_growth_cap_frames", 10)
         self.gate_max_multiplier = getattr(config, "gate_max_multiplier", 3.0)
+        self.dl_rescue_require_species_match = getattr(config, "dl_rescue_require_species_match", True)
         # Consecutive frames each track id has failed to associate at all
         # (its own bookkeeping - deliberately independent of Recorder's
         # missing_counts so InsectTracker stays self-contained).
@@ -817,6 +824,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                         potential_new_insects,
                         dl_missing_insects,
                         self.predictions,
+                        relink_scale=None,
+                        require_species_match=self.dl_rescue_require_species_match,
                     )
                     if len(relinked) > 0:
                         dl_associated_detections = np.vstack([dl_associated_detections, relinked])
@@ -1039,7 +1048,12 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             gates[i] = min(gate, ceiling)
         return gates
 
-    def relink_missing_tracks(self, unassociated_detections, missing_ids, predictions, relink_scale=1.5):
+    def relink_missing_tracks(self,
+                              unassociated_detections,
+                              missing_ids,
+                              predictions,
+                              relink_scale=None,
+                              require_species_match=False):
         unassociated_detections = np.asarray(unassociated_detections)
         predictions = np.asarray(predictions) if isinstance(predictions, list) else predictions
 
@@ -1056,12 +1070,25 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # the per-track speed/missing-frame widening - this stage is a
         # deliberate second chance for tracks the primary association pass
         # missed.
+        if relink_scale is None:
+            relink_scale = self._build_missing_jump_scale_vector(missing_predictions)
+        else:
+            relink_scale = self._resolve_thresholds(relink_scale, len(missing_predictions))
         gate_vector = self._build_gate_vector(missing_predictions, self.max_interframe_travel[0]) * relink_scale
         assignments = self.assign_by_proximity(
             detections=unassociated_detections,
             predictions=missing_predictions,
             cost_threshold=gate_vector,
         )
+        if require_species_match:
+            assignments = [
+                (det_idx, pred_idx)
+                for det_idx, pred_idx in assignments
+                if self._detection_matches_prediction_species(
+                    unassociated_detections[det_idx],
+                    missing_predictions[pred_idx],
+                )
+            ]
 
         if not assignments:
             return np.zeros((0, self.associated_columns)), unassociated_detections, missing_ids
@@ -1090,7 +1117,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                    assigned_det_indices: np.ndarray,
                                    assigned_pred_indices: np.ndarray,
                                    gate_vector: np.ndarray,
-                                   rescue_scale: float):
+                                   rescue_scale: float | list[float] | np.ndarray,
+                                   require_species_match: bool = False):
         detections = np.asarray(detections)
         predictions = np.asarray(predictions)
 
@@ -1106,11 +1134,17 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         if len(unassigned_det_indices) == 0 or len(missing_pred_indices) == 0:
             return []
 
+        rescue_scale = self._resolve_thresholds(rescue_scale, len(predictions))
         candidates = []
         for pred_idx in missing_pred_indices:
             px, py = predictions[pred_idx, 1], predictions[pred_idx, 2]
-            rescue_threshold = float(gate_vector[pred_idx]) * rescue_scale
+            rescue_threshold = float(gate_vector[pred_idx]) * float(rescue_scale[pred_idx])
             for det_idx in unassigned_det_indices:
+                if require_species_match and not self._detection_matches_prediction_species(
+                    detections[det_idx],
+                    predictions[pred_idx],
+                ):
+                    continue
                 dx = detections[det_idx][0] - px
                 dy = detections[det_idx][1] - py
                 dist = float(np.hypot(dx, dy))
@@ -1129,6 +1163,55 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             used_pred.add(pred_idx)
 
         return rescues
+
+    def _normalize_missing_jump_scale_by_class(self, values):
+        if values is None:
+            return None
+        if isinstance(values, dict):
+            return {int(key): float(value) for key, value in values.items()}
+        return [float(value) for value in values]
+
+    def _missing_jump_scale_for_prediction(self, prediction) -> float:
+        scale_by_class = getattr(self, "missing_jump_scale_by_class", None)
+        if scale_by_class is None:
+            return float(self.missing_jump_scale)
+
+        species = self._species_from_track_id(prediction[0])
+        if species is None:
+            return float(self.missing_jump_scale)
+
+        if isinstance(scale_by_class, dict):
+            return float(scale_by_class.get(species, self.missing_jump_scale))
+        if 0 <= species < len(scale_by_class):
+            return float(scale_by_class[species])
+        return float(self.missing_jump_scale)
+
+    def _build_missing_jump_scale_vector(self, predictions) -> np.ndarray:
+        predictions = np.asarray(predictions)
+        if predictions.size == 0:
+            return np.zeros(0)
+        return np.array(
+            [self._missing_jump_scale_for_prediction(prediction) for prediction in predictions],
+            dtype=float,
+        )
+
+    def _detection_matches_prediction_species(self, detection: np.ndarray, prediction: np.ndarray) -> bool:
+        if len(detection) <= 3:
+            return True
+        predicted_species = self._species_from_track_id(prediction[0])
+        if predicted_species is None:
+            return True
+        return int(detection[3]) == predicted_species
+
+    def _species_from_track_id(self, track_id) -> int | None:
+        try:
+            digits = str(abs(int(track_id)))
+        except (TypeError, ValueError):
+            return None
+        if not digits:
+            return None
+        species = int(digits[0]) - 1
+        return species if species >= 0 else None
 
 
 
@@ -1191,6 +1274,16 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # Assign detections to predictions using specified assignment method
         assign_func = self.assign_by_proximity if self.assignment_method == "ABP" else self.hungarian_assignment
         assignments = assign_func(detections=detections, predictions=predictions, cost_threshold=gate_vector)
+        require_species_match = use_dl and self.dl_rescue_require_species_match
+        if require_species_match:
+            assignments = [
+                (det_idx, pred_idx)
+                for det_idx, pred_idx in assignments
+                if self._detection_matches_prediction_species(
+                    detections[det_idx],
+                    predictions[pred_idx],
+                )
+            ]
 
         # Extract assigned indices
         assigned_det_indices, assigned_pred_indices = zip(*assignments) if assignments else ([], [])
@@ -1199,13 +1292,15 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         assigned_det_indices = np.array(assigned_det_indices, dtype=int)
         assigned_pred_indices = np.array(assigned_pred_indices, dtype=int)
 
+        rescue_scale_vector = self._build_missing_jump_scale_vector(predictions)
         rescues = self.rescue_missing_assignments(
             detections,
             predictions,
             assigned_det_indices,
             assigned_pred_indices,
             gate_vector,
-            self.missing_jump_scale,
+            rescue_scale_vector,
+            require_species_match=require_species_match,
         )
         if rescues:
             for det_idx, pred_idx, _dist in rescues:
@@ -1248,6 +1343,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 "min_pred_to_det_dist": min_dists,
                 "base_gate": base_gate,
                 "gate_vector": gate_vector.tolist(),
+                "rescue_scale_vector": rescue_scale_vector.tolist(),
+                "rescue_threshold_vector": (gate_vector * rescue_scale_vector).tolist(),
                 "rescued_pairs": [(int(predictions[p[1], 0]), float(p[2])) for p in rescues] if rescues else [],
                 "missing_after_rescue": missing_debug,
             })

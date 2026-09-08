@@ -328,7 +328,19 @@ class VideoWriter:
 
         return None
 
-    
+    def close_video_output(self) -> None:
+        """
+        Finalize and release the output VideoWriter so the mp4's trailer/moov
+        atom is actually flushed to disk. Must run before the process exits -
+        relying on garbage collection to destroy self.output_video is what
+        left the saved video corrupt/unplayable whenever a run was stopped
+        early. Idempotent so it's safe to call from multiple exit paths.
+        """
+        output_video = getattr(self, "output_video", None)
+        if output_video is not None:
+            output_video.release()
+            self.output_video = None
+
     def track_colour(self, _insect_num):
             
         if (_insect_num <= 5):
@@ -553,6 +565,9 @@ class Recorder(VideoWriter):
         self.verified_confidence_ratio_threshold = getattr(
             insect_config, "verified_confidence_ratio_threshold", 0.25
         )
+        self.stationary_verified_max_displacement = getattr(
+            insect_config, "stationary_verified_max_displacement", 6.0
+        )
         self.track_sources = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
@@ -586,10 +601,12 @@ class Recorder(VideoWriter):
         # own confidence gate (and optional secondary verification).
         self.pending_candidates: dict[int, dict] = {}
         self._next_candidate_id = 0
+        self.allow_fgbg_new_tracks = getattr(insect_config, "allow_fgbg_new_tracks", True)
         self.new_track_min_hits_dl = getattr(insect_config, "new_track_min_hits_dl", 1)
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
         self.new_track_pending_expiry_frames = getattr(insect_config, "new_track_pending_expiry_frames", 5)
+        self.new_track_pending_max_age_frames = getattr(insect_config, "new_track_pending_max_age_frames", 60)
         # Base gate for matching a new detection to a pending candidate
         # across frames. This must be wide enough for a genuinely moving
         # insect to keep matching its own candidate - it is NOT the same
@@ -1105,43 +1122,93 @@ class Recorder(VideoWriter):
             if self.active_tracks and self._is_near_existing_track(_x, _y):
                 continue
 
-            _species = 0 if len(detection) == 3 else int(detection[3])
-            _area = float(detection[2]) if len(detection) > 2 else None
-            _conf = float(detection[4]) if len(detection) > 4 else None
-            _box_w = float(detection[5]) if len(detection) > 5 else None
-            _box_h = float(detection[6]) if len(detection) > 6 else None
+            hit = self._candidate_hit_from_detection(detection, nframe, mapped_frame_num, source)
 
             match_id = self._find_pending_match(_x, _y)
             if match_id is not None:
                 candidate = self.pending_candidates[match_id]
-                # Track observed speed (px/frame) from this hit before
-                # overwriting position, so the gate can widen for a
-                # candidate that is genuinely moving (see
-                # new_track_pending_speed_multiplier above).
-                frame_gap = max(1, nframe - candidate["last_seen_frame"])
-                dist_moved = math.hypot(_x - candidate["x"], _y - candidate["y"])
-                candidate["speed"] = dist_moved / frame_gap
-                candidate["x"], candidate["y"] = _x, _y
-                candidate["hits"] += 1
-                candidate["last_seen_frame"] = nframe
-                candidate["area"], candidate["confidence"] = _area, _conf
-                candidate["box_w"], candidate["box_h"] = _box_w, _box_h
+                same_frame = nframe == candidate["last_seen_frame"]
+                if same_frame:
+                    if self._candidate_hit_preferred(hit, candidate["history"][-1]):
+                        old_source = candidate["history"][-1]["source"]
+                        candidate["x"], candidate["y"] = _x, _y
+                        candidate["area"] = hit["area"]
+                        candidate["confidence"] = hit["confidence"]
+                        candidate["box_w"] = hit["box_w"]
+                        candidate["box_h"] = hit["box_h"]
+                        candidate["history"][-1] = hit
+                        if old_source != source:
+                            candidate[f"{old_source}_hits"] = max(0, candidate.get(f"{old_source}_hits", 0) - 1)
+                            candidate[f"{source}_hits"] = candidate.get(f"{source}_hits", 0) + 1
+                else:
+                    # Track observed speed (px/frame) from this hit before
+                    # overwriting position, so the gate can widen for a
+                    # candidate that is genuinely moving (see
+                    # new_track_pending_speed_multiplier above).
+                    frame_gap = max(1, nframe - candidate["last_seen_frame"])
+                    dist_moved = math.hypot(_x - candidate["x"], _y - candidate["y"])
+                    candidate["speed"] = dist_moved / frame_gap
+                    candidate["x"], candidate["y"] = _x, _y
+                    candidate["hits"] += 1
+                    candidate["last_seen_frame"] = nframe
+                    candidate["area"] = hit["area"]
+                    candidate["confidence"] = hit["confidence"]
+                    candidate["box_w"] = hit["box_w"]
+                    candidate["box_h"] = hit["box_h"]
+                    candidate["history"].append(hit)
+                    candidate[f"{source}_hits"] = candidate.get(f"{source}_hits", 0) + 1
                 # A DL sighting is stronger evidence than an FGBG one; let
                 # it upgrade a pending candidate that started from FGBG
                 # alone rather than being dropped as "already pending".
                 if source == "dl":
                     candidate["source"] = "dl"
-                    candidate["species"] = _species
+                    candidate["species"] = hit["species"]
             else:
                 self._next_candidate_id += 1
                 self.pending_candidates[self._next_candidate_id] = {
-                    "x": _x, "y": _y, "species": _species, "source": source,
+                    "x": _x, "y": _y, "species": hit["species"], "source": source,
                     "hits": 1, "last_seen_frame": nframe, "speed": 0.0,
                     "first_nframe": nframe, "first_mapped_frame_num": mapped_frame_num,
-                    "area": _area, "confidence": _conf, "box_w": _box_w, "box_h": _box_h,
+                    "area": hit["area"], "confidence": hit["confidence"],
+                    "box_w": hit["box_w"], "box_h": hit["box_h"],
+                    "history": [hit],
+                    "dl_hits": 1 if source == "dl" else 0,
+                    "fgbg_hits": 1 if source == "fgbg" else 0,
                 }
 
         return None
+
+    def _candidate_hit_from_detection(self,
+                                      detection: np.ndarray,
+                                      nframe: int,
+                                      mapped_frame_num: int,
+                                      source: str) -> dict:
+        return {
+            "nframe": int(nframe),
+            "mapped_frame_num": int(mapped_frame_num),
+            "x": float(detection[0]),
+            "y": float(detection[1]),
+            "species": 0 if len(detection) == 3 else int(detection[3]),
+            "area": float(detection[2]) if len(detection) > 2 else None,
+            "confidence": float(detection[4]) if len(detection) > 4 else None,
+            "box_w": float(detection[5]) if len(detection) > 5 else None,
+            "box_h": float(detection[6]) if len(detection) > 6 else None,
+            "source": source,
+        }
+
+    def _candidate_hit_preferred(self, new_hit: dict, old_hit: dict) -> bool:
+        source_rank = {"fgbg": 0, "dl": 1}
+        new_rank = source_rank.get(new_hit["source"], 0)
+        old_rank = source_rank.get(old_hit["source"], 0)
+        if new_rank != old_rank:
+            return new_rank > old_rank
+
+        new_conf = new_hit.get("confidence")
+        old_conf = old_hit.get("confidence")
+        if new_conf is not None or old_conf is not None:
+            return (new_conf or 0.0) > (old_conf or 0.0)
+
+        return (new_hit.get("area") or 0.0) > (old_hit.get("area") or 0.0)
 
     def _pending_gate(self, candidate: dict) -> float:
         speed = candidate.get("speed", 0.0)
@@ -1181,9 +1248,16 @@ class Recorder(VideoWriter):
             if (nframe - candidate["last_seen_frame"]) > self.new_track_pending_expiry_frames:
                 resolved_ids.append(candidate_id)
                 continue
+            if self.new_track_pending_max_age_frames is not None:
+                if (nframe - candidate["first_nframe"]) > self.new_track_pending_max_age_frames:
+                    resolved_ids.append(candidate_id)
+                    continue
 
             required = self._required_hits(candidate["source"], scene_activity_scale)
-            if candidate["hits"] >= required:
+            if candidate["source"] == "fgbg" and not self.allow_fgbg_new_tracks:
+                continue
+            source_hits = candidate.get(f"{candidate['source']}_hits", candidate["hits"])
+            if source_hits >= required:
                 info = self._create_track_from_candidate(frame, mapped_frame_num, candidate)
                 if info is not None:
                     graduated_info.append(info)
@@ -1219,11 +1293,19 @@ class Recorder(VideoWriter):
         if self.save_insect_snapshots:
             self.manual_verification(frame, _insect_num, [_x, _y], _species_name)
 
-        yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(_x, _y, candidate["box_w"], candidate["box_h"])
-        record = [mapped_frame_num, _x, _y, None, candidate["area"], candidate["source"], candidate["confidence"]]
-        if self.record_yolo_bbox:
-            record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
-        insect_record_new = [_insect_num, mapped_frame_num, _species_name, [record]]
+        history = candidate.get("history") or [{
+            "mapped_frame_num": mapped_frame_num,
+            "x": candidate["x"],
+            "y": candidate["y"],
+            "area": candidate["area"],
+            "source": candidate["source"],
+            "confidence": candidate["confidence"],
+            "box_w": candidate["box_w"],
+            "box_h": candidate["box_h"],
+        }]
+        records = [self._track_record_from_candidate_hit(hit) for hit in history]
+        records.sort(key=lambda row: row[0])
+        insect_record_new = [_insect_num, records[0][0], _species_name, records]
         self.insect_tracks.append(insect_record_new)
         self.track_index[_insect_num] = len(self.insect_tracks) - 1
         self.active_tracks.append(_insect_num)
@@ -1231,6 +1313,24 @@ class Recorder(VideoWriter):
         self.missing_counts[_insect_num] = 0
 
         return [_insect_num, _species, _x, _y]
+
+    def _track_record_from_candidate_hit(self, hit: dict) -> list:
+        _x, _y = int(round(hit["x"])), int(round(hit["y"]))
+        yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(
+            _x, _y, hit.get("box_w"), hit.get("box_h")
+        )
+        record = [
+            hit["mapped_frame_num"],
+            _x,
+            _y,
+            None,
+            hit.get("area"),
+            hit.get("source"),
+            hit.get("confidence"),
+        ]
+        if self.record_yolo_bbox:
+            record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
+        return record
 
     def _is_near_existing_track(self, x: int, y: int) -> bool:
         for insect_id in self.active_tracks:
@@ -1323,6 +1423,7 @@ class Recorder(VideoWriter):
             # (position/detection_method/confidence) are unaffected by the
             # yolo-bbox padding below, so this is safe to compute first.
             dl_confirmed_ratio = self._dl_confirmed_ratio(insect_track, track_id)
+            track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
             # dl_confirmed_ratio's numerator/denominator both include
             # floor-cleared low-confidence hits, which accumulate against a
             # track's *missing* frames too (see low_conf_associated_detections
@@ -1335,6 +1436,7 @@ class Recorder(VideoWriter):
                 has_confirmed_dl_hit
                 and bool(dl_confirmed_ratio)
                 and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
+                and not self._stationary_full_dl_ratio_track(dl_confirmed_ratio, displacement)
             )
 
             if verified:
@@ -1407,7 +1509,6 @@ class Recorder(VideoWriter):
             else:
                 max_conf = confidence_mean = confidence_median = None
                 dl_detection_count = 0
-            track_length, detected_frames, distance, displacement = self._track_metrics(insect_track)
             trait_score, trait_label = self._trait_score(insect_track)
             track_filename = (
                 os.path.basename(output_filepath) if verified
@@ -1602,6 +1703,18 @@ class Recorder(VideoWriter):
         except Exception as e:
             LOGGER.warning(f"TRAIT scoring failed: {e}")
             return None, None
+
+    def _stationary_full_dl_ratio_track(
+        self,
+        dl_confirmed_ratio: float | None,
+        displacement: float | None,
+    ) -> bool:
+        if dl_confirmed_ratio is None or displacement is None:
+            return False
+        return (
+            math.isclose(float(dl_confirmed_ratio), 1.0, rel_tol=0.0, abs_tol=1e-9)
+            and float(displacement) < float(self.stationary_verified_max_displacement)
+        )
 
     def _append_verification_info(
         self,

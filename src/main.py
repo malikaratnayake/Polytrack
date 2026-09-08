@@ -6,7 +6,7 @@ Entry point for Polytrack – an insect tracking and pollination monitoring tool
 Usage
 -----
     python main.py [--config PATH] [--input-dir PATH] [--output-dir PATH]
-                   [--override-output] [--skip-existing]
+                   [--override-output] [--skip-existing] [--start-frame N]
                    [--num-workers N] [--gpu-ids 0,1,2]
 
 Flow
@@ -33,6 +33,7 @@ runs 8 workers, 2 per GPU on a 4-GPU host).
 """
 
 import os
+import sys
 
 # Must happen before torch is imported anywhere in this process (directly here,
 # transitively via detection_backends' RF-DETR .pt content-sniffing during
@@ -113,6 +114,7 @@ class TracknRecord():
                  info_filename: str,
                  skip_frames: bool,
                  flower_detection_interval:int,
+                 start_frame: int = 0,
                  video_index: int | None = None,
                  total_videos: int | None = None,
                  live_progress: bool = True) -> None:
@@ -140,107 +142,132 @@ class TracknRecord():
         self.progress_interval = 30 if live_progress else 300
         self.vid = cv2.VideoCapture(self.video_source)
         self.total_frames = int(self.vid.get(cv2.CAP_PROP_FRAME_COUNT)) if self.vid is not None else 0
-        LOGGER.info(f"Processing video: {self.video_source}")        
+        LOGGER.info(f"Processing video: {self.video_source}")
+
+        # start_frame is the 1-indexed frame number to begin processing at (the
+        # same numbering shown in progress output and recorded to CSVs), so seek
+        # to start_frame - 1 (CAP_PROP_POS_FRAMES is 0-indexed) to make it the
+        # first frame read. first_nframe lets run() re-trigger the "first frame"
+        # flower detection below even when that first frame isn't frame 1.
+        self.start_frame = max(0, int(start_frame or 0))
+        self.first_nframe = 1
+        if self.start_frame > 1:
+            if self.vid is not None and self.vid.set(cv2.CAP_PROP_POS_FRAMES, self.start_frame - 1):
+                LOGGER.info(f"Starting {self.video_source} from frame {self.start_frame}.")
+                self.first_nframe = self.start_frame
+            else:
+                LOGGER.warning(f"Could not seek {self.video_source} to frame {self.start_frame}; starting from the beginning instead.")
+                self.start_frame = 0
 
         if self.compressed_video:
             _, _, self.full_frame_numbers = self.TrackInsects.get_compression_details(self.video_source, self.info_filename)
 
     def run(self) -> None:
-        nframe = 0
+        nframe = self.start_frame - 1 if self.start_frame > 1 else 0
         predicted_position = []
         flower_predictions = []
         start_time = time.time()
         processed_frames = 0
         bar_len = 30
         video_progress = ""
-        while True:
-            _, frame = self.vid.read()
+        try:
+            while True:
+                _, frame = self.vid.read()
 
-            if frame is not None:
-                nframe += 1
-                if not self.skip_frames or (self.skip_frames and nframe % 2 != 0):
-                    
-                    mapped_frame_num = self.TrackInsects.map_frame_number(nframe, self.compressed_video)
-                    processed_frames = mapped_frame_num
-                    # Refreshing the progress line + flushing every frame is surprisingly
-                    # expensive terminal I/O. Throttle it to once every PROGRESS_INTERVAL frames.
-                    if processed_frames % self.progress_interval == 0:
-                        tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
-                        flower_count = len(self.RecordTracks.latest_flower_positions) if hasattr(self.RecordTracks, "latest_flower_positions") else 0
-                        if self.total_frames > 0:
-                            progress_ratio = min(1.0, mapped_frame_num / self.total_frames)
-                            filled = int(bar_len * progress_ratio)
-                            bar = f"[{'#' * filled}{'-' * (bar_len - filled)}] {progress_ratio * 100:5.1f}%"
-                            progress = f"{mapped_frame_num}/{self.total_frames}"
-                        else:
-                            bar = "[------------------------------]  ---.-%"
-                            progress = f"{mapped_frame_num}"
-                        line_prefix = "\r" if self.live_progress else ""
-                        print(
-                            f"{line_prefix}{Path(self.video_source).name} {bar} | {progress} frames processed | "
-                            f"{tracking_count} active tracks ({verified_count} verified) | "
-                            f"{saved_count} saved tracks ({saved_verified} verified) | "
-                            f"{flower_count} flowers recorded",
-                            end="" if self.live_progress else "\n",
-                            flush=True,
-                        )
-                    unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
-                    fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
-                    for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale)
-                    predicted_position = self.TrackInsects.predict_next(for_predictions)
+                if frame is not None:
+                    nframe += 1
+                    if not self.skip_frames or (self.skip_frames and nframe % 2 != 0):
 
-
-                    if self.TrackFlowers is not None and (
-                        nframe == 1
-                        or (self.compressed_video and (nframe in self.full_frame_numbers))
-                        or (not self.compressed_video and nframe % self.flower_detection_interval == 0)
-                    ):
-                        associated_flower_detections, missing_flowers, new_flower_detections = self.TrackFlowers.run_flower_tracker(frame, flower_predictions)
-                        flower_detections_for_predictions, latest_flower_positions = self.RecordFlowers.record_flowers(mapped_frame_num, associated_flower_detections, missing_flowers, new_flower_detections)
-                        flower_predictions = self.TrackFlowers.predict_next(flower_detections_for_predictions)
-                        self.RecordTracks.update_flower_positions(latest_flower_positions, self.RecordFlowers.flower_border)
+                        mapped_frame_num = self.TrackInsects.map_frame_number(nframe, self.compressed_video)
+                        processed_frames = mapped_frame_num
+                        # Refreshing the progress line + flushing every frame is surprisingly
+                        # expensive terminal I/O. Throttle it to once every PROGRESS_INTERVAL frames.
+                        if processed_frames % self.progress_interval == 0:
+                            tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
+                            flower_count = len(self.RecordTracks.latest_flower_positions) if hasattr(self.RecordTracks, "latest_flower_positions") else 0
+                            if self.total_frames > 0:
+                                progress_ratio = min(1.0, mapped_frame_num / self.total_frames)
+                                filled = int(bar_len * progress_ratio)
+                                bar = f"[{'#' * filled}{'-' * (bar_len - filled)}] {progress_ratio * 100:5.1f}%"
+                                progress = f"{mapped_frame_num}/{self.total_frames}"
+                            else:
+                                bar = "[------------------------------]  ---.-%"
+                                progress = f"{mapped_frame_num}"
+                            line_prefix = "\r" if self.live_progress else ""
+                            print(
+                                f"{line_prefix}{Path(self.video_source).name} {bar} | {progress} frames processed | "
+                                f"{tracking_count} active tracks ({verified_count} verified) | "
+                                f"{saved_count} saved tracks ({saved_verified} verified) | "
+                                f"{flower_count} flowers recorded",
+                                end="" if self.live_progress else "\n",
+                                flush=True,
+                            )
+                        unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
+                        fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
+                        for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale)
+                        predicted_position = self.TrackInsects.predict_next(for_predictions)
 
 
-                    if (len(for_predictions) > 0) and self.RecordFlowers is not None:
-                        self.RecordFlowers.update_flower_visits(current_insect_positions, mapped_frame_num, self.RecordTracks.insect_tracks)
-                        
+                        if self.TrackFlowers is not None and (
+                            nframe == self.first_nframe
+                            or (self.compressed_video and (nframe in self.full_frame_numbers))
+                            or (not self.compressed_video and nframe % self.flower_detection_interval == 0)
+                        ):
+                            associated_flower_detections, missing_flowers, new_flower_detections = self.TrackFlowers.run_flower_tracker(frame, flower_predictions)
+                            flower_detections_for_predictions, latest_flower_positions = self.RecordFlowers.record_flowers(mapped_frame_num, associated_flower_detections, missing_flowers, new_flower_detections)
+                            flower_predictions = self.TrackFlowers.predict_next(flower_detections_for_predictions)
+                            self.RecordTracks.update_flower_positions(latest_flower_positions, self.RecordFlowers.flower_border)
 
-                # cv2.waitKey forces a >=1ms HighGUI wait on every processed frame.
-                # Only needed to service the display window / 'q' quit key; skip it
-                # entirely in headless batch runs (use Ctrl-C / KeyboardInterrupt instead).
-                if self.show_video_output and (cv2.waitKey(1) & 0xFF == ord('q')):
-                    self.RecordTracks.save_inprogress_tracks(predicted_position)
-                    if self.RecordFlowers is not None:
-                        self.RecordFlowers.save_flower_tracks()
-                    self.RecordTracks.plot_track_summary()
-                    break
 
-            else:
-                if self.live_progress:
-                    print()  # move off the \r-overwritten progress line
-                duration_seconds = max(0.0, time.time() - start_time)
-                fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
-                tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
-                flower_count = len(self.RecordTracks.latest_flower_positions) if hasattr(self.RecordTracks, "latest_flower_positions") else 0
-                print(
-                    f"Tracking finished for {Path(self.video_source).name} | "
-                    f"{processed_frames} frames processed | "
-                    f"{saved_count} tracks saved ({saved_verified} verified) | "
-                    f"{flower_count} flowers recorded"
-                )
-                if self.video_index is not None and self.total_videos is not None:
-                    print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f} | Completed {self.video_index}/{self.total_videos} videos.")
+                        if (len(for_predictions) > 0) and self.RecordFlowers is not None:
+                            self.RecordFlowers.update_flower_visits(current_insect_positions, mapped_frame_num, self.RecordTracks.insect_tracks)
+
+
+                    # cv2.waitKey forces a >=1ms HighGUI wait on every processed frame.
+                    # Only needed to service the display window / 'q' quit key; skip it
+                    # entirely in headless batch runs (use Ctrl-C / KeyboardInterrupt instead).
+                    if self.show_video_output and (cv2.waitKey(1) & 0xFF == ord('q')):
+                        self.RecordTracks.save_inprogress_tracks(predicted_position)
+                        if self.RecordFlowers is not None:
+                            self.RecordFlowers.save_flower_tracks()
+                        self.RecordTracks.plot_track_summary()
+                        break
+
                 else:
-                    print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f}")
-                LOGGER.info("Finished processing video. Exiting...")
-                self.RecordTracks.save_inprogress_tracks(predicted_position)
-                if self.RecordFlowers is not None: self.RecordFlowers.save_flower_tracks()
-                self.RecordTracks.plot_track_summary()
-                
-                break
+                    if self.live_progress:
+                        print()  # move off the \r-overwritten progress line
+                    duration_seconds = max(0.0, time.time() - start_time)
+                    fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
+                    tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
+                    flower_count = len(self.RecordTracks.latest_flower_positions) if hasattr(self.RecordTracks, "latest_flower_positions") else 0
+                    print(
+                        f"Tracking finished for {Path(self.video_source).name} | "
+                        f"{processed_frames} frames processed | "
+                        f"{saved_count} tracks saved ({saved_verified} verified) | "
+                        f"{flower_count} flowers recorded"
+                    )
+                    if self.video_index is not None and self.total_videos is not None:
+                        print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f} | Completed {self.video_index}/{self.total_videos} videos.")
+                    else:
+                        print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f}")
+                    LOGGER.info("Finished processing video. Exiting...")
+                    self.RecordTracks.save_inprogress_tracks(predicted_position)
+                    if self.RecordFlowers is not None: self.RecordFlowers.save_flower_tracks()
+                    self.RecordTracks.plot_track_summary()
 
-        self.vid.release()
-        cv2.destroyAllWindows()
+                    break
+        except KeyboardInterrupt:
+            if self.live_progress:
+                print()  # move off the \r-overwritten progress line
+            LOGGER.info("Stop requested. Saving in-progress tracks and finalizing output video...")
+            self.RecordTracks.save_inprogress_tracks(predicted_position)
+            if self.RecordFlowers is not None:
+                self.RecordFlowers.save_flower_tracks()
+            self.RecordTracks.plot_track_summary()
+        finally:
+            self.RecordTracks.close_video_output()
+            self.vid.release()
+            cv2.destroyAllWindows()
 
         return nframe
 
@@ -461,6 +488,7 @@ def main(
         compressed_video = source_config.compressed_video,
         info_filename = source_config.compression_info,
         skip_frames = source_config.skip_frames,
+        start_frame = getattr(source_config, "start_frame", 0) or 0,
         video_index = video_index,
         total_videos = total_videos,
         live_progress = live_progress)
@@ -470,9 +498,14 @@ def main(
     try:
         frames_processed = track_and_record.run()
     except KeyboardInterrupt:
+        # track_and_record.run() already catches KeyboardInterrupt itself to save
+        # in-progress tracks and release the output video/capture before this
+        # point - this is only a safety net for an interrupt landing just outside
+        # that window. os._exit would skip that same cleanup if it ever fired
+        # mid-run, so use a normal interpreter exit here instead.
         print()
         LOGGER.info("Keyboard interrupt received. Terminating process.")
-        os._exit(1)
+        sys.exit(1)
 
 
     # Add any extra stats/metadata to output too
@@ -659,6 +692,17 @@ if __name__ == "__main__":
     ap.add_argument("--skip-existing", action="store_true", default=False,
                 help="Skip videos with existing output directories without prompting.")
     ap.add_argument(
+        "--start-frame",
+        dest="start_frame",
+        type=int,
+        default=None,
+        help=(
+            "Start processing from this frame number (1-indexed) instead of the "
+            "beginning of the video. Overrides source.start_frame from the config "
+            "and applies to every video processed in this run."
+        ),
+    )
+    ap.add_argument(
         "--frame-pipe",
         dest="frame_pipe",
         type=str,
@@ -697,6 +741,9 @@ if __name__ == "__main__":
     override_output = args.override_output
     skip_existing = args.skip_existing
     frame_pipe = args.frame_pipe
+    start_frame = args.start_frame
+    if start_frame is not None and start_frame < 1:
+        raise SystemExit("--start-frame must be a positive frame number.")
     num_workers = max(1, args.num_workers)
     gpu_ids = [g.strip() for g in args.gpu_ids.split(",") if g.strip()] if args.gpu_ids else None
 
@@ -734,6 +781,9 @@ if __name__ == "__main__":
     if output_dir is not None:
         DIRECTORY_CONFIG.output = output_dir
         EventLogger.temp_log("info", f"Using output override: {output_dir}")
+    if start_frame is not None:
+        SOURCE_CONFIG.start_frame = start_frame
+        EventLogger.temp_log("info", f"Using start-frame override: {start_frame}")
 
     validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory)
 
@@ -741,9 +791,9 @@ if __name__ == "__main__":
     
     source_path = Path(video_source)
     if source_path.is_dir():
-        video_source = [str(v) for v in source_path.iterdir() if v.suffix in ['.avi', '.mp4', '.h264', '.MTS']]
+        video_source = [str(v) for v in source_path.iterdir() if v.suffix in ['.avi', '.mp4', '.h264', '.MTS'] and not v.name.startswith('._')]
         if not video_source:
-            video_source = [str(v) for v in source_path.rglob("*") if v.suffix in ['.avi', '.mp4', '.h264', '.MTS']]
+            video_source = [str(v) for v in source_path.rglob("*") if v.suffix in ['.avi', '.mp4', '.h264', '.MTS'] and not v.name.startswith('._')]
         if not video_source:
             EventLogger.temp_log('info', f"No compatible videos found in {source_path} or its subdirectories.")
             raise SystemExit(0)
@@ -816,7 +866,7 @@ if __name__ == "__main__":
             except SystemExit:
                 raise
             except Exception as exc:
-                LOGGER.error(f"Video failed: {video_name}: {exc}")
+                LOGGER.error(f"Video failed: {video_name}: {exc}", exc_info=True)
                 print(f"[{video_index}/{total_videos}] FAILED: {video_name}: {exc}")
     else:
         work_items = []
@@ -834,7 +884,7 @@ if __name__ == "__main__":
                 "insect_config": yaml_config["insect_tracking"],
                 "flower_config": yaml_config["flower_tracking"],
                 "output_config": yaml_config["output"],
-                "source_config": yaml_config["source"],
+                "source_config": SOURCE_CONFIG.to_dict(),
                 "video_index": video_index,
                 "total_videos": total_videos,
                 "override_output": override_output,
@@ -863,7 +913,7 @@ if __name__ == "__main__":
                     future.result()
                     print(f"[{completed}/{total_videos}] Finished: {video_name}")
                 except Exception as exc:
-                    LOGGER.error(f"Video failed: {video_name}: {exc}")
+                    LOGGER.error(f"Video failed: {video_name}: {exc}", exc_info=True)
                     print(f"[{completed}/{total_videos}] FAILED: {video_name}: {exc}")
         except KeyboardInterrupt:
             print()

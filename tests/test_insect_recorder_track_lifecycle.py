@@ -301,6 +301,7 @@ def test_dl_sourced_track_is_verified_by_confidence_ratio_not_origin(tmp_path):
 
     assert recorder.track_sources[insect_id] == "dl"
     assert insect_id not in recorder.dl_confirmed_tracks
+    recorder.insect_tracks[position][3].append([2, 60, 50, None, 100, "dl", 0.9])
 
     recorder.save_track(position)
 
@@ -310,7 +311,50 @@ def test_dl_sourced_track_is_verified_by_confidence_ratio_not_origin(tmp_path):
     assert float(rows[0]["dl_confirmed_ratio"]) == 1.0
     assert float(rows[0]["confidence"]) == 0.9
     assert float(rows[0]["confidence_mean"]) == 0.9
-    assert int(rows[0]["dl_detection_count"]) == 1
+    assert int(rows[0]["dl_detection_count"]) == 2
+
+
+def test_stationary_full_dl_ratio_track_is_saved_unverified(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    _set_track_records(recorder, position, [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 55, 50, None, 100, "dl", 0.9],
+    ])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 1.0
+    assert float(rows[0]["displacement"]) == 5.0
+    assert rows[0]["verification"] == "False"
+    assert rows[0]["filename"].startswith("unverified/")
+    assert insect_id not in recorder.saved_verified_track_ids
+    assert (Path(recorder.output_directory) / rows[0]["filename"]).exists()
+
+
+def test_full_dl_ratio_track_moving_at_stationary_limit_stays_verified(tmp_path):
+    recorder = _make_recorder(tmp_path, min_track_length=1)
+    insect_id = _new_insect(recorder)
+    position = recorder._find_track_position(insect_id)
+
+    _set_track_records(recorder, position, [
+        [1, 50, 50, None, 100, "dl", 0.9],
+        [2, 56, 50, None, 100, "dl", 0.9],
+    ])
+
+    recorder.save_track(position)
+
+    rows = _verification_info_rows(recorder)
+    assert len(rows) == 1
+    assert float(rows[0]["dl_confirmed_ratio"]) == 1.0
+    assert float(rows[0]["displacement"]) == 6.0
+    assert rows[0]["verification"] == "True"
+    assert not rows[0]["filename"].startswith("unverified/")
+    assert insect_id in recorder.saved_verified_track_ids
 
 
 def _set_track_records(recorder, position, records):

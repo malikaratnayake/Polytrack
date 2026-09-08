@@ -20,6 +20,7 @@ source:
   compressed_video: False              # Indicates if the input video is compressed (see EcoMotionZip).
   compression_info: ""                 # Filepath to the compression sidecar CSV, if compressed_video is True.
   skip_frames: False                   # Skip and only process odd frames (deinterlaced videos).
+  start_frame: 0                       # Start processing from this frame number (1-indexed). 0 or 1 = from the beginning.
   device: "auto"                       # "auto" or explicit device string (e.g., "cuda:0", "cpu").
 
 # Configuration for Output Video Properties
@@ -113,6 +114,7 @@ insect_tracking:
   # short of detection_confidence - see _dl_confirmed_ratio and save_track
   # in insect_recorder.py.
   verified_confidence_ratio_threshold: 0.25
+  stationary_verified_max_displacement: 6.0  # If dl_confirmed_ratio is 1.0 but displacement is below this, save as unverified.
 
   # Optional: score every saved track with TRAIT, a trajectory-shape
   # insect/not-insect classifier (see src/trait_classifier.py). Purely

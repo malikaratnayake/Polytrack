@@ -89,6 +89,136 @@ def test_fgbg_only_sighting_requires_default_two_hits(tmp_path):
     assert len(recorder.pending_candidates) == 0
 
 
+def test_fgbg_new_tracks_can_be_disabled(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(tmp_path, allow_fgbg_new_tracks=False, new_track_pending_expiry_frames=1)
+
+    recorder.record_track(
+        frame=frame,
+        nframe=1,
+        mapped_frame_num=1,
+        fgbg_associated_detections=np.zeros((0, 8)),
+        dl_associated_detections=np.zeros((0, 8)),
+        missing_insects=np.array([]),
+        new_insects=np.zeros((0, 7)),
+        new_insects_fgbg=_det(50, 50),
+        low_conf_associated_detections=np.zeros((0, 8)),
+    )
+
+    assert len(recorder.pending_candidates) == 1
+    assert len(recorder.insect_tracks) == 0
+
+    recorder.record_track(
+        frame=frame,
+        nframe=3,
+        mapped_frame_num=3,
+        fgbg_associated_detections=np.zeros((0, 8)),
+        dl_associated_detections=np.zeros((0, 8)),
+        missing_insects=np.array([]),
+        new_insects=np.zeros((0, 7)),
+        new_insects_fgbg=np.zeros((0, 5)),
+        low_conf_associated_detections=np.zeros((0, 8)),
+    )
+
+    assert len(recorder.pending_candidates) == 0
+    assert len(recorder.insect_tracks) == 0
+
+
+def test_disabled_fgbg_candidate_can_graduate_after_dl_upgrade_with_history(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(
+        tmp_path,
+        allow_fgbg_new_tracks=False,
+        new_track_min_hits_dl=2,
+        new_track_pending_match_distance=80,
+    )
+
+    recorder.record_track(
+        frame=frame,
+        nframe=10,
+        mapped_frame_num=10,
+        fgbg_associated_detections=np.zeros((0, 8)),
+        dl_associated_detections=np.zeros((0, 8)),
+        missing_insects=np.array([]),
+        new_insects=np.zeros((0, 7)),
+        new_insects_fgbg=_det(50, 50, conf=0.0),
+        low_conf_associated_detections=np.zeros((0, 8)),
+    )
+    recorder.record_track(
+        frame=frame,
+        nframe=11,
+        mapped_frame_num=11,
+        fgbg_associated_detections=np.zeros((0, 8)),
+        dl_associated_detections=np.zeros((0, 8)),
+        missing_insects=np.array([]),
+        new_insects=_det(55, 55, conf=0.8),
+        new_insects_fgbg=np.zeros((0, 5)),
+        low_conf_associated_detections=np.zeros((0, 8)),
+    )
+    assert len(recorder.pending_candidates) == 1
+    assert len(recorder.insect_tracks) == 0
+
+    recorder.record_track(
+        frame=frame,
+        nframe=12,
+        mapped_frame_num=12,
+        fgbg_associated_detections=np.zeros((0, 8)),
+        dl_associated_detections=np.zeros((0, 8)),
+        missing_insects=np.array([]),
+        new_insects=_det(56, 56, conf=0.8),
+        new_insects_fgbg=np.zeros((0, 5)),
+        low_conf_associated_detections=np.zeros((0, 8)),
+    )
+
+    assert len(recorder.pending_candidates) == 0
+    assert len(recorder.insect_tracks) == 1
+    records = recorder.insect_tracks[0][3]
+    assert [record[0] for record in records] == [10, 11, 12]
+    assert [record[5] for record in records] == ["fgbg", "dl", "dl"]
+
+
+def test_old_fgbg_candidate_cannot_graduate_from_one_dl_upgrade(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(
+        tmp_path,
+        allow_fgbg_new_tracks=False,
+        new_track_min_hits_dl=2,
+        new_track_pending_match_distance=80,
+    )
+
+    recorder._stage_new_candidates(_det(50, 50, conf=0.0), nframe=1, mapped_frame_num=1, source="fgbg")
+    recorder._stage_new_candidates(_det(51, 51, conf=0.0), nframe=2, mapped_frame_num=2, source="fgbg")
+    recorder._stage_new_candidates(_det(52, 52, conf=0.0), nframe=3, mapped_frame_num=3, source="fgbg")
+    recorder._stage_new_candidates(_det(53, 53, conf=0.8), nframe=4, mapped_frame_num=4, source="dl")
+
+    graduated = recorder._graduate_pending_candidates(frame, nframe=4, mapped_frame_num=4, scene_activity_scale=1.0)
+
+    assert graduated == []
+    candidate = next(iter(recorder.pending_candidates.values()))
+    assert candidate["hits"] == 4
+    assert candidate["fgbg_hits"] == 3
+    assert candidate["dl_hits"] == 1
+
+
+def test_stale_pending_candidate_expires_even_if_refreshed(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(
+        tmp_path,
+        allow_fgbg_new_tracks=False,
+        new_track_pending_match_distance=80,
+        new_track_pending_expiry_frames=5,
+        new_track_pending_max_age_frames=3,
+    )
+
+    for nframe in range(1, 5):
+        recorder._stage_new_candidates(_det(50, 50, conf=0.0), nframe=nframe, mapped_frame_num=nframe, source="fgbg")
+
+    graduated = recorder._graduate_pending_candidates(frame, nframe=5, mapped_frame_num=5, scene_activity_scale=1.0)
+
+    assert graduated == []
+    assert len(recorder.pending_candidates) == 0
+
+
 def test_single_frame_fgbg_blip_never_becomes_a_track(tmp_path):
     """
     This is the actual false-positive suppression mechanism: a candidate
@@ -153,11 +283,27 @@ def test_dl_sighting_upgrades_a_pending_fgbg_candidate(tmp_path):
     assert len(recorder.pending_candidates) == 1
     candidate = next(iter(recorder.pending_candidates.values()))
     assert candidate["source"] == "dl"
-    assert candidate["hits"] == 2
+    assert candidate["hits"] == 1
+    assert len(candidate["history"]) == 1
+    assert candidate["history"][0]["source"] == "dl"
 
     # Now bearing the DL requirement (1 hit, already met) -> graduates.
     graduated = recorder._graduate_pending_candidates(frame, nframe=1, mapped_frame_num=1, scene_activity_scale=1.0)
     assert len(graduated) == 1
+
+
+def test_candidate_history_is_backfilled_on_graduation(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(tmp_path, new_track_min_hits_dl=2, new_track_pending_match_distance=10)
+
+    recorder._stage_new_candidates(_det(50, 50, species=0, conf=0.7), nframe=10, mapped_frame_num=110, source="dl")
+    recorder._stage_new_candidates(_det(54, 54, species=0, conf=0.8), nframe=11, mapped_frame_num=111, source="dl")
+    graduated = recorder._graduate_pending_candidates(frame, nframe=11, mapped_frame_num=111, scene_activity_scale=1.0)
+
+    assert len(graduated) == 1
+    records = recorder.insect_tracks[0][3]
+    assert [record[0] for record in records] == [110, 111]
+    assert [record[1:3] for record in records] == [[50, 50], [54, 54]]
 
 
 def test_candidate_near_active_track_is_dropped_at_staging(tmp_path):

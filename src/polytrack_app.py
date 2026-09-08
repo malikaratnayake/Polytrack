@@ -414,6 +414,37 @@ def _config_for_yaml(cfg: dict) -> dict:
     return out
 
 
+def _normalise_yaml_save_path(path: str) -> str:
+    target = Path(path).expanduser()
+    if target.suffix.lower() not in {".yaml", ".yml"}:
+        target = target.with_suffix(".yaml")
+    return str(target)
+
+
+def _write_yaml_atomic(path: str, data: dict) -> None:
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        suffix=target.suffix or ".yaml",
+        prefix=f".{target.stem}.",
+        dir=str(target.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(data, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Shared widget helpers  (all read _C at call-time, not at import-time)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1666,8 +1697,7 @@ class TrackingDashboard(QDialog):
         try:
             self._tmp_fd, self._tmp_yaml = tempfile.mkstemp(suffix=".yaml", prefix="polytrack_")
             os.close(self._tmp_fd)
-            with open(self._tmp_yaml, "w", encoding="utf-8") as fh:
-                yaml.dump(cfg_to_write, fh, default_flow_style=False, allow_unicode=True)
+            _write_yaml_atomic(self._tmp_yaml, cfg_to_write)
         except Exception as exc:
             self._log(f"[ERROR] Could not write temp config: {exc}", _C['error']); return
 
@@ -1952,11 +1982,11 @@ class PolytrackMainWindow(QMainWindow):
         dest, _ = QFileDialog.getSaveFileName(
             self, "Save Config", str(Path.home()), "YAML files (*.yaml *.yml)")
         if not dest: return
+        dest = _normalise_yaml_save_path(dest)
         try:
-            with open(dest, "w", encoding="utf-8") as fh:
-                yaml.dump(_config_for_yaml(self._config), fh,
-                          default_flow_style=False, allow_unicode=True)
+            _write_yaml_atomic(dest, _config_for_yaml(self._config))
             self.statusBar().showMessage(f"Config saved → {dest}")
+            QMessageBox.information(self, "Config saved", f"Saved config to:\n{dest}")
         except Exception as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
 

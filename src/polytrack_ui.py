@@ -414,6 +414,9 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["source", "compressed_video"], "bool")
         self._add(v, "Skip frames", "Process only alternate frames", ToggleSwitch(),
                   ["source", "skip_frames"], "bool")
+        self._add(v, "Start frame", "Skip ahead and begin processing at this frame number (1-indexed); 0 starts from the beginning",
+                  Stepper(0, 0, 10_000_000, 1, unit="frames"),
+                  ["source", "start_frame"], "num")
         self._add(v, "Compute device", "Inference device",
                   Segmented(["auto", "cpu", "cuda:0", "mps"]),
                   ["source", "device"], "seg")
@@ -498,10 +501,16 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Slider(0.25, 0.0, 1.0, is_float=True, decimals=2,
                          display_fn=lambda v: f"{int(round(v * 100))}%"),
                   ["insect_tracking", "verified_confidence_ratio_threshold"], "num")
+        self._add(v, "Stationary verified limit", "Save 100% DL tracks below this displacement as unverified",
+                  Stepper(6.0, 0.0, 5000.0, 0.5, is_float=True, decimals=1, unit="px"),
+                  ["insect_tracking", "stationary_verified_max_displacement"], "num")
         self._add(v, "Enable TRAIT scoring", "Score every saved track with TRAIT, a trajectory-shape insect classifier (informational only)",
                   ToggleSwitch(), ["insect_tracking", "trait", "enabled"], "bool")
 
         self._group(v, "Adaptive association gate")
+        self._add(v, "Missing rescue scale", "Multiplier for the relaxed second-pass association on missing tracks",
+                  Stepper(1.5, 0.1, 20.0, 0.1, is_float=True, decimals=2),
+                  ["insect_tracking", "missing_jump_scale"], "num")
         self._add(v, "Speed multiplier", "Widens the gate per px/frame of a track's recent speed",
                   Stepper(2.0, 0.0, 10.0, 0.1, is_float=True, decimals=2),
                   ["insect_tracking", "gate_speed_multiplier"], "num")
@@ -825,11 +834,14 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._refresh_flower_tags()
         self._refresh_zone()
 
-    def _collect(self):
+    def _collect(self) -> list[str]:
         cfg = self._config
+        errors = []
         for b in self._bindings:
             ctrl, path, kind, opts = b["control"], b["path"], b["kind"], b["opts"]
             try:
+                if hasattr(ctrl, "_on_edit"):
+                    ctrl._on_edit()
                 if kind == "bool":
                     set_path(cfg, path, bool(ctrl.isChecked()))
                 elif kind == "seg":
@@ -856,15 +868,18 @@ class SetupScreen(BackgroundMixin, QWidget):
                     elif not ctrl.isChecked() and has:
                         dets = [d for d in dets if d != "secondary_verification"]
                     set_path(cfg, ["insect_tracking", "detectors"], dets)
-            except Exception:
-                pass
+            except Exception as exc:
+                errors.append(f"{'.'.join(map(str, path))}: {exc}")
+        return errors
 
     def current_config(self) -> dict:
         """The config dict as Setup's widgets currently reflect it. Used
         by PolytrackApp to prefill ValidationScreen's path pickers when
         the user navigates straight to Validation without having started
         a run this session (PolytrackApp._config is still None then)."""
-        self._collect()
+        errors = self._collect()
+        if errors:
+            QMessageBox.warning(self, "Config warning", "Some fields could not be read:\n" + "\n".join(errors[:8]))
         return self._config
 
     def apply_changes(self, changes: list) -> None:
@@ -970,7 +985,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         return ok
 
     def _save_config(self, path: str | None = None) -> str | None:
-        self._collect()
+        errors = self._collect()
+        if errors:
+            QMessageBox.warning(self, "Save warning", "Some fields could not be saved:\n" + "\n".join(errors[:8]))
+            return None
         if path is None:
             path = self._config_path
         if not path:
@@ -978,15 +996,17 @@ class SetupScreen(BackgroundMixin, QWidget):
                 self, "Save config", str(Path.home()), "YAML files (*.yaml *.yml)")
             if not path:
                 return None
+        path = _normalise_yaml_save_path(path)
         try:
-            with open(path, "w", encoding="utf-8") as fh:
-                yaml.dump(self._config, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            _write_yaml_atomic(path, self._config)
         except Exception as exc:
             QMessageBox.critical(self, "Save error", str(exc))
             return None
         self._config_path = path
         self._file_lbl.setText(os.path.basename(path))
         self._refresh_validity()
+        self._valid_pill.set_tone("ok", "saved")
+        QMessageBox.information(self, "Config saved", f"Saved config to:\n{path}")
         return path
 
     def _new_template(self):
@@ -998,14 +1018,14 @@ class SetupScreen(BackgroundMixin, QWidget):
             self, "New config template", str(cfg_dir / "custom"), "YAML files (*.yaml *.yml)")
         if not dest:
             return
+        dest = _normalise_yaml_save_path(dest)
         try:
             if src and src.exists():
                 with open(src) as fh:
                     data = yaml.safe_load(fh) or {}
             else:
                 data = {"directories": {"source": "", "output": ""}}
-            with open(dest, "w", encoding="utf-8") as fh:
-                yaml.dump(data, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+            _write_yaml_atomic(dest, data)
         except Exception as exc:
             QMessageBox.critical(self, "Template error", str(exc))
             return
@@ -1015,12 +1035,14 @@ class SetupScreen(BackgroundMixin, QWidget):
         if not self._refresh_validity():
             QMessageBox.warning(self, "Invalid config", "Config is missing required sections.")
             return
-        self._collect()
+        errors = self._collect()
+        if errors:
+            QMessageBox.warning(self, "Invalid config", "Some fields could not be read:\n" + "\n".join(errors[:8]))
+            return
         # write working run config
         fd, run_path = tempfile.mkstemp(suffix=".yaml", prefix="polytrack_run_")
         os.close(fd)
-        with open(run_path, "w", encoding="utf-8") as fh:
-            yaml.dump(self._config, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        _write_yaml_atomic(run_path, self._config)
         self._on_continue(run_path, self._config, self._skip_existing.isChecked())
 
 
@@ -1029,6 +1051,37 @@ class SetupScreen(BackgroundMixin, QWidget):
 # ---------------------------------------------------------------------------
 
 VIDEO_SUFFIXES = (".avi", ".mp4", ".h264", ".MTS", ".mov")
+
+
+def _normalise_yaml_save_path(path: str) -> str:
+    target = Path(path).expanduser()
+    if target.suffix.lower() not in {".yaml", ".yml"}:
+        target = target.with_suffix(".yaml")
+    return str(target)
+
+
+def _write_yaml_atomic(path: str, data: dict) -> None:
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        suffix=target.suffix or ".yaml",
+        prefix=f".{target.stem}.",
+        dir=str(target.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(data, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 class StatCard(GlassPanel):
@@ -1542,15 +1595,27 @@ class ProcessingScreen(BackgroundMixin, QWidget):
 
     def _stop(self):
         if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
-            self._log("[WARN] Stopping…", "warn")
+            pid = int(self._process.processId())
             if self._paused:
                 try:
-                    os.kill(int(self._process.processId()), signal.SIGCONT)
+                    os.kill(pid, signal.SIGCONT)
                 except OSError:
                     pass
-            self._process.terminate()
-            if not self._process.waitForFinished(3000):
-                self._process.kill()
+                self._paused = False
+            # SIGINT (not terminate()'s SIGTERM) so main.py's KeyboardInterrupt
+            # handler runs: it saves in-progress tracks and releases the output
+            # VideoWriter before exiting. SIGTERM/SIGKILL skip that entirely and
+            # leave the output mp4 truncated/unplayable.
+            self._log("[WARN] Stopping… saving in-progress tracks and finalizing output video.", "warn")
+            try:
+                os.kill(pid, signal.SIGINT)
+            except OSError:
+                pass
+            if not self._process.waitForFinished(8000):
+                self._log("[WARN] Process did not stop gracefully; terminating.", "warn")
+                self._process.terminate()
+                if not self._process.waitForFinished(3000):
+                    self._process.kill()
 
     # ---- Polytrack_Annotator handoff ----
     # Annotator lives in a sibling repo (Polytrack_Annotator), not inside
