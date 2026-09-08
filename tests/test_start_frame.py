@@ -65,6 +65,9 @@ class _StubRecordTracks:
     def plot_track_summary(self):
         pass
 
+    def close_video_output(self):
+        pass
+
 
 @pytest.fixture
 def video_path(tmp_path):
