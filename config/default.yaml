@@ -191,7 +191,17 @@ insect_tracking:
     fgbg_detection:
       model:
         - "MOG2"                                     # "MOG2" or "FrameDifference".
-      downscale_factor: 1
+      downscale_factor: 1                  # Int, or "auto" to let Polytrack pick the largest shrink
+                                            # that still resolves min_blob_area - see the four
+                                            # downscale_* settings below (only used when this is "auto").
+      downscale_max: 3                     # Ceiling on the shrink factor "auto" may choose.
+      downscale_min_height: 360            # "auto" never shrinks the frame below this many rows.
+      downscale_area_tolerance: 1.0        # How exactly "auto" must still resolve min_blob_area,
+                                            # as a multiple of it. 1.0 = must resolve it exactly.
+      refine_candidates_full_res: True     # Re-measure every shrunk-frame detection against the full-
+                                            # resolution frame before accepting it. No effect at factor 1.
+      refine_roi_padding: 16               # Full-resolution margin (px) kept around each detection
+                                            # during that re-measurement.
       dilate_kernel_size: 4
       movement_threshold: 80               # Must stay below 127 (see detect_shadows below).
       detect_shadows: False                # MOG2 shadow detection. Only meaningful if movement_threshold

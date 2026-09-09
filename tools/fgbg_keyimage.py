@@ -33,6 +33,12 @@ import cv2
 import numpy as np
 import yaml
 
+SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from polytrack import fgbg_resolution  # noqa: E402  - see SRC_DIR insertion above
+
 
 # ----------------------------------------------------------------------------
 # Config
@@ -40,7 +46,10 @@ import yaml
 
 DEFAULTS = {
     "model": "MOG2",
-    "downscale_factor": 1,
+    "downscale_factor": 1,          # int, or "auto" - see docs/low-res-fgbg-plan.md
+    "downscale_max": 3,
+    "downscale_min_height": 360,
+    "downscale_area_tolerance": 1.0,
     "dilate_kernel_size": 4,
     "movement_threshold": 80,
     "detect_shadows": False,
@@ -79,7 +88,8 @@ def load_fgbg_settings(config_path: Path | None) -> dict:
     elif isinstance(model, str):
         settings["model"] = model
 
-    for key in ("downscale_factor", "dilate_kernel_size", "movement_threshold",
+    for key in ("downscale_factor", "downscale_max", "downscale_min_height",
+                "downscale_area_tolerance", "dilate_kernel_size", "movement_threshold",
                 "detect_shadows", "warmup_frames", "activity_ema_alpha",
                 "activity_gain", "activity_scale_cap", "wind_excess_blob_margin",
                 "wind_dispersion_grid", "wind_min_cell_fraction",
@@ -95,13 +105,16 @@ def load_fgbg_settings(config_path: Path | None) -> dict:
 # ----------------------------------------------------------------------------
 
 class FGBGStage:
-    """Foreground mask + accepted blobs for one frame, matching the tracker."""
+    """Foreground mask + accepted blobs for one frame, matching the tracker.
 
-    MAJORITY_KSIZE = 21
+    downscale_factor/dilate_kernel_size/majority-window derivation goes
+    through polytrack.fgbg_resolution - the SAME module insect_tracker.py
+    uses - rather than a second, independently-drifting reimplementation
+    of that arithmetic. See docs/low-res-fgbg-plan.md.
+    """
 
-    def __init__(self, settings: dict):
+    def __init__(self, settings: dict, resolution: tuple[int, int] | None = None):
         self.model = settings["model"]
-        self.downscale_factor = int(settings["downscale_factor"])
         self.movement_threshold = int(settings["movement_threshold"])
         self.warmup_frames = int(settings["warmup_frames"])
         self.min_blob_area = float(settings["min_blob_area"])
@@ -130,14 +143,34 @@ class FGBGStage:
         else:
             self.mog2 = None
 
-        k = int(settings["dilate_kernel_size"] / self.downscale_factor)
-        self.dilation_kernel = np.ones((k, k), dtype=np.uint8)
+        dilate_kernel_size = int(settings["dilate_kernel_size"])
+        raw_factor = settings["downscale_factor"]
+        if isinstance(raw_factor, str) and raw_factor.strip().lower() == "auto":
+            if resolution is None:
+                raise ValueError("downscale_factor: auto requires the video's resolution")
+            self.downscale_factor, calibration = fgbg_resolution.select_downscale(
+                resolution=resolution,
+                min_blob_area=self.min_blob_area,
+                dilate_kernel_size=dilate_kernel_size,
+                downscale_max=int(settings.get("downscale_max", 3)),
+                downscale_min_height=int(settings.get("downscale_min_height", 360)),
+                downscale_area_tolerance=float(settings.get("downscale_area_tolerance", 1.0)),
+                movement_threshold=self.movement_threshold,
+            )
+            print(f"downscale_factor: auto -> {self.downscale_factor} (calibration: {calibration})",
+                  file=sys.stderr)
+        else:
+            self.downscale_factor = int(raw_factor)
+
+        dilate_s, ksize_s = fgbg_resolution.derive_stage_params(self.downscale_factor, dilate_kernel_size)
+        self.dilation_kernel = np.ones((dilate_s, dilate_s), dtype=np.uint8)
+        self.majority_ksize = ksize_s
         self.fx = self.fy = 1.0 / self.downscale_factor
 
     def preprocess(self, frame: np.ndarray) -> np.ndarray:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if self.downscale_factor != 1:
-            gray = cv2.resize(gray, dsize=None, fx=self.fx, fy=self.fy)
+            gray = cv2.resize(gray, dsize=None, fx=self.fx, fy=self.fy, interpolation=cv2.INTER_AREA)
         return gray
 
     def foreground_mask(self, gray: np.ndarray) -> np.ndarray:
@@ -155,9 +188,13 @@ class FGBGStage:
         dilated = cv2.dilate(diff, kernel=self.dilation_kernel)
         _, threshed = cv2.threshold(dilated, self.movement_threshold, 255, cv2.THRESH_BINARY)
 
-        # Majority filter over a 21x21 window - bit-identical to medianBlur(21)
-        # on a binary mask, but computed with an integral image.
-        k = self.MAJORITY_KSIZE
+        # Majority filter, bit-identical to medianBlur(k) on a binary mask
+        # but computed ~3x faster with an integral image. k is 21 at
+        # downscale_factor 1, scaled down with the dilation kernel at a
+        # larger factor (fgbg_resolution.derive_stage_params) - see
+        # docs/low-res-fgbg-plan.md §1.2 for why this must shrink with the
+        # frame instead of staying fixed at 21 processing-resolution pixels.
+        k = self.majority_ksize
         dilated_mask = cv2.dilate(threshed, kernel=self.dilation_kernel)
         window_sum = cv2.boxFilter(dilated_mask, cv2.CV_32S, (k, k),
                                    normalize=False, borderType=cv2.BORDER_REPLICATE)
@@ -288,7 +325,7 @@ def process(video_path: Path, settings: dict, out_dir: Path, stride: int,
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    stage = FGBGStage(settings)
+    stage = FGBGStage(settings, resolution=(width, height))
 
     fg_counts = np.zeros((height, width), dtype=np.uint32)     # every foreground pixel
     blob_counts = np.zeros((height, width), dtype=np.uint32)   # only area-gated blobs

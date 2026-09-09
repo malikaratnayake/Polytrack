@@ -302,3 +302,51 @@ def test_essential_tier_stays_small():
     assert len(essential) <= 20, (
         f"{len(essential)} essential fields - see docs/config-ux-plan.md §2.2 "
         f"before raising this bound:\n" + "\n".join(essential))
+
+
+# ---------------------------------------------------------------------------
+# Union-typed fields (docs/low-res-fgbg-plan.md §5.1): a Field.type may be a
+# tuple of types instead of one, e.g. downscale_factor's (int, str) - a
+# manual factor OR the literal string "auto". One arm per test below.
+# ---------------------------------------------------------------------------
+
+def test_union_typed_field_accepts_each_declared_type():
+    from dataclasses import replace
+
+    from polytrack.config.loader import type_and_range_errors
+
+    union_fields = [f for f in SCHEMA if isinstance(f.type, tuple)]
+    assert union_fields, "expected at least one union-typed field (downscale_factor)"
+    for f in union_fields:
+        d = {}
+        from polytrack.validation.configpath import set_path
+        set_path(d, list(f.path), f.default)
+        assert type_and_range_errors(d) == [], f"{f.dotted}: default {f.default!r} should validate clean"
+
+
+def test_downscale_factor_accepts_a_manual_int():
+    d = {"insect_tracking": {"detector_properties": {"fgbg_detection": {"downscale_factor": 2}}}}
+    assert type_and_range_errors(d) == []
+
+
+def test_downscale_factor_accepts_auto():
+    d = {"insect_tracking": {"detector_properties": {"fgbg_detection": {"downscale_factor": "auto"}}}}
+    assert type_and_range_errors(d) == []
+
+
+def test_downscale_factor_rejects_an_unrecognised_string():
+    d = {"insect_tracking": {"detector_properties": {"fgbg_detection": {"downscale_factor": "half"}}}}
+    errors = type_and_range_errors(d)
+    assert any("downscale_factor" in e for e in errors)
+
+
+def test_downscale_factor_rejects_a_sub_1_int():
+    d = {"insect_tracking": {"detector_properties": {"fgbg_detection": {"downscale_factor": 0}}}}
+    errors = type_and_range_errors(d)
+    assert any("downscale_factor" in e for e in errors)
+
+
+def test_downscale_factor_rejects_bool():
+    d = {"insect_tracking": {"detector_properties": {"fgbg_detection": {"downscale_factor": True}}}}
+    errors = type_and_range_errors(d)
+    assert any("downscale_factor" in e for e in errors)

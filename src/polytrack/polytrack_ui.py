@@ -317,6 +317,57 @@ class RailItem(QPushButton):
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.desc)
 
 
+class AutoOrStepper(QWidget):
+    """A Stepper plus an "Auto" toggle, bound as ONE control under the
+    Setup screen's existing kind="num" binding - no new binding kind
+    needed. value()/set_value() mirror Stepper's own interface (see
+    uikit.py's Slider docstring for the established convention this
+    follows), just returning/accepting the literal string "auto" when the
+    toggle is on instead of a number.
+
+    Used for insect_tracking.detector_properties.fgbg_detection.
+    downscale_factor, which can choose its own reduction factor when set
+    to "auto" - see docs/low-res-fgbg-plan.md.
+    """
+
+    def __init__(self, stepper: Stepper, parent=None):
+        super().__init__(parent)
+        self._stepper = stepper
+        self._toggle = ToggleSwitch()
+        self._toggle.toggled.connect(self._on_toggled)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        lay.addWidget(self._stepper)
+        lay.addWidget(self._toggle)
+        auto_label = _label("Auto", size=11, tone="text_dim")
+        lay.addWidget(auto_label)
+        lay.addStretch()
+
+        self._on_toggled(self._toggle.isChecked())
+
+    def _on_toggled(self, checked: bool):
+        self._stepper.setEnabled(not checked)
+
+    # ---- Stepper-compatible interface (see class docstring) ----
+    def _on_edit(self):
+        # Flushes the Stepper's own pending text-field edit - _collect()/
+        # _read_widget_value() call this via hasattr() before reading
+        # value(), exactly as they would on a plain Stepper.
+        self._stepper._on_edit()
+
+    def value(self):
+        return "auto" if self._toggle.isChecked() else self._stepper.value()
+
+    def set_value(self, v):
+        is_auto = isinstance(v, str) and v.strip().lower() == "auto"
+        self._toggle.setChecked(is_auto)
+        if not is_auto:
+            self._stepper.set_value(v)
+        self._on_toggled(is_auto)
+
+
 class SetupScreen(BackgroundMixin, QWidget):
 
     # Emitted whenever the Source folder's video count is (re)computed -
@@ -1256,7 +1307,18 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Warmup frames",
                   Stepper(5, 0, 1000, 1, unit="frames"), fgp + ["warmup_frames"], "num")
         self._add(v, "Downscale factor",
-                  Stepper(1, 1, 32, 1), fgp + ["downscale_factor"], "num")
+                  AutoOrStepper(Stepper(1, 1, 8, 1)), fgp + ["downscale_factor"], "num")
+        self._add(v, "Downscale ceiling (Auto)",
+                  Stepper(3, 1, 8, 1), fgp + ["downscale_max"], "num")
+        self._add(v, "Minimum processing height (Auto)",
+                  Stepper(360, 1, 10000, 10, unit="px"), fgp + ["downscale_min_height"], "num")
+        self._add(v, "Detection floor tolerance (Auto)",
+                  Stepper(1.0, 1.0, 10.0, 0.1, is_float=True, decimals=2),
+                  fgp + ["downscale_area_tolerance"], "num")
+        self._add(v, "Double-check at full resolution",
+                  ToggleSwitch(), fgp + ["refine_candidates_full_res"], "bool")
+        self._add(v, "Double-check margin",
+                  Stepper(16, 0, 500, 1, unit="px"), fgp + ["refine_roi_padding"], "num")
         self._add(v, "Detect shadows",
                   ToggleSwitch(), fgp + ["detect_shadows"], "bool")
         self._add(v, "Show FGBG debug window",

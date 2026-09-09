@@ -20,6 +20,15 @@ import sys
 from polytrack.config.schema import SCHEMA, sections, fields_in, Field
 
 
+def _type_name(f: Field) -> str:
+    """Display name for f.type, whether it's declared as a single type or
+    a union of types (e.g. downscale_factor's `(int, str)` - a manual
+    factor OR the literal string "auto"; see docs/low-res-fgbg-plan.md
+    §5.1). Mirrors polytrack.config.loader's own _type_name."""
+    types = f.type if isinstance(f.type, tuple) else (f.type,)
+    return " or ".join(t.__name__ for t in types)
+
+
 def _yaml_scalar(value) -> str:
     if isinstance(value, bool):
         return "True" if value else "False"
@@ -95,7 +104,7 @@ def emit_docs() -> str:
                 tags.append("optional")
             tag_str = f" _({', '.join(tags)})_"
             lines.append(f"- **`{f.dotted}`**{tag_str} — {f.help}")
-            detail = [f"type: `{f.type.__name__}`", f"default: `{f.default!r}`"]
+            detail = [f"type: `{_type_name(f)}`", f"default: `{f.default!r}`"]
             if f.value_range:
                 detail.append(f"range: {f.value_range}")
             if f.choices:

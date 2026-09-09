@@ -235,8 +235,18 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `4`; range: (0, None))
 - **`insect_tracking.detector_properties.fgbg_detection.warmup_frames`** _(expert)_ — How many frames motion detection watches before it starts reporting anything, so that it has learned what the still background looks like.
   (type: `int`; default: `5`; range: (0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.downscale_factor`** _(expert)_ — Shrinks the frame before looking for movement, which is faster but misses small insects. 1 means no shrinking.
-  (type: `int`; default: `1`; range: (1, None))
+- **`insect_tracking.detector_properties.fgbg_detection.downscale_factor`** _(expert)_ — How much to shrink the frame before looking for movement. Higher = faster, but needs a bigger minimum blob size below to still catch anything - see the Min/max blob area setting. Set to Auto to have Polytrack work out the largest shrink that still finds something as small as your minimum blob size, recalibrated whenever your source resolution or that minimum changes. 1 means no shrinking.
+  (type: `int or str`; default: `1`; range: (1, None); choices: ['auto'])
+- **`insect_tracking.detector_properties.fgbg_detection.downscale_max`** _(expert)_ — The largest shrink factor Auto is allowed to pick. Higher = lets Auto go faster on footage that can support it; lower = keeps Auto conservative. Rarely worth raising past 3 - a bigger shrink saves little further processing time and starts missing more insects.
+  (type: `int`; default: `3`; range: (1, None))
+- **`insect_tracking.detector_properties.fgbg_detection.downscale_min_height`** _(expert)_ — Auto will never shrink the frame below this many rows, whatever shrink factor the minimum blob size would otherwise allow. Higher = keeps more detail on footage with very small insects, at some cost to speed; lower = allows a more aggressive shrink on tall source video.
+  (type: `int`; default: `360`; range: (1, None))
+- **`insect_tracking.detector_properties.fgbg_detection.downscale_area_tolerance`** _(expert)_ — How exactly Auto must still be able to see your minimum blob size after shrinking, as a multiple of it. Higher = Auto accepts some loss of detection sharpness in exchange for extra speed; 1.0 = the shrunk frame must still resolve the minimum blob size exactly.
+  (type: `float`; default: `1.0`; range: (1.0, None))
+- **`insect_tracking.detector_properties.fgbg_detection.refine_candidates_full_res`** _(expert)_ — Re-measures every shrunk-frame detection against the original full-resolution picture before accepting it. Keeps positions and sizes accurate however much the frame was shrunk; turning it off is a little faster but reintroduces the size and position blur shrinking causes. Has no effect when Downscale factor is 1.
+  (type: `bool`; default: `True`)
+- **`insect_tracking.detector_properties.fgbg_detection.refine_roi_padding`** _(expert)_ — How much full-resolution margin is kept around each detection during that double-check, in pixels. Higher = more tolerant of a detection landing slightly off during the shrunk-frame pass, at a small extra cost; lower = faster but may clip a detection whose true position sits near the edge of the margin.
+  (type: `int`; default: `16`; range: (0, None))
 - **`insect_tracking.detector_properties.fgbg_detection.detect_shadows`** _(expert)_ — Asks the background model to label shadows separately. This only has any effect when Movement threshold is 127 or above; below that, shadow pixels already count as movement either way. MOG2 only.
   (type: `bool`; default: `False`)
 - **`insect_tracking.detector_properties.fgbg_detection.show`** _(expert)_ — Opens a window showing the raw motion-detection mask. A diagnostic view for working out why wind or shadows are being picked up. Needs a display, so it will fail or hang on a computing cluster.

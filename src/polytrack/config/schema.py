@@ -156,6 +156,17 @@ FIELD_DEPS: dict[tuple, tuple[Dep, ...]] = {
     (IT, "min_blob_area"): (_FGBG_ON,),
     (IT, "max_blob_area"): (_FGBG_ON,),
 
+    # --- resolution auto-selection, only meaningful while downscale_factor
+    #     is set to "auto" (docs/low-res-fgbg-plan.md) ---
+    (*DP, "fgbg_detection", "downscale_max"): (
+        Dep((*DP, "fgbg_detection", "downscale_factor"), "eq", "auto"),),
+    (*DP, "fgbg_detection", "downscale_min_height"): (
+        Dep((*DP, "fgbg_detection", "downscale_factor"), "eq", "auto"),),
+    (*DP, "fgbg_detection", "downscale_area_tolerance"): (
+        Dep((*DP, "fgbg_detection", "downscale_factor"), "eq", "auto"),),
+    (*DP, "fgbg_detection", "refine_roi_padding"): (
+        Dep((*DP, "fgbg_detection", "refine_candidates_full_res"), "truthy"),),
+
     # --- AI-detector-only settings living in other groups ---
     (IT, "new_track_min_hits_dl"): (_DL_ON,),
     (IT, "dl_rescue_require_species_match"): (_DL_ON,),
@@ -803,11 +814,52 @@ SCHEMA: tuple[Field, ...] = (
                               "background looks like.",
           SEC_MODELS, "Motion detection", value_range=(0, None), widget="num",
           widget_opts={"unit": "frames"}, tier="expert"),
-    Field(("insect_tracking", "detector_properties", "fgbg_detection", "downscale_factor"), int,
-          1, "Downscale factor", "Shrinks the frame before looking for movement, which is "
-                                 "faster but misses small insects. 1 means no shrinking.",
-          SEC_MODELS, "Motion detection", value_range=(1, None),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "downscale_factor"),
+          (int, str), 1, "Downscale factor",
+          "How much to shrink the frame before looking for movement. Higher = faster, but "
+          "needs a bigger minimum blob size below to still catch anything - see the Min/max "
+          "blob area setting. Set to Auto to have Polytrack work out the largest shrink that "
+          "still finds something as small as your minimum blob size, recalibrated whenever "
+          "your source resolution or that minimum changes. 1 means no shrinking.",
+          SEC_MODELS, "Motion detection", value_range=(1, None), choices=("auto",),
           widget="num", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "downscale_max"), int,
+          3, "Downscale ceiling (Auto)",
+          "The largest shrink factor Auto is allowed to pick. Higher = lets Auto go faster "
+          "on footage that can support it; lower = keeps Auto conservative. Rarely worth "
+          "raising past 3 - a bigger shrink saves little further processing time and starts "
+          "missing more insects.",
+          SEC_MODELS, "Motion detection", value_range=(1, None), widget="num", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "downscale_min_height"),
+          int, 360, "Minimum processing height (Auto)",
+          "Auto will never shrink the frame below this many rows, whatever shrink factor the "
+          "minimum blob size would otherwise allow. Higher = keeps more detail on footage "
+          "with very small insects, at some cost to speed; lower = allows a more aggressive "
+          "shrink on tall source video.",
+          SEC_MODELS, "Motion detection", value_range=(1, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection",
+           "downscale_area_tolerance"), float, 1.0, "Detection floor tolerance (Auto)",
+          "How exactly Auto must still be able to see your minimum blob size after "
+          "shrinking, as a multiple of it. Higher = Auto accepts some loss of detection "
+          "sharpness in exchange for extra speed; 1.0 = the shrunk frame must still resolve "
+          "the minimum blob size exactly.",
+          SEC_MODELS, "Motion detection", value_range=(1.0, None), widget="num", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection",
+           "refine_candidates_full_res"), bool, True, "Double-check at full resolution",
+          "Re-measures every shrunk-frame detection against the original full-resolution "
+          "picture before accepting it. Keeps positions and sizes accurate however much the "
+          "frame was shrunk; turning it off is a little faster but reintroduces the size and "
+          "position blur shrinking causes. Has no effect when Downscale factor is 1.",
+          SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "refine_roi_padding"),
+          int, 16, "Double-check margin",
+          "How much full-resolution margin is kept around each detection during that "
+          "double-check, in pixels. Higher = more tolerant of a detection landing slightly "
+          "off during the shrunk-frame pass, at a small extra cost; lower = faster but may "
+          "clip a detection whose true position sits near the edge of the margin.",
+          SEC_MODELS, "Motion detection", value_range=(0, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "detect_shadows"), bool,
           False, "Detect shadows",
           "Asks the background model to label shadows separately. This only has any effect "

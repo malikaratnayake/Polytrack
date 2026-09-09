@@ -27,6 +27,7 @@ import numpy as np
 import logging
 from polytrack.detection_backends import load_detector
 from polytrack.tracking_methods import TrackingMethods
+from polytrack import fgbg_resolution
 
 LOGGER = logging.getLogger()
 
@@ -246,7 +247,7 @@ class FGBG_Detector(TrackingMethods):
                  model: list,
                  min_blob_area: int,
                  max_blob_area: int,
-                 downscale_factor: int,
+                 downscale_factor: int | str,
                  dilate_kernel_size: int,
                  movement_threshold: int,
                  warmup_frames: int,
@@ -256,13 +257,17 @@ class FGBG_Detector(TrackingMethods):
                  prediction_method:str,
                  show_fgbg_frame: bool,
                  max_fgbg_candidates: int | None = None,
-                 detect_shadows: bool = True) -> None:
+                 detect_shadows: bool = True,
+                 downscale_max: int = 3,
+                 downscale_min_height: int = 360,
+                 downscale_area_tolerance: float = 1.0,
+                 refine_candidates_full_res: bool = True,
+                 refine_roi_padding: int = 16) -> None:
 
         super().__init__(prediction_method = prediction_method)
         self.min_blob_area = min_blob_area
         self.max_blob_area = max_blob_area
         self.max_fgbg_candidates = max_fgbg_candidates
-        self.downscale_factor = downscale_factor
         self.dilate_kernel_size = dilate_kernel_size
         self.movement_threshold = movement_threshold
         self.warmup_frames = warmup_frames
@@ -280,9 +285,31 @@ class FGBG_Detector(TrackingMethods):
         if self.compressed_video:
             self.video_frame_num, self.actual_frame_num, self.full_frame_num = self.get_compression_details(self.video_filepath, self.info_filename)
 
-        downscaled_kernel_size = int(dilate_kernel_size / downscale_factor)
-        self.dilation_kernel = np.ones((downscaled_kernel_size, downscaled_kernel_size))
-        self.fx = self.fy = 1 / self.downscale_factor
+        # downscale_factor is either a manual int (>= 1) or the literal
+        # string "auto" - resolving "auto" needs the frame's own shape,
+        # which isn't known until the first real frame arrives, so
+        # resolution is deferred to _ensure_downscale_resolved() (called
+        # from preprocess_frame) rather than done here. See
+        # docs/low-res-fgbg-plan.md §3 for why this can't be a closed-form
+        # calculation and has to be a calibration instead.
+        self._downscale_resolved = False
+        self.downscale_max = downscale_max
+        self.downscale_min_height = downscale_min_height
+        self.downscale_area_tolerance = downscale_area_tolerance
+        self.refine_candidates_full_res = refine_candidates_full_res
+        self.refine_roi_padding = refine_roi_padding
+        # Previous frame's full-resolution grey image, kept only for Tier-1
+        # ROI refinement (_refine_candidates_full_res) - independent of
+        # last_full_frame above, which is the *downscaled* compressed-video
+        # reference frame the low-res stage itself diffs against.
+        self._prev_full_res_gray: np.ndarray | None = None
+
+        if isinstance(downscale_factor, int):
+            # A manual factor needs no frame shape, so resolve eagerly -
+            # this also keeps FGBG_Detector's pre-"auto" behaviour (and
+            # every existing test/config using a plain int) unchanged in
+            # shape: downscale_factor is set once, in __init__, not lazily.
+            self._resolve_downscale_factor(downscale_factor)
 
         # Scene-activity estimate: reuses the foreground mask already built
         # for blob detection (no extra frame differencing), so it's
@@ -311,15 +338,69 @@ class FGBG_Detector(TrackingMethods):
 
         return None
     
-    def preprocess_frame(self, 
+    def _resolve_downscale_factor(self, factor: int) -> None:
+        """Finish setting up everything that depends on the downscale
+        factor once it's known: the dilation kernel and majority-filter
+        window (both derived together - see fgbg_resolution.derive_
+        stage_params for why scaling the kernel alone, the old behaviour,
+        silently let the minimum detectable insect balloon) and the resize
+        ratio preprocess_frame uses."""
+        self.downscale_factor = int(factor)
+        dilate_s, ksize_s = fgbg_resolution.derive_stage_params(
+            self.downscale_factor, self.dilate_kernel_size
+        )
+        self.dilation_kernel = np.ones((dilate_s, dilate_s), dtype=np.uint8)
+        self._majority_ksize = ksize_s
+        self.fx = self.fy = 1.0 / self.downscale_factor
+        self._downscale_resolved = True
+
+    def _ensure_downscale_resolved(self, frame_shape: tuple) -> None:
+        """Runs the "auto" calibration exactly once, on the first frame -
+        deferred this late (rather than at __init__) because it needs the
+        frame's own resolution, which InsectTracker's constructor is never
+        given (see docs/low-res-fgbg-plan.md §6 phase 2 for why threading
+        video_resolution through __init__ instead was rejected). A manual
+        int factor is already resolved in __init__ and never re-enters
+        here."""
+        if self._downscale_resolved:
+            return
+
+        frame_h, frame_w = frame_shape[0], frame_shape[1]
+        chosen, table = fgbg_resolution.select_downscale(
+            resolution=(frame_w, frame_h),
+            min_blob_area=self.min_blob_area,
+            dilate_kernel_size=self.dilate_kernel_size,
+            downscale_max=self.downscale_max,
+            downscale_min_height=self.downscale_min_height,
+            downscale_area_tolerance=self.downscale_area_tolerance,
+            movement_threshold=self.movement_threshold,
+        )
+        if chosen == 1:
+            floor = next((r.get("detection_floor_area") for r in table
+                          if r["downscale_factor"] == 1), None)
+            LOGGER.info(
+                f"downscale_factor: auto -> 1 (min_blob_area={self.min_blob_area} "
+                f"is below or too close to the full-resolution detection floor "
+                f"({floor}); raise it to enable downscaling)"
+            )
+        else:
+            LOGGER.info(f"downscale_factor: auto -> {chosen} (calibration: {table})")
+        self._resolve_downscale_factor(chosen)
+
+    def preprocess_frame(self,
                          frame: np.ndarray,
                          nframe: int) -> np.ndarray:
 
+        self._ensure_downscale_resolved(frame.shape)
+
+        gray_full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
         if self.downscale_factor == 1:
-            downscaled_frame = cv2.cvtColor(frame,  cv2.COLOR_BGR2GRAY)
+            downscaled_frame = gray_full
         else:
-            downscaled_frame = cv2.resize(cv2.cvtColor(frame,  cv2.COLOR_BGR2GRAY), dsize=None, fx=self.fx, fy=self.fy)
-            
+            downscaled_frame = cv2.resize(gray_full, dsize=None, fx=self.fx, fy=self.fy,
+                                           interpolation=cv2.INTER_AREA)
+
         if self.compressed_video:
             if nframe in self.full_frame_num:
                 self.last_full_frame = downscaled_frame
@@ -330,8 +411,17 @@ class FGBG_Detector(TrackingMethods):
         else:
             preprocessed_frame = downscaled_frame
 
+        # Stashed purely for Tier-1 ROI refinement (_refine_candidates_
+        # full_res) - independent of last_full_frame above, which is the
+        # *downscaled* compressed-video reference frame the low-res stage
+        # itself diffs against. Simplification: refinement always diffs
+        # against the immediately-preceding processed frame's full-res
+        # grey, even across a compressed-video gap; that only costs a
+        # little refinement precision right at a gap seam, not recall.
+        self._this_frame_full_res_gray = gray_full
+
         return preprocessed_frame
-    
+
     def detect_foreground_blobs(self,
                                 frame: np.ndarray) -> np.ndarray:
 
@@ -353,12 +443,17 @@ class FGBG_Detector(TrackingMethods):
         # Cut off pixels that did not have "enough" movement. This is now a 2D array of just 1s and 0s
         _, threshed_diff = cv2.threshold(src=dilated_frame, thresh=self.movement_threshold, maxval=255, type=cv2.THRESH_BINARY)
 
-        # Majority filter over a 21x21 window, bit-identical to the previous
-        # cv2.medianBlur(mask, 21): threshed_diff is strictly {0, 255}, and the
-        # median of a binary window is just its majority vote, which an
-        # integral-image box sum computes ~3x faster. medianBlur(21) at full
-        # resolution was ~78% of the per-frame FGBG cost (~14 ms/frame @1080p).
-        ksize = 21
+        # Majority filter over a ksize x ksize window, bit-identical to
+        # cv2.medianBlur(mask, ksize): threshed_diff is strictly {0, 255},
+        # and the median of a binary window is just its majority vote,
+        # which an integral-image box sum computes ~3x faster. At
+        # downscale_factor 1, ksize is 21 (medianBlur(21) at full
+        # resolution was ~78% of the per-frame FGBG cost, ~14 ms/frame
+        # @1080p); at a larger factor it is derive_stage_params's own
+        # scaled-down window - see that function for why this MUST shrink
+        # with the frame instead of staying fixed at 21 processing-
+        # resolution pixels (docs/low-res-fgbg-plan.md §1.2).
+        ksize = self._majority_ksize
         dilated_mask = cv2.dilate(threshed_diff, kernel=self.dilation_kernel)
         window_sum = cv2.boxFilter(dilated_mask, cv2.CV_32S, (ksize, ksize), normalize=False, borderType=cv2.BORDER_REPLICATE)
         frame_mask = cv2.compare(window_sum, (ksize * ksize // 2 + 1) * 255, cv2.CMP_GE)
@@ -518,6 +613,84 @@ class FGBG_Detector(TrackingMethods):
 
         return working
 
+    def _refine_candidates_full_res(self, detections: np.ndarray) -> np.ndarray:
+        """
+        Tier-1 full-resolution refinement (docs/low-res-fgbg-plan.md §2.2):
+        re-measures each coarse, low-resolution candidate against the two
+        most recent FULL-resolution grey frames, inside a small ROI padded
+        around the coarse detection's own full-res box. This restores the
+        size/position precision the low-res stage's coarser majority
+        filter loses, and re-applies the real min/max_blob_area gate to
+        the refined (accurate) area - a candidate that only cleared the
+        coarse gate because that gate was coarse gets dropped here, which
+        is what makes the gate scale-invariant regardless of
+        downscale_factor.
+
+        No-op (returns detections unchanged) at downscale_factor 1 - there
+        is no precision loss to correct for - and on the very first frame,
+        when there is no previous full-res frame yet to diff against.
+        """
+        if (not self.refine_candidates_full_res or self.downscale_factor == 1
+                or len(detections) == 0 or self._prev_full_res_gray is None):
+            return detections
+
+        gray_full = self._this_frame_full_res_gray
+        prev_full = self._prev_full_res_gray
+        height, width = gray_full.shape[:2]
+
+        full_kernel = getattr(self, "_full_res_dilation_kernel", None)
+        if full_kernel is None or full_kernel.shape[0] != self.dilate_kernel_size:
+            full_kernel = np.ones((max(1, self.dilate_kernel_size),) * 2, dtype=np.uint8)
+            self._full_res_dilation_kernel = full_kernel
+        ksize = fgbg_resolution.BASE_MAJORITY_KSIZE
+
+        scaled_min_area = self.min_blob_area * self.activity_scale
+        refined_rows = []
+
+        for cx, cy, _area, species, confidence, box_w, box_h in detections:
+            pad = self.refine_roi_padding
+            x0 = int(max(0, cx - box_w / 2 - pad))
+            x1 = int(min(width, cx + box_w / 2 + pad))
+            y0 = int(max(0, cy - box_h / 2 - pad))
+            y1 = int(min(height, cy + box_h / 2 + pad))
+            if x1 <= x0 or y1 <= y0:
+                continue
+
+            diff = cv2.absdiff(gray_full[y0:y1, x0:x1], prev_full[y0:y1, x0:x1])
+            dilated = cv2.dilate(diff, kernel=full_kernel)
+            _, threshed = cv2.threshold(dilated, self.movement_threshold, 255, cv2.THRESH_BINARY)
+            dilated2 = cv2.dilate(threshed, kernel=full_kernel)
+            window_sum = cv2.boxFilter(dilated2, cv2.CV_32S, (ksize, ksize),
+                                        normalize=False, borderType=cv2.BORDER_REPLICATE)
+            roi_mask = cv2.compare(window_sum, (ksize * ksize // 2 + 1) * 255, cv2.CMP_GE)
+
+            contours, _ = cv2.findContours(roi_mask, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+            if not contours:
+                continue  # doesn't survive the full-res double-check - drop it
+
+            # Ghosting guard: prev-frame differencing can produce a blob at
+            # both the old and new position - keep only the contour
+            # nearest the coarse candidate's own (already full-res) centroid.
+            best = None
+            best_dist = None
+            for c in contours:
+                (rcx, rcy), (rw, rh), _ = cv2.minAreaRect(c)
+                full_cx, full_cy = rcx + x0, rcy + y0
+                dist = (full_cx - cx) ** 2 + (full_cy - cy) ** 2
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best = (full_cx, full_cy, rw * rh, rw, rh)
+            full_cx, full_cy, refined_area, rw, rh = best
+
+            if not (scaled_min_area < refined_area < self.max_blob_area):
+                continue
+
+            refined_rows.append((full_cx, full_cy, refined_area, species, confidence, rw, rh))
+
+        if not refined_rows:
+            return np.zeros((0, detections.shape[1]))
+        return np.array(refined_rows, dtype=float)
+
     def run_fgbg_detector(self,
                         frame: np.ndarray,
                         nframe) -> np.ndarray:
@@ -530,6 +703,8 @@ class FGBG_Detector(TrackingMethods):
         contours, _ = cv2.findContours(foreground_blobs, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
 
         detections = self.process_foreground_blobs(contours)
+        detections = self._refine_candidates_full_res(detections)
+        self._prev_full_res_gray = self._this_frame_full_res_gray
 
         if self.max_fgbg_candidates is not None and self.max_fgbg_candidates > 0:
             if len(detections) > self.max_fgbg_candidates:
@@ -605,7 +780,12 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                     prediction_method = config.prediction_method,
                                     show_fgbg_frame = config.detector_properties.fgbg_detection.show,
                                     max_fgbg_candidates = getattr(config.detector_properties.fgbg_detection, "max_fgbg_candidates", None),
-                                    detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True))
+                                    detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True),
+                                    downscale_max = getattr(config.detector_properties.fgbg_detection, "downscale_max", 3),
+                                    downscale_min_height = getattr(config.detector_properties.fgbg_detection, "downscale_min_height", 360),
+                                    downscale_area_tolerance = getattr(config.detector_properties.fgbg_detection, "downscale_area_tolerance", 1.0),
+                                    refine_candidates_full_res = getattr(config.detector_properties.fgbg_detection, "refine_candidates_full_res", True),
+                                    refine_roi_padding = getattr(config.detector_properties.fgbg_detection, "refine_roi_padding", 16))
             wind_props = config.detector_properties.fgbg_detection
             self.activity_ema_alpha = getattr(wind_props, "activity_ema_alpha", self.activity_ema_alpha)
             self.activity_gain = getattr(wind_props, "activity_gain", self.activity_gain)

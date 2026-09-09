@@ -73,6 +73,33 @@ def unknown_keys(config_dict: dict) -> list[str]:
     return found
 
 
+def _field_types(f: Field) -> tuple[type, ...]:
+    """f.type as a tuple, whether it was declared as one type (the common
+    case) or a union of types (e.g. downscale_factor's `(int, str)` -
+    accepts a manual factor OR the literal string "auto"; see
+    docs/low-res-fgbg-plan.md §5.1)."""
+    return f.type if isinstance(f.type, tuple) else (f.type,)
+
+
+def _type_name(f: Field) -> str:
+    return " or ".join(t.__name__ for t in _field_types(f))
+
+
+def _type_matches(f: Field, value: Any) -> bool:
+    types = _field_types(f)
+
+    if isinstance(value, bool):
+        # bool is a subclass of int -- only accept it where the field is
+        # literally declared bool, never as a stand-in for int/float.
+        return bool in types
+
+    if isinstance(value, types):
+        return True
+
+    # A plain int (e.g. `1` not `1.0`) is fine for a float-only field.
+    return float in types and int not in types and isinstance(value, int)
+
+
 def _check_field(f: Field, value: Any) -> list[str]:
     errors: list[str] = []
     if value is None:
@@ -86,16 +113,14 @@ def _check_field(f: Field, value: Any) -> list[str]:
         # a value the code never treats as invalid.
         return errors
 
-    type_ok = isinstance(value, f.type)
-    if f.type in (int, float) and isinstance(value, bool):
-        type_ok = False  # bool is a subclass of int -- don't let it pass as one
-    if f.type is float and isinstance(value, int) and not isinstance(value, bool):
-        type_ok = True  # a plain int (e.g. `1` not `1.0`) is fine for a float field
-    if not type_ok:
-        errors.append(f"{f.dotted}: expected {f.type.__name__}, got {type(value).__name__} ({value!r})")
+    if not _type_matches(f, value):
+        errors.append(f"{f.dotted}: expected {_type_name(f)}, got {type(value).__name__} ({value!r})")
         return errors
 
-    if f.value_range is not None and f.type in (int, float):
+    # Range applies to whichever numeric value was actually given - for a
+    # union-typed field like downscale_factor (int | "auto"), this is
+    # exactly the arm the value took, not every arm the field declares.
+    if f.value_range is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
         lo, hi = f.value_range
         if lo is not None and value < lo:
             errors.append(f"{f.dotted}: {value} is below minimum {lo}")
@@ -107,8 +132,14 @@ def _check_field(f: Field, value: Any) -> list[str]:
             bad = [v for v in value if v not in f.choices]
             if bad:
                 errors.append(f"{f.dotted}: {bad} not in allowed values {f.choices}")
-        elif value not in f.choices:
-            errors.append(f"{f.dotted}: {value!r} not in allowed values {f.choices}")
+        elif isinstance(value, str):
+            # For a union-typed field, `choices` constrains only the
+            # string arm (e.g. downscale_factor's "auto") - a numeric
+            # value is validated by value_range above instead, not by
+            # membership in a tuple of string choices it was never meant
+            # to belong to.
+            if value not in f.choices:
+                errors.append(f"{f.dotted}: {value!r} not in allowed values {f.choices}")
 
     return errors
 
