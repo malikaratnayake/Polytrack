@@ -759,17 +759,83 @@ def _eyebrow(text: str) -> QLabel:
 # Form row helper
 # ---------------------------------------------------------------------------
 
+# Sentence-enders that do NOT end a description sentence: abbreviations and
+# decimals ("e.g. a moth", "0.5 rejects...") would otherwise be truncated
+# mid-thought by a naive split on ". ".
+_ABBREVIATIONS = (" e.g.", " i.e.", " etc.", " vs.", " approx.", " cf.")
+
+
+def _first_sentence(text: str) -> str:
+    """The leading sentence of a description, for the inline subtitle."""
+    if not text:
+        return text
+    for i in range(len(text) - 1):
+        if text[i] not in ".?!" or text[i + 1] != " ":
+            continue
+        head = text[:i + 1]
+        if any(head.endswith(a.strip()) for a in _ABBREVIATIONS):
+            continue
+        if text[i] == "." and i and text[i - 1].isdigit():
+            continue          # a decimal such as "0.5 rejects anything..."
+        return head
+    return text
+
+
+def _info_marker(tooltip: str) -> QLabel:
+    """The "i" shown after a field name whose description is truncated.
+
+    Carries the full text as its own tooltip as well as the row's, so
+    hovering the marker itself - the thing that looks hoverable - works,
+    not just hovering somewhere in the row."""
+    lbl = QLabel("i")
+    lbl.setFont(_ui(9, bold=True))
+    lbl.setFixedSize(14, 14)
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lbl.setToolTip(tooltip)
+    lbl.setCursor(Qt.CursorShape.WhatsThisCursor)
+    register_style(lbl, lambda w: w.setStyleSheet(
+        f"color:{PAL['text_dim'].name()};"
+        f"border:1px solid {rgba(PAL['border'])};"
+        "border-radius:7px; background:transparent;"))
+    return lbl
+
+
 def form_row(title: str, desc: str, control: QWidget) -> QWidget:
     row = QWidget()
     h = QHBoxLayout(row)
     h.setContentsMargins(0, 8, 0, 8)
     h.setSpacing(16)
+    # The description label is kept on the row so a caller can swap it for
+    # an explanation of why the row is greyed out and restore it again -
+    # see SetupScreen._set_row_reason (docs/config-ux-plan.md §4.3), which
+    # needs the original text back once the condition clears.
+    #
+    # Descriptions are now up to three sentences (what it does / what
+    # moving it does / when to touch it), which is too tall to show in
+    # full on every one of ~140 rows. Only the first sentence is shown
+    # inline; the whole thing is on the tooltip, flagged by a small "i"
+    # directly after the field name so it reads as belonging to that name
+    # rather than floating at the far right of the row.
+    row.desc_label = None
+    row.desc_text = desc
+    row.desc_short = _first_sentence(desc)
+
     left = QVBoxLayout(); left.setSpacing(2)
-    left.addWidget(_label(title, size=12, bold=True))
+    title_row = QHBoxLayout(); title_row.setSpacing(5)
+    title_row.addWidget(_label(title, size=12, bold=True))
+    if desc and row.desc_short != desc:
+        info = _info_marker(desc)
+        title_row.addWidget(info)
+        row.info_marker = info
+        row.setToolTip(desc)
+    title_row.addStretch()
+    left.addLayout(title_row)
+
     if desc:
-        d = _label(desc, size=10, tone="text_dim")
+        d = _label(row.desc_short, size=10, tone="text_dim")
         d.setWordWrap(True)
         left.addWidget(d)
+        row.desc_label = d
     h.addLayout(left, 1)
     control.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
     h.addWidget(control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -801,10 +867,18 @@ class PathPicker(QWidget):
         else:
             d, _ = QFileDialog.getOpenFileName(self, "Select file", start, self._filter)
         if d:
-            self.edit.setText(d)
+            self.setText(d)
 
     def text(self) -> str:
         return self.edit.text()
 
     def setText(self, t):  # noqa: N802
-        self.edit.setText(str(t) if t else "")
+        text = str(t) if t else ""
+        self.edit.setText(text)
+        # A long absolute path overflows this fixed-width field either
+        # way; showing the start rather than the tail is what actually
+        # differentiates two sibling paths that share a long common
+        # suffix (e.g. a source and output folder both ending in the
+        # same "Sample_Videos/" leaf) - the tooltip gives the rest.
+        self.edit.setToolTip(text)
+        self.edit.setCursorPosition(0)

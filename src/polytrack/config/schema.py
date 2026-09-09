@@ -48,6 +48,193 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class Dep:
+    """One condition under which a field (or group) is shown or usable.
+
+    Semantics: a field is visible/enabled iff EVERY Dep attached to it
+    evaluates True. `mode` picks what failing means:
+
+      "hide"    - the row disappears. For a setting that is meaningless
+                  when its parent feature is off (all 25 flower fields
+                  when flower tracking is off).
+      "disable" - the row stays, greyed, with `reason` shown in place of
+                  its help. For a setting that is legal and settable but
+                  silently ignored by the code that reads it (use_fp16 on
+                  a non-CUDA device, detection_backends.py:288). Hiding
+                  those would be worse than explaining them: the user has
+                  set a value and deserves to know it is doing nothing.
+
+    A row is never hidden by a Dep that names its own path, so a switch
+    can live in the group it controls (wind_yolo_only sits inside "Windy
+    footage - strict mode", use_include_zone inside its own zone group).
+
+    ops:
+      truthy/falsy         - `path`'s current value is/isn't set
+      eq/ne                - equals / does not equal `value`
+      contains/not_contains- `path` is a list and does/doesn't hold `value`
+      any_truthy           - `path` is a TUPLE of paths, at least one set
+      gte                  - `path`'s value is >= `value`. Note every op
+                             states when the field IS shown/usable, so
+                             "no effect below 127" is written gte 127.
+      arch_is              - `path` is an architecture field; resolve it
+                             ("auto" means infer from the sibling model
+                             file's extension) and compare with `value`
+    """
+
+    path: tuple
+    op: str
+    value: Any = None
+    mode: str = "hide"
+    reason: str = ""
+
+
+# Group-level dependencies, keyed by the Setup-screen heading exactly as
+# GROUP_NOTES is. Declaring "flower tracking is off" once here beats
+# repeating it on all 25 flower fields.
+IT = "insect_tracking"
+DP = (IT, "detector_properties")
+FT = "flower_tracking"
+
+_DETECTORS = (IT, "detectors")
+_FGBG_ON = Dep(_DETECTORS, "contains", "fgbg_detection")
+_DL_ON = Dep(_DETECTORS, "contains", "dl_detection")
+_FLOWERS_ON = Dep((FT, "track"), "truthy")
+_STITCH_ON = Dep(("stitching", "enabled"), "truthy")
+
+GROUP_DEPS: dict[str, tuple[Dep, ...]] = {
+    # Motion detection and everything built on top of it.
+    "Motion detection": (_FGBG_ON,),
+    "Windy footage - automatic handling": (_FGBG_ON,),
+    "Windy footage - strict mode": (
+        _FGBG_ON,
+        Dep((*DP, "fgbg_detection", "wind_yolo_only"), "truthy"),
+    ),
+    # The AI detector and the optional second opinion.
+    "Primary detector": (_DL_ON,),
+    "Secondary verification": (Dep(_DETECTORS, "contains", "secondary_verification"),),
+    # Motion prediction internals are inert under ConstantVelocity.
+    "Kalman filter": (Dep((IT, "prediction_method"), "ne", "ConstantVelocity"),),
+    # Zone boxes follow their own switch.
+    "Spatial filtering - include zone": (
+        Dep((IT, "spatial_filtering", "use_include_zone"), "truthy"),),
+    "Spatial filtering - exclude zone": (
+        Dep((IT, "spatial_filtering", "use_exclude_zone"), "truthy"),),
+    # The whole flower half of the pipeline.
+    "Tracking": (_FLOWERS_ON,),
+    "Position smoothing": (_FLOWERS_ON,),
+    "Visit detection": (_FLOWERS_ON,),
+    # Shading only exists to be drawn, so it also needs a video to draw on.
+    "Shading": (
+        _FLOWERS_ON,
+        Dep((("output", "save"), ("output", "show")), "any_truthy"),
+    ),
+    # The offline stitching pass.
+    "General": (_STITCH_ON,),
+    "Adaptive gate": (_STITCH_ON,),
+    "Plausibility ranking": (_STITCH_ON,),
+}
+
+
+# Per-field dependencies for rules that do not cover a whole group.
+# Keyed by field path; merged with the field's group rules by the UI.
+FIELD_DEPS: dict[tuple, tuple[Dep, ...]] = {
+    ("source", "compression_info"): (Dep(("source", "compressed_video"), "truthy"),),
+    ("output", "compressed_time_as_filename"): (
+        Dep(("source", "compressed_video"), "truthy"),),
+    (IT, "edge_analysis", "compressed_video_time_jump"): (
+        Dep(("source", "compressed_video"), "truthy"),),
+
+    # --- output video settings need an output video ---
+    ("output", "resolution", 0): (Dep((("output", "save"), ("output", "show")), "any_truthy"),),
+    ("output", "resolution", 1): (Dep((("output", "save"), ("output", "show")), "any_truthy"),),
+    ("output", "codec"): (Dep((("output", "save"), ("output", "show")), "any_truthy"),),
+
+    # --- motion-detection-only settings living in other groups ---
+    (IT, "jump_distance", 1): (_FGBG_ON,),
+    (IT, "new_track_min_hits_fgbg"): (_FGBG_ON,),
+    (IT, "allow_fgbg_new_tracks"): (_FGBG_ON,),
+    (IT, "min_blob_area"): (_FGBG_ON,),
+    (IT, "max_blob_area"): (_FGBG_ON,),
+
+    # --- AI-detector-only settings living in other groups ---
+    (IT, "new_track_min_hits_dl"): (_DL_ON,),
+    (IT, "dl_rescue_require_species_match"): (_DL_ON,),
+    (IT, "verified_confidence_ratio_threshold"): (_DL_ON,),
+
+    # --- TRAIT scoring ---
+    (IT, "trait", "threshold"): (Dep((IT, "trait", "enabled"), "truthy"),),
+    (IT, "trait", "model_path"): (Dep((IT, "trait", "enabled"), "truthy"),),
+
+    # --- static-blob cleaning ---
+    (*DP, "fgbg_detection", "clean_distance_thresh"): (
+        Dep((*DP, "fgbg_detection", "clean_detections"), "truthy"),),
+    (*DP, "fgbg_detection", "clean_area_ratio_thresh"): (
+        Dep((*DP, "fgbg_detection", "clean_detections"), "truthy"),),
+
+    # --- flower positions: model vs hand-marked annotations ---
+    (FT, "annotation_directory"): (Dep((FT, "position_source"), "eq", "annotation"),),
+    (FT, "detection_interval"): (Dep((FT, "position_source"), "eq", "detection"),),
+    **{(FT, "detector_properties", *rest): (
+           Dep((FT, "position_source"), "eq", "detection"),)
+       for rest in (("model",), ("architecture",), ("rfdetr_variant",),
+                    ("class_id_offset",), ("detection_confidence",),
+                    ("image_size", 0), ("image_size", 1), ("use_fp16",),
+                    ("iou_threshold",), ("optimize_for_inference",))},
+
+    # --- legal but silently ignored: greyed with a reason, never hidden ---
+    (*DP, "dl_detection", "use_fp16"): (
+        Dep(("source", "device"), "ne", "cpu", mode="disable",
+            reason="Half precision needs an NVIDIA (CUDA) graphics card - it is "
+                   "ignored on this device."),
+        Dep(("source", "device"), "ne", "mps", mode="disable",
+            reason="Half precision needs an NVIDIA (CUDA) graphics card - it is "
+                   "ignored on this device."),
+    ),
+    (FT, "detector_properties", "use_fp16"): (
+        Dep((FT, "position_source"), "eq", "detection"),
+        Dep(("source", "device"), "ne", "cpu", mode="disable",
+            reason="Half precision needs an NVIDIA (CUDA) graphics card - it is "
+                   "ignored on this device."),
+        Dep(("source", "device"), "ne", "mps", mode="disable",
+            reason="Half precision needs an NVIDIA (CUDA) graphics card - it is "
+                   "ignored on this device."),
+    ),
+    (*DP, "dl_detection", "rfdetr_variant"): (
+        Dep((*DP, "dl_detection", "architecture"), "arch_is", "rfdetr", mode="disable",
+            reason="Only applies to RF-DETR models; this one is a YOLO model."),),
+    (*DP, "secondary_verification", "rfdetr_variant"): (
+        Dep((*DP, "secondary_verification", "architecture"), "arch_is", "rfdetr",
+            mode="disable",
+            reason="Only applies to RF-DETR models; this one is a YOLO model."),),
+    (*DP, "dl_detection", "optimize_for_inference"): (
+        Dep((*DP, "dl_detection", "architecture"), "arch_is", "rfdetr", mode="disable",
+            reason="Only applies to RF-DETR models; this one is a YOLO model."),),
+    (*DP, "dl_detection", "iou_threshold"): (
+        Dep((*DP, "dl_detection", "architecture"), "arch_is", "yolo", mode="disable",
+            reason="Only applies to YOLO models - RF-DETR removes its own duplicate "
+                   "boxes and ignores this."),),
+    (FT, "detector_properties", "iou_threshold"): (
+        Dep((FT, "position_source"), "eq", "detection"),
+        Dep((FT, "detector_properties", "architecture"), "arch_is", "yolo", mode="disable",
+            reason="Only applies to YOLO models - RF-DETR removes its own duplicate "
+                   "boxes and ignores this."),),
+    (*DP, "fgbg_detection", "detect_shadows"): (
+        Dep((*DP, "fgbg_detection", "model"), "eq", "MOG2", mode="disable",
+            reason="Only the MOG2 background model can label shadows."),
+        Dep((*DP, "fgbg_detection", "movement_threshold"), "gte", 127, mode="disable",
+            reason="No effect below a Movement threshold of 127 - shadow pixels "
+                   "already count as movement either way."),
+    ),
+}
+
+
+TIER_ESSENTIAL = "essential"
+TIER_TUNING = "tuning"
+TIER_EXPERT = "expert"
+TIERS = (TIER_ESSENTIAL, TIER_TUNING, TIER_EXPERT)
+
+
+@dataclass(frozen=True)
 class Field:
     """One config key.
 
@@ -65,8 +252,20 @@ class Field:
         never write it unless the user changed it. default.yaml renders
         it as a commented-out example line, matching the pre-existing
         kalman_*/new_track_pending_match_distance convention.
-    advanced: hint for the UI - render behind an "Advanced" disclosure
-        rather than in the main flow of its group.
+    tier: how much of the UI's attention this field deserves - see
+        docs/config-ux-plan.md §2. One of:
+          "essential" - a run cannot produce correct results until this is
+            set; it has no usable default (every REPLACE_WITH_... path
+            lives here) or it selects what is being tracked. Always shown.
+          "tuning" - has a sane default, but is what you legitimately
+            change after looking at your first run's output. Shown behind
+            a per-section disclosure that starts open. This is the
+            default, so a Field with no explicit tier is a tuning field.
+          "expert" - algorithm internals with tuned defaults; changing one
+            without ground truth usually makes things worse. Shown only
+            when the rail's "Show advanced fields" toggle is on.
+        `advanced` remains available as a derived property (tier ==
+        "expert") so existing callers and tests keep working.
     value_range: inclusive (lo, hi) for numeric validation, or None.
     choices: allowed literal values for validation (segmented/enum-style
         fields), or None if unconstrained.
@@ -84,7 +283,7 @@ class Field:
     section: str
     group: str = ""
     optional: bool = False
-    advanced: bool = False
+    tier: str = "tuning"
     value_range: tuple[float, float] | None = None
     choices: tuple[Any, ...] | None = None
     widget: str = "num"
@@ -93,6 +292,14 @@ class Field:
     @property
     def dotted(self) -> str:
         return ".".join(str(p) for p in self.path)
+
+    @property
+    def advanced(self) -> bool:
+        """Back-compat alias: "advanced" was this schema's original
+        two-state flag before the three-tier split (docs/config-ux-plan.md
+        §2.1). The Setup screen's global "Show advanced fields" toggle and
+        generate.py's [advanced] marker still mean exactly "expert"."""
+        return self.tier == TIER_EXPERT
 
 
 # ---------------------------------------------------------------------------
@@ -110,541 +317,723 @@ SCHEMA: tuple[Field, ...] = (
 
     # =========================================================== Input & Output
     Field(("directories", "source"), str, "REPLACE_WITH_INPUT_VIDEO_OR_DIRECTORY",
-          "Source folder", "Path to a video file, or a directory of videos.",
-          SEC_IO, "Folders", widget="path", widget_opts={"kind": "dir"}),
+          "Source folder", "The video file, or the folder of video files, you want to "
+                           "process.",
+          SEC_IO, "Folders", widget="path", widget_opts={"kind": "dir"}, tier="essential"),
     Field(("directories", "output"), str, "REPLACE_WITH_OUTPUT_DIRECTORY",
-          "Output folder", "Path to write processed output.",
-          SEC_IO, "Folders", widget="path", widget_opts={"kind": "dir"}),
+          "Output folder", "Where Polytrack writes everything it produces: the annotated "
+                           "video, the track spreadsheets, and the insect snapshots.",
+          SEC_IO, "Folders", widget="path", widget_opts={"kind": "dir"}, tier="essential"),
 
     Field(("source", "compressed_video"), bool, False,
-          "Compressed video", "Indicates if the input video is compressed (see EcoMotionZip).",
+          "Compressed video", "Turn on if your videos came out of EcoMotionZip, which drops "
+                              "still frames and records what it removed in a separate CSV. "
+                              "Polytrack needs to know so it can map results back to real "
+                              "recording times. Leave off for ordinary video.",
           SEC_IO, "Source", widget="bool"),
     Field(("source", "compression_info"), str, "", "Compression info CSV",
-          "Filepath to the compression sidecar CSV, if compressed_video is True.",
-          SEC_IO, "Source", advanced=True, widget="path", widget_opts={"kind": "file"}),
+          "The CSV that came with your compressed video. Required whenever Compressed video "
+          "is on - without it, the times in your results will be wrong.",
+          SEC_IO, "Source", widget="path", widget_opts={"kind": "file"}),
     Field(("source", "skip_frames"), bool, False,
-          "Skip frames", "Skip and only process odd frames (deinterlaced videos).",
+          "Skip frames", "Processes only every other frame. Halves processing time and is "
+                         "the right choice for interlaced footage, but fast insects travel "
+                         "twice as far between the frames Polytrack sees.",
           SEC_IO, "Source", widget="bool"),
     Field(("source", "start_frame"), int, 0,
           "Start frame",
-          "Start processing from this frame number (1-indexed). 0 or 1 = from the beginning.",
+          "Begin at this frame instead of at the start of the video, counting from 1. Use "
+          "it to skip a setup period at the beginning of a recording. 0 and 1 both mean "
+          "“from the beginning”.",
           SEC_IO, "Source", value_range=(0, None), widget="num", widget_opts={"unit": "frames"}),
     Field(("source", "device"), str, "auto",
-          "Compute device", '"auto" or explicit device string (e.g., "cuda:0", "cpu").',
-          SEC_IO, "Source", choices=("auto", "cpu", "cuda:0", "mps"), widget="seg"),
+          "Compute device", "Which processor runs the AI detector. “auto” uses a graphics "
+                            "card if one is available and falls back to the CPU otherwise. "
+                            "A CPU run is typically tens of times slower, so set this "
+                            "deliberately if you have a GPU.",
+          SEC_IO, "Source", choices=("auto", "cpu", "cuda:0", "mps"), widget="seg", tier="essential"),
 
     Field(("output", "resolution", 0), int, 1920, "Resolution width",
-          "Width of the output video in pixels.", SEC_IO, "Output video",
+          "Width of the annotated output video, in pixels.", SEC_IO, "Output video",
           value_range=(16, None), widget="num_index", widget_opts={"unit": "px"}),
     Field(("output", "resolution", 1), int, 1080, "Resolution height",
-          "Height of the output video in pixels.", SEC_IO, "Output video",
+          "Height of the annotated output video, in pixels.", SEC_IO, "Output video",
           value_range=(16, None), widget="num_index", widget_opts={"unit": "px"}),
-    Field(("output", "codec"), str, "mp4v", "Codec", "Codec used for the output video.",
-          SEC_IO, "Output video", choices=("mp4v", "avc1", "XVID", "MJPG"), widget="seg"),
+    Field(("output", "codec"), str, "mp4v", "Codec", "The video format the annotated output "
+                                                     "is written in. “mp4v” plays almost "
+                                                     "everywhere; change this only if your "
+                                                     "video player refuses the output.",
+          SEC_IO, "Output video", choices=("mp4v", "avc1", "XVID", "MJPG"), widget="seg", tier="expert"),
     Field(("output", "save"), bool, True, "Save output video",
-          "Save the annotated video output to a file.", SEC_IO, "Output video", widget="bool"),
+          "Writes the annotated video, with tracks drawn on it, to the output folder. The "
+          "track spreadsheets are written either way, so turn this off to save a lot of "
+          "disk space if you only need the numbers.", SEC_IO, "Output video", widget="bool", tier="essential"),
     Field(("output", "show"), bool, False, "Show preview",
-          "Display the video output during processing.", SEC_IO, "Output video", widget="bool"),
+          "Opens a window showing each frame as it is processed. Useful for checking a "
+          "setup on your own machine. It needs a display, so it will fail or hang on a "
+          "computing cluster, and it cannot be used with more than one parallel worker.", SEC_IO, "Output video", widget="bool"),
     Field(("output", "save_insect_snapshots"), bool, True, "Save insect snapshots",
-          "Save per-insect snapshot images for manual verification.",
+          "Saves a small cut-out image of every insect so you can check by eye what was "
+          "detected. Costs disk space, but it is the fastest way to spot a model that is "
+          "mis-detecting.",
           SEC_IO, "Output video", widget="bool"),
     Field(("output", "log_level"), str, "INFO", "Log level",
-          "Console/file logging level (DEBUG, INFO, WARNING, ERROR).",
-          SEC_IO, "Output video", choices=("DEBUG", "INFO", "WARNING", "ERROR"), widget="seg"),
+          "How much detail Polytrack writes to its log. INFO suits normal use; DEBUG is "
+          "very verbose and mainly useful when reporting a problem.",
+          SEC_IO, "Output video", choices=("DEBUG", "INFO", "WARNING", "ERROR"), widget="seg", tier="expert"),
     Field(("output", "compressed_time_as_filename"), bool, False,
           "Compressed time as filename",
-          "Use compressed-video time as filenames for insect detections.",
-          SEC_IO, "Output video", advanced=True, widget="bool"),
+          "Names each saved insect image after its real recording time rather than its "
+          "frame number. Only meaningful for compressed video.",
+          SEC_IO, "Output video", widget="bool", tier="expert"),
 
     # ========================================================= Insect Tracking
     Field(("insect_tracking", "labels"), list, ["insect"], "Tracked labels",
-          "Human-readable labels for tracked insect classes.",
-          SEC_INSECT, "Target classes", widget="tags"),
+          "The names of the insect types you want to track, for example “honeybee”. These "
+          "are your own labels and they appear in the output video and the spreadsheets.",
+          SEC_INSECT, "Target classes", widget="tags", tier="essential"),
     Field(("insect_tracking", "classes"), list, [0], "Tracked class IDs",
-          "Class IDs corresponding to tracked insect classes.",
-          SEC_INSECT, "Target classes", widget="tags"),
+          "The number your detection model uses internally for each name above, in the same "
+          "order. If these do not match your model, nothing will be detected.",
+          SEC_INSECT, "Target classes", widget="tags", tier="essential"),
 
     Field(("insect_tracking", "prediction_method"), list, ["ConstantVelocity"],
-          "Motion prediction", "Algorithm for predicting insect movement.",
+          "Motion prediction", "How Polytrack guesses where an insect will be next. "
+                               "ConstantVelocity assumes it carries on the way it was "
+                               "heading and suits most footage. The Kalman options also "
+                               "model acceleration and use the three Kalman settings below.",
           SEC_INSECT, "Algorithms",
           choices=("ConstantVelocity", "KalmanFilter", "ExtendedKalmanFilter"),
-          widget="seg_map_list"),
+          widget="seg_map_list", tier="expert"),
     Field(("insect_tracking", "assignment_method"), list, ["HungarianMethod"],
-          "Track assignment", "Algorithm for assigning detections to tracks.",
-          SEC_INSECT, "Algorithms", choices=("HungarianMethod", "ABP"), widget="seg_map_list"),
+          "Track assignment", "How detections are matched to the insects already being "
+                              "tracked, each frame. Hungarian finds the combination with "
+                              "the lowest total error across all insects at once; ABP "
+                              "matches each insect to its nearest detection in turn. "
+                              "Hungarian is more reliable when insects pass close to one "
+                              "another.",
+          SEC_INSECT, "Algorithms", choices=("HungarianMethod", "ABP"), widget="seg_map_list", tier="expert"),
 
     Field(("insect_tracking", "detection_interval"), int, 300, "Detection interval",
-          "Frames between re-evaluating insect positions.", SEC_INSECT, "Detection & tracking",
+          "How often the AI detector runs a full sweep looking for insects that have just "
+          "arrived. Between sweeps, insects already being tracked are followed by motion "
+          "detection, which is far cheaper. Lower = notices arrivals sooner but takes "
+          "longer to process.", SEC_INSECT, "Detection & tracking",
           value_range=(1, None), widget="num", widget_opts={"unit": "frames"}),
     Field(("insect_tracking", "min_track_length"), int, 10, "Min track length",
-          "Minimum frames a track must span to be saved.", SEC_INSECT, "Detection & tracking",
+          "Throw away any track shorter than this. Raise it to clear out brief flickers of "
+          "noise; lower it if you need to record very short visits.", SEC_INSECT, "Detection & tracking",
           value_range=(1, None), widget="num", widget_opts={"unit": "frames"}),
     Field(("insect_tracking", "max_occlusions"), int, 60, "Max occlusions",
-          "Max frames an insect can be occluded and still be tracked.",
+          "How long an insect may vanish - behind a leaf, or simply undetected - before "
+          "Polytrack gives up and ends the track. Higher = follows insects through longer "
+          "hidden stretches, at the risk of joining two different insects into one track.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num",
           widget_opts={"unit": "frames"}),
     Field(("insect_tracking", "max_occlusions_on_flower"), int, 150, "Max occlusions on flower",
-          "Max frames an insect can be occluded while on a flower.",
-          SEC_INSECT, "Detection & tracking", value_range=(0, None), advanced=True,
-          widget="num", widget_opts={"unit": "frames"}),
+          "The same allowance, but for an insect last seen on a flower, where it is "
+          "probably feeding and partly hidden. Usually set higher than the general "
+          "allowance.",
+          SEC_INSECT, "Detection & tracking", value_range=(0, None),
+          widget="num", widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "new_track_distance_thresh"), int, 5, "New-track distance",
-          "Suppress new tracks within this distance of an existing one.",
+          "Stops a second track being started right on top of one that already exists. "
+          "Raise it if single insects are being tracked twice.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num",
-          widget_opts={"unit": "px"}),
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "min_blob_area"), int, 5, "Min blob area",
-          "Minimum area (px) for a detected insect blob.", SEC_INSECT, "Detection & tracking",
+          "The smallest a patch of movement may be, in pixels, to be considered a possible "
+          "insect. Anything smaller is treated as sensor noise.", SEC_INSECT, "Detection & tracking",
           value_range=(0, None), widget="num", widget_opts={"unit": "px"}),
     Field(("insect_tracking", "max_blob_area"), int, 8000, "Max blob area",
-          "Maximum area (px) for a detected insect blob.", SEC_INSECT, "Detection & tracking",
+          "The largest a patch of movement may be, in pixels, to be considered a possible "
+          "insect. Anything larger is treated as a swaying branch or a shadow.", SEC_INSECT, "Detection & tracking",
           value_range=(0, None), widget="num", widget_opts={"unit": "px"}),
     Field(("insect_tracking", "insect_boundary_extension"), float, 2.5, "Boundary extension",
-          "Scale factor to extend the boundary around detected insects.",
-          SEC_INSECT, "Detection & tracking", value_range=(1.0, None), advanced=True, widget="num"),
+          "How much room to leave around an insect when cutting out its picture. 2.5 means "
+          "the saved snapshot is 2.5 times the detected box, so wings and legs are not "
+          "clipped.",
+          SEC_INSECT, "Detection & tracking", value_range=(1.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "iou_threshold"), float, 0, "IoU threshold",
-          "IoU threshold for validating insect detections.",
-          SEC_INSECT, "Detection & tracking", value_range=(0.0, 1.0), advanced=True, widget="num"),
+          "How much two detection boxes must overlap before they are treated as the same "
+          "insect. 0 switches this check off, which is the default and suits most setups.",
+          SEC_INSECT, "Detection & tracking", value_range=(0.0, 1.0), widget="num", tier="expert"),
     Field(("insect_tracking", "jump_distance", 0), int, 50, "Jump distance (DL)",
-          "Max px an insect moves between frames with AI (DL) detection.",
+          "The furthest an insect is expected to travel between two frames, in pixels, when "
+          "the AI detector found it. This is the starting size of the search area; it "
+          "widens automatically for fast-moving insects. Too small and fast insects are "
+          "lost, too large and nearby insects get confused with each other.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num_index",
           widget_opts={"unit": "px"}),
     Field(("insect_tracking", "jump_distance", 1), int, 50, "Jump distance (FGBG)",
-          "Max px an insect moves between frames with foreground (FGBG) detection.",
-          SEC_INSECT, "Detection & tracking", value_range=(0, None), advanced=True,
-          widget="num_index", widget_opts={"unit": "px"}),
+          "The same distance budget, but for insects found by motion detection rather than "
+          "by the AI detector.",
+          SEC_INSECT, "Detection & tracking", value_range=(0, None),
+          widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "record_yolo_bbox"), bool, False, "Record YOLO bbox",
-          "Also save normalized YOLO-format bbox columns in the insect CSV.",
-          SEC_INSECT, "Detection & tracking", advanced=True, widget="bool"),
+          "Adds the raw detection box coordinates to the insect spreadsheet, in the format "
+          "used for training models. Turn on if you plan to reuse these results as training "
+          "data.",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
 
     Field(("insect_tracking", "verified_confidence_ratio_threshold"), float, 0.25,
           "Verified confidence ratio",
-          "Fraction of a track's dl+fgbg evidence that must be DL (confidence >= "
-          "detection_confidence_floor) for it to count as verified, once it has at "
-          "least one hit at the full detection_confidence gate.",
-          SEC_INSECT, "Track verification", value_range=(0.0, 1.0), widget="num"),
+          "How sure we must be that a track is a real insect. Each track is a mix of "
+          "sightings by the AI detector and sightings by motion detection alone; this is "
+          "the share that must come from the AI detector before the track is marked "
+          "verified in your results. Higher = fewer, cleaner tracks. Raise it if your "
+          "output is full of false insects; lower it if real visits are being left "
+          "unverified.",
+          SEC_INSECT, "Which tracks get saved", value_range=(0.0, 1.0), widget="num"),
     Field(("insect_tracking", "stationary_verified_max_displacement"), float, 6.0,
           "Stationary verified limit",
-          "If dl_confirmed_ratio is 1.0 but displacement is below this, save as unverified.",
-          SEC_INSECT, "Track verification", value_range=(0.0, None), widget="num",
+          "Rejects “insects” that never moved. A track the AI detector was completely "
+          "confident about, but which travelled less than this many pixels from start to "
+          "finish, is almost always a leaf or a mark on the lens - it is saved, but not "
+          "marked verified.",
+          SEC_INSECT, "Which tracks get saved", value_range=(0.0, None), widget="num",
           widget_opts={"unit": "px"}),
     Field(("insect_tracking", "trait", "enabled"), bool, False, "Enable TRAIT scoring",
-          "Score every saved track with TRAIT, a trajectory-shape insect classifier "
-          "(informational only, never affects which tracks are kept).",
-          SEC_INSECT, "Track verification", widget="bool"),
+          "Scores every saved track on the shape of its path using TRAIT, a separate "
+          "classifier that recognises insect-like movement. The score is recorded alongside "
+          "your results for reference and never changes which tracks are kept.",
+          SEC_INSECT, "Which tracks get saved", widget="bool"),
     Field(("insect_tracking", "trait", "threshold"), float, 0.53, "TRAIT threshold",
-          "Score >= threshold => \"insect\". Matches TRAIT's own tuned threshold.",
-          SEC_INSECT, "Track verification", value_range=(0.0, 1.0), advanced=True, widget="num"),
+          "The TRAIT score at or above which a path's shape is called insect-like. The "
+          "default matches the value TRAIT's own authors tuned.",
+          SEC_INSECT, "Which tracks get saved", value_range=(0.0, 1.0), widget="num", tier="expert"),
     Field(("insect_tracking", "trait", "model_path"), str, None, "TRAIT model path",
-          "Path to a TRAIT xgboost model file. Defaults to the bundled model "
-          "(models/trait/xgboost_prauc.ubj) if unset.",
-          SEC_INSECT, "Track verification", optional=True, advanced=True, widget="path",
-          widget_opts={"kind": "file"}),
+          "Use a different TRAIT scoring model instead of the one bundled with Polytrack. "
+          "Leave blank unless you have trained your own.",
+          SEC_INSECT, "Which tracks get saved", optional=True, widget="path",
+          widget_opts={"kind": "file"}, tier="expert"),
 
     Field(("insect_tracking", "missing_jump_scale"), float, 1.5, "Missing rescue scale",
-          "Multiplier for relaxed association on missing tracks.",
-          SEC_INSECT, "Adaptive association gate", value_range=(0.0, None), widget="num"),
+          "How far to widen the search when an insect disappears for a frame. When a track "
+          "goes missing, Polytrack looks again over a larger area before giving up. 1.5 "
+          "means “look 50% further than normal”. Higher = better at following insects "
+          "through brief occlusions, more likely to jump onto the wrong target.",
+          SEC_INSECT, "Following an insect through a gap", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "gate_speed_multiplier"), float, 2.0, "Speed multiplier",
-          "Gate growth per px/frame of a track's last-known speed.",
-          SEC_INSECT, "Adaptive association gate", value_range=(0.0, None), widget="num"),
+          "Extra search area given to fast-moving insects. At the default of 2, a bee "
+          "travelling 10 pixels per frame gets a search area 20 pixels wider than a "
+          "stationary one. Higher = keeps up with fast fliers, more risk of swapping "
+          "identities in a crowd.",
+          SEC_INSECT, "Following an insect through a gap", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "gate_missing_growth_px"), float, 5.0, "Missing-frame growth",
-          "Gate growth per consecutive missing frame.",
-          SEC_INSECT, "Adaptive association gate", value_range=(0.0, None), widget="num",
-          widget_opts={"unit": "px"}),
+          "How much wider the search area gets for each frame an insect stays missing. Lets "
+          "a track survive a short disappearance without the search area growing without "
+          "limit.",
+          SEC_INSECT, "Following an insect through a gap", value_range=(0.0, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "gate_missing_growth_cap_frames"), int, 10, "Growth cap",
-          "Missing-frame count stops adding to the gate beyond this.",
-          SEC_INSECT, "Adaptive association gate", value_range=(0, None), widget="num",
-          widget_opts={"unit": "frames"}),
+          "After this many missing frames the search area stops growing, so a long-lost "
+          "track cannot eventually match anything on screen.",
+          SEC_INSECT, "Following an insect through a gap", value_range=(0, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "gate_max_multiplier"), float, 3.0, "Gate ceiling",
-          "Hard ceiling on the adaptive gate, as a multiple of jump_distance.",
-          SEC_INSECT, "Adaptive association gate", value_range=(1.0, None), widget="num"),
+          "A hard ceiling on how far the search area may ever grow, as a multiple of Jump "
+          "distance. 3 means it can never exceed three times the base distance, however "
+          "fast or long-missing the insect.",
+          SEC_INSECT, "Following an insect through a gap", value_range=(1.0, None), widget="num", tier="expert"),
 
     Field(("insect_tracking", "new_track_min_hits_dl"), int, 1, "DL hits required",
-          "Hits required for a DL-sourced candidate (already model-confidence-gated).",
-          SEC_INSECT, "New-track persistence", value_range=(1, None), widget="num",
+          "How many separate sightings are needed before a new insect becomes a real track, "
+          "when the AI detector is the one seeing it. The detector's own confidence has "
+          "already been checked, so 1 is usually enough.",
+          SEC_INSECT, "Starting a new track", value_range=(1, None), widget="num",
           widget_opts={"unit": "hits"}),
     Field(("insect_tracking", "new_track_min_hits_fgbg"), int, 2, "FGBG hits required",
-          "Hits required for an FGBG-only candidate.",
-          SEC_INSECT, "New-track persistence", value_range=(1, None), widget="num",
+          "How many separate sightings are needed before something becomes a track when the "
+          "AI detector never confirmed it - motion alone. Higher = far fewer wind and "
+          "debris tracks, but very brief real visits are missed. Raise this first if windy "
+          "footage is producing junk.",
+          SEC_INSECT, "Starting a new track", value_range=(1, None), widget="num",
           widget_opts={"unit": "hits"}),
     Field(("insect_tracking", "new_track_activity_hit_growth"), float, 3.0, "Activity hit growth",
-          "Extra hits required per unit of scene_activity_scale above calm.",
-          SEC_INSECT, "New-track persistence", value_range=(0.0, None), widget="num"),
+          "Demands extra sightings when the scene is busier than usual, so a gust of wind "
+          "has to work harder to start a track. Higher = stricter in wind, more likely to "
+          "miss brief real visits.",
+          SEC_INSECT, "Starting a new track", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "new_track_pending_expiry_frames"), int, 5, "Pending expiry",
-          "Drop a pending candidate not re-matched within this many frames.",
-          SEC_INSECT, "New-track persistence", value_range=(1, None), widget="num",
-          widget_opts={"unit": "frames"}),
+          "How long a possible new insect is remembered while waiting to be seen again. If "
+          "it is not re-sighted within this many frames it is forgotten.",
+          SEC_INSECT, "Starting a new track", value_range=(1, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "new_track_pending_match_distance"), float, None,
           "Pending match distance",
-          "Base distance (px) to match a new detection to a pending candidate across "
-          "frames. Defaults to jump_distance[0] (the DL association budget) if unset - "
-          "NOT new_track_distance_thresh, which is a much tighter check for suppressing "
-          "a pending candidate that lands on top of an already-confirmed track. A real "
-          "insect can move up to jump_distance px/frame, so a tighter default here would "
-          "make the persistence gate select for stationary debris.",
-          SEC_INSECT, "New-track persistence", optional=True, value_range=(0.0, None),
-          widget="num", widget_opts={"unit": "px"}),
+          "How far away a new sighting may be and still count as the same possible insect. "
+          "Best left unset: it then follows Jump distance (AI detector), which is tuned to "
+          "how fast a real insect actually moves. Setting it tighter makes this check "
+          "select for things that do not move, which is the opposite of what it is for.",
+          SEC_INSECT, "Starting a new track", optional=True, value_range=(0.0, None),
+          widget="num", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "new_track_pending_speed_multiplier"), float, 2.0,
           "Pending speed multiplier",
-          "Further widens the pending-match gate by a candidate's own observed speed "
-          "(px/frame) between hits, so a fast-moving candidate keeps matching its own "
-          "pending entry instead of spawning duplicates.",
-          SEC_INSECT, "New-track persistence", value_range=(0.0, None), advanced=True, widget="num"),
+          "Widens the matching distance above for a possible insect that is itself moving "
+          "quickly, so a fast arrival keeps matching its own record instead of spawning "
+          "several duplicates.",
+          SEC_INSECT, "Starting a new track", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "new_track_pending_max_age_frames"), int, 60,
           "Pending max age",
-          "Hard cap (frames since first sighting) on how long a pending candidate may "
-          "keep accumulating hits before it expires outright, independent of the "
-          "re-match expiry above.",
-          SEC_INSECT, "New-track persistence", optional=True, value_range=(1, None),
-          advanced=True, widget="num", widget_opts={"unit": "frames"}),
+          "The longest a possible new insect may keep collecting sightings before it is "
+          "discarded outright, however recently it was last seen. A backstop against "
+          "something slowly accumulating sightings forever.",
+          SEC_INSECT, "Starting a new track", optional=True, value_range=(1, None), widget="num", widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "allow_fgbg_new_tracks"), bool, True, "Allow FGBG new tracks",
-          "Whether an FGBG-only sighting (no DL evidence at all) may start a new pending "
-          "candidate. Disable to require every new track to have at least one DL hit.",
-          SEC_INSECT, "New-track persistence", optional=True, advanced=True, widget="bool"),
+          "Whether something seen only by motion detection, and never confirmed by the AI "
+          "detector, may start a new track at all. Turn off to require AI evidence for "
+          "every track: the strongest single defence against wind and debris, at the cost "
+          "of missing insects your model does not recognise.",
+          SEC_INSECT, "Starting a new track", optional=True, widget="bool"),
 
     Field(("insect_tracking", "kalman_initial_covariance"), float, None, "Initial covariance",
-          "Starting position uncertainty for a new Kalman/EKF filter.",
-          SEC_INSECT, "Kalman filter (advanced)", optional=True, value_range=(0.0, None),
-          advanced=True, widget="num"),
+          "How unsure the motion predictor is about where a brand-new insect is. Higher = "
+          "it trusts the first few detections more than its own guess. Only used when "
+          "Motion prediction is Kalman or EKF.",
+          SEC_INSECT, "Kalman filter", optional=True, value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "kalman_process_noise"), float, None, "Process noise",
-          "How much the Kalman/EKF filter trusts its own motion model.",
-          SEC_INSECT, "Kalman filter (advanced)", optional=True, value_range=(0.0, None),
-          advanced=True, widget="num"),
+          "How much the motion predictor trusts its own guess rather than the camera. Low = "
+          "it assumes insects fly smoothly and irons out jitter. High = it follows every "
+          "detection closely, including noisy ones. Only used when Motion prediction is "
+          "Kalman or EKF.",
+          SEC_INSECT, "Kalman filter", optional=True, value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "kalman_observation_noise"), float, None, "Observation noise",
-          "How much the Kalman/EKF filter trusts each new detection.",
-          SEC_INSECT, "Kalman filter (advanced)", optional=True, value_range=(0.0, None),
-          advanced=True, widget="num"),
+          "How much the motion predictor trusts each new detection. Higher = it treats "
+          "detections as noisy and leans on its own smooth prediction instead. Only used "
+          "when Motion prediction is Kalman or EKF.",
+          SEC_INSECT, "Kalman filter", optional=True, value_range=(0.0, None), widget="num", tier="expert"),
 
     Field(("insect_tracking", "dl_rescue_require_species_match"), bool, True,
           "DL rescue requires species match",
-          "When a missing track is rescued by a DL detection at the relaxed "
-          "missing-track gate, require the detection's class to match the track's own "
-          "species (see missing_jump_scale_by_class).",
-          SEC_INSECT, "New-track persistence", optional=True, advanced=True, widget="bool"),
+          "When a missing insect is picked up again by the AI detector at the widened "
+          "search area, require the detector to agree it is the same species. Turn off if "
+          "your model regularly confuses two of your classes but still follows the same "
+          "physical insect correctly.",
+          SEC_INSECT, "Starting a new track", optional=True, widget="bool", tier="expert"),
     Field(("insect_tracking", "missing_jump_scale_by_class"), list, None,
           "Missing rescue scale by class",
-          "Per-class override of missing_jump_scale, in the same order as "
-          "insect_tracking.classes - lets one species (e.g. a fast-flying moth) get a "
-          "wider missing-track rescue gate than the rest without loosening it globally.",
-          SEC_INSECT, "New-track persistence", optional=True, advanced=True, widget="text"),
+          "Give individual species their own value for Missing rescue scale, listed in the "
+          "same order as your tracked labels. Lets one fast-flying species get a wider "
+          "search area without loosening it for everything else. Leave blank to use the "
+          "same value for all.",
+          SEC_INSECT, "Starting a new track", optional=True, widget="text", tier="expert"),
 
-    Field(("insect_tracking", "compressed_video_time_jump"), int, 100, "Compressed time jump",
-          "Time jump after which edge insects are re-evaluated (compressed video).",
-          SEC_INSECT, "Edge / compressed video", value_range=(0, None), advanced=True,
-          widget="num"),
     Field(("insect_tracking", "edge_analysis", "edge_pixels"), int, 40, "Edge pixels",
-          "Pixels from the frame edge considered a border case.",
-          SEC_INSECT, "Edge / compressed video", value_range=(0, None), advanced=True,
-          widget="num", widget_opts={"unit": "px"}),
+          "How close to the edge of the frame an insect must be, in pixels, to be treated "
+          "as a border case. Insects near the edge are handled more carefully because they "
+          "may be about to leave the scene.",
+          SEC_INSECT, "Edge / compressed video", value_range=(0, None),
+          widget="num", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "edge_analysis", "max_edge_occlusions"), int, 32,
-          "Max edge occlusions", "Max occlusion frames near the frame edge.",
-          SEC_INSECT, "Edge / compressed video", value_range=(0, None), advanced=True,
-          widget="num", widget_opts={"unit": "frames"}),
+          "Max edge occlusions", "How long an insect near the frame edge may go missing "
+                                 "before its track is ended. Usually shorter than the "
+                                 "general allowance, because an insect at the edge has "
+                                 "probably flown out of shot.",
+          SEC_INSECT, "Edge / compressed video", value_range=(0, None),
+          widget="num", widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "edge_analysis", "continious_analysis"), bool, False,
-          "Continuous edge analysis", "Enable continuous analysis of edge insects.",
-          SEC_INSECT, "Edge / compressed video", advanced=True, widget="bool"),
+          "Continuous edge analysis", "Keeps re-examining insects near the frame edge on "
+                                      "every frame, rather than only when they are first "
+                                      "noticed there.",
+          SEC_INSECT, "Edge / compressed video", widget="bool", tier="expert"),
     Field(("insect_tracking", "edge_analysis", "compressed_video_time_jump"), int, 100,
           "Edge compressed time jump",
-          "Time jump for edge re-evaluation, compressed-video variant.",
-          SEC_INSECT, "Edge / compressed video", value_range=(0, None), advanced=True,
-          widget="num"),
+          "For compressed video: how big a jump in recording time must be before insects "
+          "near the frame edge are re-examined. Compressed video can skip long still "
+          "periods, during which an insect at the edge has almost certainly gone.",
+          SEC_INSECT, "Edge / compressed video", value_range=(0, None),
+          widget="num", tier="expert"),
 
     Field(("insect_tracking", "spatial_filtering", "use_include_zone"), bool, False,
-          "Restrict tracking to a region", "Only track insects inside include_zone_coord.",
+          "Restrict tracking to a region", "Only track insects inside a rectangle you "
+                                           "choose, ignoring everything outside it. Use it "
+                                           "to exclude a busy background such as a path or "
+                                           "a neighbouring plot.",
           SEC_INSECT, "Spatial filtering", widget="bool"),
     Field(("insect_tracking", "spatial_filtering", "include_zone_coord"), list, [0, 0, 0, 0],
-          "Include zone", "x1, y1, x2, y2 in source pixels.",
+          "Include zone", "The rectangle to track inside, as two corners in source-video "
+                          "pixels: left, top, then right, bottom.",
           SEC_INSECT, "Spatial filtering", widget="zone"),
     Field(("insect_tracking", "spatial_filtering", "use_exclude_zone"), bool, False,
-          "Exclude a region", "Ignore insects inside exclude_zone_coord.",
-          SEC_INSECT, "Spatial filtering", advanced=True, widget="bool"),
+          "Exclude a region", "Ignore insects inside a rectangle you choose. Use it to "
+                              "blank out a single trouble spot - a rustling hedge, a moving "
+                              "shadow - while still tracking everywhere else.",
+          SEC_INSECT, "Spatial filtering", widget="bool"),
     Field(("insect_tracking", "spatial_filtering", "exclude_zone_coord"), list, [0, 0, 0, 0],
-          "Exclude zone", "x1, y1, x2, y2 in source pixels.",
-          SEC_INSECT, "Spatial filtering", advanced=True, widget="zone"),
+          "Exclude zone", "The rectangle to ignore, as two corners in source-video pixels: "
+                          "left, top, then right, bottom.",
+          SEC_INSECT, "Spatial filtering", widget="zone"),
 
     # -------------------------------------------------- Detection Models (insect)
     Field(("insect_tracking", "detector_properties", "dl_detection", "model"), str,
           "REPLACE_WITH_INSECT_MODEL_PATH.pt", "Model file",
-          "Path to the primary insect-detection model (.pt/.onnx/.engine for YOLO, "
-          ".pth for RF-DETR).", SEC_MODELS, "Primary detector", widget="path",
-          widget_opts={"kind": "file"}),
+          "The trained AI model file that finds your insects. YOLO models end in .pt, .onnx "
+          "or .engine; RF-DETR models end in .pth.", SEC_MODELS, "Primary detector", widget="path",
+          widget_opts={"kind": "file"}, tier="essential"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "architecture"), str,
-          "auto", "Architecture", '"auto" (infer from file extension), "yolo", or "rfdetr".',
+          "auto", "Architecture", "Which kind of AI detector the model file is. “auto” "
+                                  "works this out from the file extension and is almost "
+                                  "always right.",
           SEC_MODELS, "Primary detector", choices=("auto", "yolo", "rfdetr"), widget="seg"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "detection_confidence"),
-          list, [0.2], "Detection confidence", "Minimum confidence per tracked class.",
-          SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), widget="num_list"),
+          list, [0.2], "Detection confidence", "How sure the AI detector must be before it "
+                                               "reports an insect, from 0 to 1. Lower = "
+                                               "finds more insects but more false ones. "
+                                               "This is the single biggest lever on your "
+                                               "results, and the right value differs for "
+                                               "every model.",
+          SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), widget="num_list", tier="essential"),
     Field(("insect_tracking", "detector_properties", "dl_detection",
            "detection_confidence_floor"), list, [0.05], "Confidence floor",
-          "Inference floor; below this, detections are discarded.",
+          "The weakest detection Polytrack will even look at; anything below this is thrown "
+          "away. Kept lower than Detection confidence so that faint repeat sightings can "
+          "still support a track that has already been confirmed once.",
           SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), widget="num_list"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "image_size", 0), int,
-          1024, "Image width", "Inference image width.", SEC_MODELS, "Primary detector",
+          1024, "Image width", "Width each frame is resized to before the AI detector sees "
+                               "it. Should match what the model was trained at, or "
+                               "detections will be poor.", SEC_MODELS, "Primary detector",
           value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}),
     Field(("insect_tracking", "detector_properties", "dl_detection", "image_size", 1), int,
-          1024, "Image height", "Inference image height.", SEC_MODELS, "Primary detector",
-          value_range=(64, None), advanced=True, widget="num_index", widget_opts={"unit": "px"}),
+          1024, "Image height", "Height each frame is resized to before the AI detector "
+                                "sees it. Should match what the model was trained at.", SEC_MODELS, "Primary detector",
+          value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "use_fp16"), bool, False,
-          "Use FP16", "Half-precision inference on CUDA-capable GPUs.",
+          "Use FP16", "Runs the AI detector at half precision, which is faster and uses "
+                      "less memory on an NVIDIA graphics card. Has no effect on a CPU or an "
+                      "Apple GPU.",
           SEC_MODELS, "Primary detector", widget="bool"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "iou_threshold"), float, 0,
-          "NMS IoU threshold", "NMS IoU threshold. Ultralytics only - RF-DETR does its own "
-          "set prediction and ignores this.",
-          SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), advanced=True, widget="num"),
+          "NMS IoU threshold", "How much two overlapping boxes from the AI detector must "
+                               "overlap before the weaker one is dropped as a duplicate. "
+                               "Applies to YOLO models only - RF-DETR removes its own "
+                               "duplicates and ignores this.",
+          SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "optimize_for_inference"),
           bool, False, "Optimize for inference",
-          "RF-DETR only: trace/compile the model once at load for faster inference. "
-          "Ignored by the YOLO backend.", SEC_MODELS, "Primary detector", widget="bool"),
+          "Compiles an RF-DETR model once when it loads, making every later frame faster at "
+          "the cost of a slower start. Ignored by YOLO models.", SEC_MODELS, "Primary detector", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "rfdetr_variant"), str,
           None, "RF-DETR variant",
-          "nano/small/medium/base/large - only needed if loading fails with \"Could not "
-          "infer model class...\" (this checkpoint's own metadata doesn't say which size "
-          "it is).", SEC_MODELS, "Primary detector", optional=True,
-          choices=("nano", "small", "medium", "base", "large"), widget="text"),
+          "The size of RF-DETR model this file holds. Only needed if loading fails with "
+          "“Could not infer model class”, which means the file does not record its own "
+          "size.", SEC_MODELS, "Primary detector", optional=True,
+          choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "class_id_offset"), int,
           0, "Class ID offset",
-          "Some checkpoints (e.g. Roboflow-exported COCO) come out with every real "
-          "detection shifted one class id above what `classes:` expects. Set to 1 to "
-          "compensate; see detection_backends.py's \"Class id offset\" note.",
-          SEC_MODELS, "Primary detector", optional=True, advanced=True, widget="num"),
+          "Shifts every class number the model reports by this amount. Some exported models "
+          "number their classes one higher than expected; set this to 1 if all your "
+          "detections are being read as the wrong species.",
+          SEC_MODELS, "Primary detector", optional=True, widget="num", tier="expert"),
 
     Field(("insect_tracking", "detectors"), list, ["dl_detection", "fgbg_detection"],
           "Enable secondary verification",
-          "Insect detection methods to run - any subset of dl_detection, fgbg_detection, "
-          "secondary_verification. The Setup screen currently only exposes toggling "
-          "secondary_verification (validate new detections with a 2nd model before "
-          "confirming them); dl_detection/fgbg_detection are set once here from the "
-          "template's own on/off choice.",
+          "Which detection methods run. The AI detector recognises the species you trained "
+          "it on; motion detection finds anything that moves, which is cheap but easily "
+          "fooled by wind; second-opinion verification re-checks each new detection with a "
+          "second model before accepting it. At least one must stay switched on.",
           SEC_MODELS, "Secondary verification",
           choices=("dl_detection", "fgbg_detection", "secondary_verification"),
           widget="list_membership", widget_opts={"value": "secondary_verification"}),
     Field(("insect_tracking", "detector_properties", "secondary_verification", "model"), str,
           "", "Model file",
-          "Path to the secondary verification model (optional).",
+          "The second AI model used to double-check new detections before they are "
+          "accepted. Slower, but cuts down on false insects.",
           SEC_MODELS, "Secondary verification", widget="path", widget_opts={"kind": "file"}),
     Field(("insect_tracking", "detector_properties", "secondary_verification", "architecture"),
-          str, "auto", "Architecture", '"auto", "yolo", or "rfdetr".',
-          SEC_MODELS, "Secondary verification", choices=("auto", "yolo", "rfdetr"), widget="seg"),
+          str, "auto", "Architecture", "Which kind of AI detector the second model file is. "
+                                       "“auto” works it out from the file extension.",
+          SEC_MODELS, "Secondary verification", choices=("auto", "yolo", "rfdetr"), widget="seg", tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification",
            "detection_confidence"), list, [0.5], "Detection confidence",
-          "Confidence for the primary class.", SEC_MODELS, "Secondary verification",
+          "How sure the second model must be to confirm a detection, from 0 to 1.", SEC_MODELS, "Secondary verification",
           value_range=(0.0, 1.0), widget="num_list"),
     Field(("insect_tracking", "detector_properties", "secondary_verification",
            "black_pixel_threshold"), float, 0.5, "Black pixel threshold",
-          "Fraction of black pixels in a crop above which it's rejected.",
-          SEC_MODELS, "Secondary verification", value_range=(0.0, 1.0), advanced=True,
-          widget="num"),
+          "Discards cut-outs that are mostly empty black. When an insect is right at the "
+          "edge of the frame its cut-out is padded with black; above this fraction the "
+          "second model refuses to judge it. 0.5 rejects anything more than half black.",
+          SEC_MODELS, "Secondary verification", value_range=(0.0, 1.0),
+          widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification", "image_size", 0),
-          int, 640, "Image width", "Inference image width.", SEC_MODELS,
-          "Secondary verification", value_range=(64, None), advanced=True, widget="num_index",
-          widget_opts={"unit": "px"}),
+          int, 640, "Image width", "Width each cut-out is resized to before the second "
+                                   "model sees it. Should match what that model was trained "
+                                   "at.", SEC_MODELS,
+          "Secondary verification", value_range=(64, None), widget="num_index",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification", "image_size", 1),
-          int, 640, "Image height", "Inference image height.", SEC_MODELS,
-          "Secondary verification", value_range=(64, None), advanced=True, widget="num_index",
-          widget_opts={"unit": "px"}),
+          int, 640, "Image height", "Height each cut-out is resized to before the second "
+                                    "model sees it. Should match what that model was "
+                                    "trained at.", SEC_MODELS,
+          "Secondary verification", value_range=(64, None), widget="num_index",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification", "rfdetr_variant"),
-          str, None, "RF-DETR variant", "nano/small/medium/base/large.",
+          str, None, "RF-DETR variant", "The size of RF-DETR model the second model file "
+                                        "holds. Only needed if loading fails.",
           SEC_MODELS, "Secondary verification", optional=True,
-          choices=("nano", "small", "medium", "base", "large"), widget="text"),
+          choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification",
            "class_id_offset"), int, 0, "Class ID offset",
-          "See the primary detector's class_id_offset note.",
-          SEC_MODELS, "Secondary verification", optional=True, advanced=True, widget="num"),
+          "Shifts every class number the second model reports, exactly as for the main "
+          "detector.",
+          SEC_MODELS, "Secondary verification", optional=True, widget="num", tier="expert"),
 
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "model"), list,
-          ["MOG2"], "Method", '"MOG2" or "FrameDifference".',
-          SEC_MODELS, "Foreground segmentation", choices=("MOG2", "FrameDifference"),
-          widget="seg_list"),
+          ["MOG2"], "Method", "How motion detection separates moving things from the still "
+                              "background. MOG2 learns the background over time and copes "
+                              "with gradual light changes; FrameDifference simply compares "
+                              "consecutive frames, which is faster but noisier.",
+          SEC_MODELS, "Motion detection", choices=("MOG2", "FrameDifference"),
+          widget="seg_list", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "movement_threshold"),
           int, 80, "Movement threshold",
-          "Intensity threshold for motion. Must stay below 127 (see detect_shadows).",
-          SEC_MODELS, "Foreground segmentation", value_range=(0, 255), widget="num"),
+          "How much a pixel's brightness must change to count as movement, from 0 to 255. "
+          "Lower = notices fainter movement, including more noise. Keep it below 127.",
+          SEC_MODELS, "Motion detection", value_range=(0, 255), widget="num"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "dilate_kernel_size"),
-          int, 4, "Dilate kernel size", "Kernel size for blob dilation.",
-          SEC_MODELS, "Foreground segmentation", value_range=(0, None), widget="num",
-          widget_opts={"unit": "px"}),
+          int, 4, "Dilate kernel size", "Grows each patch of movement by this many pixels, "
+                                        "so an insect broken into fragments is joined back "
+                                        "into one patch.",
+          SEC_MODELS, "Motion detection", value_range=(0, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "warmup_frames"), int,
-          5, "Warmup frames", "MOG2 background warmup.",
-          SEC_MODELS, "Foreground segmentation", value_range=(0, None), widget="num",
-          widget_opts={"unit": "frames"}),
+          5, "Warmup frames", "How many frames motion detection watches before it starts "
+                              "reporting anything, so that it has learned what the still "
+                              "background looks like.",
+          SEC_MODELS, "Motion detection", value_range=(0, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "downscale_factor"), int,
-          1, "Downscale factor", "Downscale the frame before FGBG (1 = no downscale).",
-          SEC_MODELS, "Foreground segmentation", value_range=(1, None), advanced=True,
-          widget="num"),
+          1, "Downscale factor", "Shrinks the frame before looking for movement, which is "
+                                 "faster but misses small insects. 1 means no shrinking.",
+          SEC_MODELS, "Motion detection", value_range=(1, None),
+          widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "detect_shadows"), bool,
           False, "Detect shadows",
-          "MOG2 shadow detection. Only meaningful if movement_threshold >= 127 (MOG2's "
-          "shadow-pixel value) - below that, shadow pixels already pass the threshold as "
-          "foreground either way, so this just adds cost for no behavioural change.",
-          SEC_MODELS, "Foreground segmentation", advanced=True, widget="bool"),
+          "Asks the background model to label shadows separately. This only has any effect "
+          "when Movement threshold is 127 or above; below that, shadow pixels already count "
+          "as movement either way. MOG2 only.",
+          SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "show"), bool, False,
-          "Show FGBG debug window", "Display the raw FGBG mask during processing.",
-          SEC_MODELS, "Foreground segmentation", advanced=True, widget="bool"),
+          "Show FGBG debug window", "Opens a window showing the raw motion-detection mask. "
+                                    "A diagnostic view for working out why wind or shadows "
+                                    "are being picked up. Needs a display, so it will fail "
+                                    "or hang on a computing cluster.",
+          SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "clean_detections"),
           bool, False, "Clean detections",
-          "Remove FGBG blobs that closely track a previous-frame blob's position/area "
-          "(likely static noise, not an insect).",
-          SEC_MODELS, "Foreground segmentation", advanced=True, widget="bool"),
+          "Discards patches of movement that stay in the same place and stay the same size "
+          "frame after frame - almost always a mark on the lens or a still object, not an "
+          "insect.",
+          SEC_MODELS, "Motion detection", widget="bool"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "clean_distance_thresh"),
           float, 3.0, "Clean distance threshold",
-          "Max centroid drift (px) between frames still counted as the same static blob.",
-          SEC_MODELS, "Foreground segmentation", value_range=(0.0, None), advanced=True,
-          widget="num", widget_opts={"unit": "px"}),
+          "How far a patch may drift between frames and still be judged the same still "
+          "object, in pixels.",
+          SEC_MODELS, "Motion detection", value_range=(0.0, None),
+          widget="num", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection",
            "clean_area_ratio_thresh"), float, 0.25, "Clean area ratio threshold",
-          "Max relative area change between frames still counted as the same static blob.",
-          SEC_MODELS, "Foreground segmentation", value_range=(0.0, None), advanced=True,
-          widget="num"),
+          "How much a patch may change size between frames and still be judged the same "
+          "still object, as a fraction of its area.",
+          SEC_MODELS, "Motion detection", value_range=(0.0, None),
+          widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "max_fgbg_candidates"),
           int, 500, "Max FGBG candidates",
-          "Above this candidate count, thin gracefully rather than discarding every FGBG "
-          "detection for the frame.",
-          SEC_MODELS, "Foreground segmentation", value_range=(1, None), advanced=True,
-          widget="num"),
+          "Above this many patches of movement in a single frame, Polytrack starts dropping "
+          "the least insect-like rather than trying to consider them all.",
+          SEC_MODELS, "Motion detection", value_range=(1, None),
+          widget="num", tier="expert"),
 
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "activity_ema_alpha"),
           float, 0.05, "Baseline adaptation rate",
-          "How quickly the 'normal' scene-activity baseline adapts (lower = slower-moving "
-          "baseline).", SEC_MODELS, "Wind robustness (adaptive)", value_range=(0.001, 1.0),
-          widget="num"),
+          "How fast Polytrack re-learns what a calm scene looks like. It keeps a running "
+          "sense of normal background movement so it can spot a gust. Higher = adapts "
+          "within seconds, so a long steady breeze becomes the new “calm”. Lower = "
+          "remembers the calm baseline for minutes.", SEC_MODELS, "Windy footage - automatic handling", value_range=(0.001, 1.0),
+          widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "activity_gain"), float,
           40.0, "Activity gain",
-          "Converts activity above baseline into a gate/hit-count multiplier.",
-          SEC_MODELS, "Wind robustness (adaptive)", value_range=(0.0, None), widget="num"),
+          "How strongly extra movement in the scene tightens the checks for starting a new "
+          "track. Higher = reacts sharply to a gust; lower = barely reacts at all.",
+          SEC_MODELS, "Windy footage - automatic handling", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "activity_scale_cap"),
-          float, 4.0, "Activity scale ceiling", "Ceiling on the activity scale factor.",
-          SEC_MODELS, "Wind robustness (adaptive)", value_range=(1.0, None), widget="num"),
+          float, 4.0, "Activity scale ceiling", "A ceiling on how strict that wind reaction "
+                                                "may become, however violent the gust.",
+          SEC_MODELS, "Windy footage - automatic handling", value_range=(1.0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "candidate_thin_growth"),
           float, 1.5, "Thinning growth",
-          "Per-step area-threshold growth when thinning excess candidates.",
-          SEC_MODELS, "Wind robustness (adaptive)", value_range=(1.01, None), widget="num"),
+          "When there are too many patches of movement, how quickly the minimum size is "
+          "raised on each pass to thin them out. Higher = thins more aggressively per pass.",
+          SEC_MODELS, "Windy footage - automatic handling", value_range=(1.01, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection",
            "candidate_thin_max_steps"), int, 5, "Thinning max steps",
-          "Max thinning steps before falling back to keep-largest-N.",
-          SEC_MODELS, "Wind robustness (adaptive)", value_range=(1, None), widget="num"),
+          "How many thinning passes to try before simply keeping the largest patches and "
+          "discarding the rest.",
+          SEC_MODELS, "Windy footage - automatic handling", value_range=(1, None), widget="num", tier="expert"),
 
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_yolo_only"), bool,
           False, "Enable wind mode",
-          "Give YOLO first look on a high-clutter frame, with a confidence-gated FGBG "
-          "fallback.", SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
+          "In frames that look wind-blown, let the AI detector decide first and accept "
+          "motion detection only where it closely agrees. Turn on for footage with moving "
+          "foliage.", SEC_MODELS, "Windy footage - strict mode",
           widget="bool"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_excess_blob_margin"),
           int, 5, "Excess blob margin",
-          "Wind requires FGBG blob count > tracked insects + this margin.",
-          SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
-          value_range=(0, None), widget="num"),
+          "How many more patches of movement than tracked insects a frame must contain "
+          "before it is even considered windy.",
+          SEC_MODELS, "Windy footage - strict mode",
+          value_range=(0, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_dispersion_grid"),
           int, 8, "Dispersion grid size",
-          "Frame split into an NxN grid to measure how spread out/dense blobs are.",
-          SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
-          value_range=(2, None), widget="num"),
+          "The frame is divided into this many squares across and down to measure how "
+          "spread out the movement is. A finer grid picks up smaller clumps.",
+          SEC_MODELS, "Windy footage - strict mode",
+          value_range=(2, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_min_cell_fraction"),
           float, 0.2, "Wind sensitivity (scene-wide)",
-          "Scene-wide: blobs must occupy >= this fraction of grid cells to trigger wind mode.",
-          SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
+          "How widely movement must be spread across the whole frame before it is called "
+          "wind. Higher setting = calls it wind sooner. This is the check for scene-wide "
+          "sway.",
+          SEC_MODELS, "Windy footage - strict mode",
           value_range=(0.0, 1.0), widget="num"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection",
            "wind_cluster_blob_threshold"), int, 6, "Wind sensitivity (local clump)",
-          "Localized: blobs packed into any single grid cell >= this count triggers wind "
-          "mode.", SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
+          "How densely movement must pack into one part of the frame before it is called "
+          "wind. Higher setting = calls it wind sooner. This is the check for a single "
+          "rustling bush.", SEC_MODELS, "Windy footage - strict mode",
           value_range=(1, None), widget="num"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection",
            "wind_fallback_gate_scale"), float, 0.5, "FGBG rescue leniency",
-          "FGBG may rescue a YOLO-missed track only within this x the normal FGBG jump "
-          "gate of its predicted position (tighter = stricter).",
-          SEC_MODELS, "Wind mode (YOLO-first, confident FGBG fallback)",
-          value_range=(0.0, None), widget="num"),
+          "In wind mode, how close a patch of movement must land to where an insect was "
+          "expected before it is trusted, as a fraction of the normal search area. Higher = "
+          "more insects kept through gusts, more risk of following blowing foliage. Lower = "
+          "safer, but loses more tracks.",
+          SEC_MODELS, "Windy footage - strict mode",
+          value_range=(0.0, None), widget="num", tier="expert"),
 
     # ============================================================= Flower Tracking
     Field(("flower_tracking", "track"), bool, False, "Track flowers",
-          "Enable/disable flower tracking.", SEC_FLOWER, "Tracking", widget="bool"),
+          "Find flowers as well as insects, and record which flowers each insect visits. "
+          "Needs either its own trained flower model or a folder of flower positions you "
+          "marked by hand. Costs a second model in graphics memory, but it runs rarely, "
+          "so it adds little to processing time.", SEC_FLOWER, "Tracking", widget="bool", tier="essential"),
     Field(("flower_tracking", "labels"), list, ["flower"], "Flower species",
-          "One or more flower classes from the detection model.",
-          SEC_FLOWER, "Tracking", widget="tags"),
+          "The names of the flower types you want to find, for example “strawberry”. Each "
+          "gets its own colour in the output video when there is more than one.",
+          SEC_FLOWER, "Tracking", widget="tags", tier="essential"),
     Field(("flower_tracking", "classes"), list, [0], "Flower class IDs",
-          "Class IDs corresponding to flower_tracking.labels, in the same order.",
-          SEC_FLOWER, "Tracking", widget="tags"),
+          "The number your flower model uses internally for each name above, in the same "
+          "order.",
+          SEC_FLOWER, "Tracking", widget="tags", tier="essential"),
     Field(("flower_tracking", "position_source"), str, "detection", "Position source",
-          '"detection" (YOLO model) or "annotation" (manual YOLO .txt files).',
+          "Where flower positions come from. “detection” runs a trained flower model on the "
+          "video; “annotation” reads positions you marked by hand.",
           SEC_FLOWER, "Tracking", choices=("detection", "annotation"), widget="seg"),
     Field(("flower_tracking", "annotation_directory"), str, "", "Annotation directory",
-          "Directory of YOLO-format .txt annotations (position_source: annotation).",
+          "The folder of hand-marked flower position files, used when Position source is "
+          "set to annotation.",
           SEC_FLOWER, "Tracking", widget="path", widget_opts={"kind": "dir"}),
     Field(("flower_tracking", "detector_properties", "model"), str,
           "REPLACE_WITH_FLOWER_MODEL_PATH.pt", "Model file",
-          "Path to the flower-detection model (used when track: True; .pt/.onnx/.engine "
-          "for YOLO, .pth for RF-DETR).", SEC_FLOWER, "Tracking", widget="path",
-          widget_opts={"kind": "file"}),
+          "The trained AI model file that finds your flowers. YOLO models end in .pt, .onnx "
+          "or .engine; RF-DETR models end in .pth.", SEC_FLOWER, "Tracking", widget="path",
+          widget_opts={"kind": "file"}, tier="essential"),
     Field(("flower_tracking", "detector_properties", "architecture"), str, "auto",
-          "Architecture", '"auto" (infer from file extension), "yolo", or "rfdetr".',
+          "Architecture", "Which kind of AI detector the flower model file is. “auto” works "
+                          "it out from the file extension.",
           SEC_FLOWER, "Tracking", choices=("auto", "yolo", "rfdetr"), widget="seg"),
     Field(("flower_tracking", "detector_properties", "rfdetr_variant"), str, None,
-          "RF-DETR variant", "nano/small/medium/base/large.",
+          "RF-DETR variant", "The size of RF-DETR model the flower model file holds. Only "
+                             "needed if loading fails.",
           SEC_FLOWER, "Tracking", optional=True,
-          choices=("nano", "small", "medium", "base", "large"), widget="text"),
+          choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("flower_tracking", "detector_properties", "class_id_offset"), int, 0,
-          "Class ID offset", "See the insect primary detector's class_id_offset note.",
-          SEC_FLOWER, "Tracking", optional=True, advanced=True, widget="num"),
+          "Class ID offset", "Shifts every class number the flower model reports, exactly "
+                             "as for the insect detector.",
+          SEC_FLOWER, "Tracking", optional=True, widget="num", tier="expert"),
     Field(("flower_tracking", "detector_properties", "detection_confidence"), float, 0.1,
-          "Detection confidence", "Minimum confidence for valid detections.",
+          "Detection confidence", "How sure the flower detector must be before it reports a "
+                                  "flower, from 0 to 1.",
           SEC_FLOWER, "Tracking", value_range=(0.0, 1.0), widget="num"),
     Field(("flower_tracking", "detection_interval"), int, 4000, "Detection interval",
-          "Frames between flower detection updates.", SEC_FLOWER, "Tracking",
+          "How often to look for flowers again. Flowers barely move, so this can be far "
+          "less frequent than insect detection - the default is roughly every couple of "
+          "minutes of footage.", SEC_FLOWER, "Tracking",
           value_range=(1, None), widget="num", widget_opts={"unit": "frames"}),
     Field(("flower_tracking", "detector_properties", "image_size", 0), int, 1024,
-          "Image width", "Inference image width.", SEC_FLOWER, "Tracking",
+          "Image width", "Width each frame is resized to before the flower detector sees "
+                         "it. Should match what the model was trained at.", SEC_FLOWER, "Tracking",
           value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}),
     Field(("flower_tracking", "detector_properties", "image_size", 1), int, 1024,
-          "Image height", "Inference image height.", SEC_FLOWER, "Tracking",
-          value_range=(64, None), advanced=True, widget="num_index", widget_opts={"unit": "px"}),
+          "Image height", "Height each frame is resized to before the flower detector sees "
+                          "it. Should match what the model was trained at.", SEC_FLOWER, "Tracking",
+          value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
     Field(("flower_tracking", "detector_properties", "use_fp16"), bool, False, "Use FP16",
-          "Half-precision inference on CUDA-capable GPUs.",
-          SEC_FLOWER, "Tracking", advanced=True, widget="bool"),
+          "Runs the flower detector at half precision, which is faster on an NVIDIA "
+          "graphics card. Has no effect on a CPU or an Apple GPU.",
+          SEC_FLOWER, "Tracking", widget="bool", tier="expert"),
     Field(("flower_tracking", "detector_properties", "iou_threshold"), float, 0.95,
           "NMS IoU threshold",
-          "NMS IoU threshold. Ultralytics only - RF-DETR ignores this for inference "
-          "(same-class box merging still runs on either backend's output).",
-          SEC_FLOWER, "Tracking", value_range=(0.0, 1.0), advanced=True, widget="num"),
+          "How much two overlapping flower boxes must overlap before the weaker one is "
+          "dropped as a duplicate. Applies to YOLO models only.",
+          SEC_FLOWER, "Tracking", value_range=(0.0, 1.0), widget="num", tier="expert"),
     Field(("flower_tracking", "detector_properties", "optimize_for_inference"), bool, False,
           "Optimize for inference",
-          "RF-DETR only: trace/compile the model once at load.",
-          SEC_FLOWER, "Tracking", advanced=True, widget="bool"),
+          "Compiles an RF-DETR flower model once when it loads, making later frames faster. "
+          "Ignored by YOLO models.",
+          SEC_FLOWER, "Tracking", widget="bool", tier="expert"),
     Field(("flower_tracking", "prediction_method"), str, "ConstantVelocity",
-          "Prediction method", "Algorithm for predicting flower position between detections.",
-          SEC_FLOWER, "Tracking", choices=("ConstantVelocity",), advanced=True, widget="seg"),
+          "Prediction method", "How a flower's position is carried forward between "
+                               "detections. Flowers barely move, so there is only one "
+                               "option.",
+          SEC_FLOWER, "Tracking", choices=("ConstantVelocity",), widget="seg", tier="expert"),
 
     Field(("flower_tracking", "flower_smoothing_half_life_seconds"), float, 60.0,
           "Smoothing half-life",
-          "Time for a new detection to close half the gap to the smoothed position.",
+          "How quickly a flower's recorded position follows a new detection. After this "
+          "many seconds the stored position has moved half way towards the new one. Higher "
+          "= steadier in wind, slower to follow a flower that really has moved.",
           SEC_FLOWER, "Position smoothing", value_range=(0.0, None), widget="num",
-          widget_opts={"unit": "s"}),
+          widget_opts={"unit": "s"}, tier="expert"),
     Field(("flower_tracking", "match_distance"), float, 40.0, "Match distance floor",
-          "Minimum association gate for a flower with no recorded radius yet.",
+          "How far a new detection may be from a known flower and still count as the same "
+          "flower, for a flower whose size is not yet known.",
           SEC_FLOWER, "Position smoothing", value_range=(0.0, None), widget="num",
-          widget_opts={"unit": "px"}),
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("flower_tracking", "match_radius_scale"), float, 2.0, "Match radius scale",
-          "Association gate grows with a flower's own last-known radius.",
-          SEC_FLOWER, "Position smoothing", value_range=(0.0, None), widget="num"),
+          "Lets the matching distance above grow with the flower's own size, so large "
+          "flowers get more room than small ones.",
+          SEC_FLOWER, "Position smoothing", value_range=(0.0, None), widget="num", tier="expert"),
 
     Field(("flower_tracking", "visit_dwell_open_seconds"), float, 0.3, "Visit open dwell",
-          "Time inside a flower's radius required to confirm a visit.",
+          "How long an insect must stay within a flower's area before it counts as a visit. "
+          "Stops an insect that merely passes overhead being recorded as visiting.",
           SEC_FLOWER, "Visit detection", value_range=(0.0, None), widget="num",
           widget_opts={"unit": "s"}),
     Field(("flower_tracking", "visit_dwell_close_seconds"), float, 0.5, "Visit close dwell",
-          "Time outside a flower's radius required to end a visit.",
+          "How long an insect must stay away before a visit is recorded as over. Stops one "
+          "visit being split in two when tracking flickers.",
           SEC_FLOWER, "Visit detection", value_range=(0.0, None), widget="num",
           widget_opts={"unit": "s"}),
 
     Field(("flower_tracking", "output_shape"), str, "Circle", "Output shape",
-          "How flower areas are shaded.", SEC_FLOWER, "Shading",
+          "Whether flowers are shaded as circles or as rectangles in the output video.", SEC_FLOWER, "Shading",
           choices=("Circle", "Box"), widget="seg"),
     Field(("flower_tracking", "border_extension"), float, 2.5, "Border extension",
-          "Scale factor to extend flower boundaries.", SEC_FLOWER, "Shading",
+          "Enlarges each flower's area by this multiple when deciding whether an insect is "
+          "on it. At 2.5, an insect within 2.5 times the flower's own radius counts as "
+          "visiting.", SEC_FLOWER, "Shading",
           value_range=(0.1, None), widget="num"),
     Field(("flower_tracking", "mark_insects_on_flower"), bool, True,
-          "Mark insects on flower", "Mark insect positions inside flower radius.",
+          "Mark insects on flower", "Highlights insects in the output video while they are "
+                                    "on a flower, so visits are easy to pick out when "
+                                    "reviewing.",
           SEC_FLOWER, "Shading", widget="bool"),
     Field(("flower_tracking", "show_border_extension"), bool, True, "Show border extension",
-          "Draw the extended border (not just the flower's own radius) in the output video.",
-          SEC_FLOWER, "Shading", advanced=True, widget="bool"),
+          "Draws the enlarged visit area in the output video, not just the flower itself. "
+          "Useful for checking whether Border extension is set sensibly.",
+          SEC_FLOWER, "Shading", widget="bool", tier="expert"),
     # NOTE: flower_annotation_file is NOT a user-facing config key - it's
     # runtime plumbing main.py's cli_main() injects into a per-video copy of
     # directories at dispatch time (from map_annotations_to_videos(), which
@@ -656,48 +1045,57 @@ SCHEMA: tuple[Field, ...] = (
     # tools/stitch_tracks.py, run as a separate offline post-process. Every
     # value is also overridable by an equivalent --flag on that CLI.
     Field(("stitching", "enabled"), bool, False, "Stitching enabled",
-          "When True, the desktop UI (Processing screen) automatically runs "
-          "tools/stitch_tracks.py after a successful tracking run. Has no effect on "
-          "the CLI/headless path - main.py never reads this block; run "
-          "tools/stitch_tracks.py yourself there.",
+          "After tracking finishes, automatically run the track-joining step that "
+          "reconnects fragments of the same insect's path. Desktop app only - when running "
+          "from the command line, run tools/stitch_tracks.py yourself.",
           SEC_STITCH, "General", widget="bool"),
     Field(("stitching", "max_gap_frames"), int, 60, "Max gap frames",
-          "Longest tracklet-to-tracklet gap (frames) worth even considering.",
+          "The longest break between two track fragments that is worth trying to bridge. "
+          "Longer gaps are left as separate tracks.",
           SEC_STITCH, "General", value_range=(1, None), widget="num",
           widget_opts={"unit": "frames"}),
     Field(("stitching", "jump_distance"), float, 35, "Jump distance",
-          "Base association distance (px, gap of 0 frames).",
+          "How far apart two track fragments may be, in pixels, to be joined when there is "
+          "no gap between them. The allowance grows with the length of the gap and the "
+          "insect's speed.",
           SEC_STITCH, "General", value_range=(0.0, None), widget="num", widget_opts={"unit": "px"}),
     Field(("stitching", "species_strict"), bool, True, "Species strict",
-          "Forbid linking two DL-confirmed tracklets of different species.",
+          "Refuse to join two fragments the AI detector identified as different species. "
+          "Turn off only if your model regularly confuses two of your classes.",
           SEC_STITCH, "General", widget="bool"),
 
     Field(("stitching", "gate_speed_multiplier"), float, 2.0, "Speed multiplier",
-          "Gate growth per px/frame of a tracklet's own exit speed.",
-          SEC_STITCH, "Adaptive gate", value_range=(0.0, None), widget="num"),
+          "Extra joining distance allowed per pixel-per-frame of the first fragment's exit "
+          "speed, so a fast-moving insect can be joined across a wider gap.",
+          SEC_STITCH, "Adaptive gate", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("stitching", "gate_missing_growth_px"), float, 5.0, "Missing-frame growth",
-          "Gate growth per frame of the gap being bridged.",
+          "Extra joining distance allowed for each frame of the gap being bridged.",
           SEC_STITCH, "Adaptive gate", value_range=(0.0, None), widget="num",
-          widget_opts={"unit": "px"}),
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("stitching", "gate_missing_growth_cap_frames"), int, 10, "Growth cap",
-          "Gap-length contribution to the gate stops growing beyond this.",
+          "Once the gap is this long, the joining distance stops growing with it.",
           SEC_STITCH, "Adaptive gate", value_range=(0, None), widget="num",
-          widget_opts={"unit": "frames"}),
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("stitching", "gate_max_multiplier"), float, 3.0, "Gate ceiling",
-          "Hard ceiling on the gate, as a multiple of jump_distance.",
-          SEC_STITCH, "Adaptive gate", value_range=(1.0, None), widget="num"),
+          "A hard ceiling on the joining distance, as a multiple of Jump distance.",
+          SEC_STITCH, "Adaptive gate", value_range=(1.0, None), widget="num", tier="expert"),
 
     Field(("stitching", "heading_max_deg"), float, 150, "Heading hard cutoff",
-          "Hard reject beyond this angle (degrees) between a tracklet's exit heading and "
-          "the candidate link.", SEC_STITCH, "Plausibility ranking",
-          value_range=(0.0, 180.0), widget="num", widget_opts={"unit": "deg"}),
+          "How sharp a turn an insect is allowed to make across a gap. When joining two "
+          "fragments, the second must not sit more than this many degrees off the direction "
+          "the first was travelling. 150° allows almost any turn including a near-reversal; "
+          "90° allows only forward-ish continuations.", SEC_STITCH, "Plausibility ranking",
+          value_range=(0.0, 180.0), widget="num", widget_opts={"unit": "deg"}, tier="expert"),
     Field(("stitching", "w_heading"), float, 2.0, "Heading cost weight",
-          "Soft per-degree cost weight - the main plausibility ranking signal.",
-          SEC_STITCH, "Plausibility ranking", value_range=(0.0, None), widget="num"),
+          "How strongly a change of direction counts against joining two fragments. This is "
+          "the main signal used to choose between competing joins. Higher = strongly "
+          "prefers joins that carry straight on.",
+          SEC_STITCH, "Plausibility ranking", value_range=(0.0, None), widget="num", tier="expert"),
     Field(("stitching", "w_appearance"), float, 0.0, "Appearance cost weight",
-          "Extra cost weight for an optional appearance/crop-similarity term.",
-          SEC_STITCH, "Plausibility ranking", value_range=(0.0, None), advanced=True,
-          widget="num"),
+          "How strongly the two fragments needing to look alike counts towards joining "
+          "them. 0 switches the appearance check off, which is the default.",
+          SEC_STITCH, "Plausibility ranking", value_range=(0.0, None),
+          widget="num", tier="expert"),
 )
 
 
@@ -723,3 +1121,144 @@ def sections() -> list[str]:
 def fields_in(section: str, group: str | None = None) -> list[Field]:
     return [f for f in SCHEMA
             if f.section == section and (group is None or f.group == group)]
+
+
+# One short, plain-language note per Setup-screen group, explaining what
+# the group is FOR before the user meets its individual fields. Keyed by
+# the exact title the Setup screen passes to _group() - a few UI groups
+# split one schema group in two (spatial filtering's include/exclude
+# boxes), so this is keyed by the on-screen heading rather than by
+# Field.group. A group with no entry here simply renders no note.
+GROUP_NOTES: dict[str, str] = {
+    "Which tracks get saved":
+        "Every saved track is a mix of sightings by the AI detector and sightings "
+        "by motion detection alone. A track is marked verified once enough of that "
+        "evidence came from the AI detector; below the bar it is saved as "
+        "unverified, and with no AI evidence at all as motion-only. Nothing here "
+        "deletes tracks - it decides how they are labelled.",
+    "Following an insect through a gap":
+        "When an insect is missed for a frame or two, Polytrack widens the area it "
+        "searches rather than ending the track. These settings control how much "
+        "wider, and for how long.",
+    "Starting a new track":
+        "Something newly seen does not become a track straight away - it has to be "
+        "seen again a few times first. This is the main defence against a single "
+        "wind-blown leaf turning into an insect.",
+    "Kalman filter":
+        "Only used when Motion prediction above is set to Kalman or EKF.",
+    "Motion detection":
+        "Motion detection compares each frame against the still background. It is "
+        "far cheaper than the AI detector and catches insects your model was never "
+        "trained on, but on its own it cannot tell an insect from a blowing leaf.",
+    "Secondary verification":
+        "An optional second model that re-checks each new detection before it is "
+        "accepted. Slower, but it removes false insects that the main detector was "
+        "confident about.",
+    "Windy footage - automatic handling":
+        "Polytrack watches how much of the scene is moving and quietly gets "
+        "stricter about starting new tracks during a gust, instead of throwing away "
+        "every motion detection in the frame.",
+    "Windy footage - strict mode":
+        "When a frame's movement looks like wind-blown foliage - either the whole "
+        "scene swaying, or many patches packed into one spot such as a single "
+        "rustling bush - the AI detector gets first say on every tracked insect. An "
+        "insect the AI detector misses can still be rescued by motion detection, "
+        "but only very close to where it was expected; looser matches are dropped "
+        "rather than allowed to invent tracks.",
+    "Spatial filtering - include zone":
+        "Restrict tracking to one rectangle of the frame. Everything outside it is "
+        "ignored completely.",
+    "Spatial filtering - exclude zone":
+        "Blank out one rectangle of the frame - a rustling hedge, a moving shadow - "
+        "while still tracking everywhere else.",
+    "Edge / compressed video":
+        "Insects near the edge of the frame are handled separately, because they "
+        "may be about to leave the scene entirely.",
+    "Position smoothing":
+        "Flowers drift between re-detections as they move in the wind or turn "
+        "towards the sun, so a flower's recorded position eases towards each new "
+        "detection instead of jumping straight to it.",
+    "Visit detection":
+        "A visit is only confirmed after the insect has stayed a moment, and only "
+        "ends after it has been away a moment, so a flicker in tracking cannot "
+        "invent a visit or split one in two.",
+    "Adaptive gate":
+        "How far apart two fragments may be and still be joined. The allowance "
+        "grows with the length of the gap and with how fast the insect was "
+        "travelling.",
+    "Plausibility ranking":
+        "When several joins are possible, these decide which is most believable - "
+        "mainly by how sharply the insect would have had to turn.",
+}
+
+
+# Some Setup-screen rows present two schema fields as one control (a
+# width x height pair, a min -> max range). Neither field's own help
+# describes the combined row, so the composite text lives here, keyed by
+# the shared parent path - ("insect_tracking", "blob_area_range") is
+# synthetic (min_blob_area/max_blob_area are two independent keys, not a
+# list) and exists only as a lookup handle for that row.
+COMPOSITE_HELP: dict[tuple, str] = {
+    ("output", "resolution"):
+        "Size of the annotated output video, in pixels. Larger = more detail "
+        "and a much bigger file. Leave this matching your source video unless "
+        "you need smaller files.",
+    ("insect_tracking", "blob_area_range"):
+        "The smallest and largest a patch of movement may be, in pixels, to be "
+        "considered a possible insect. Anything smaller is treated as sensor "
+        "noise, anything larger as a swaying branch or a shadow. Set these from "
+        "how big your insects actually look on screen.",
+    ("insect_tracking", "detector_properties", "dl_detection", "image_size"):
+        "Size each frame is resized to before the AI detector sees it. Should match "
+        "what the model was trained at, or detections will be poor.",
+    ("insect_tracking", "detector_properties", "secondary_verification", "image_size"):
+        "Size each cutout is resized to before the second-opinion detector sees "
+        "it. Should match what that model was trained at.",
+    ("flower_tracking", "detector_properties", "image_size"):
+        "Size each frame is resized to before the flower detector sees it. "
+        "Should match what the model was trained at.",
+}
+
+
+# Path -> help, for the UI to render as a field's subtitle. Before this,
+# every Setup-screen _add() call carried its own hand-written `desc`
+# string independent of the same field's Field.help here, and the two had
+# already drifted apart (iou_threshold, activity_scale_cap and
+# wind_min_cell_fraction each said materially different things in the two
+# places). The UI now renders Field.help, so there is one string per field
+# and docs/configuration.md cannot disagree with the screen.
+_HELP_BY_PATH: dict[tuple, str] = {f.path: f.help for f in SCHEMA}
+
+
+_UNIT_BY_PATH: dict[tuple, str] = {
+    f.path: f.widget_opts.get("unit", "") for f in SCHEMA}
+
+
+def unit_for(path) -> str:
+    """The declared unit of a field ("frames", "px", "s"), or "".
+
+    Read from the schema rather than off the widget: Stepper renders its
+    unit into a QLabel without keeping it as an attribute, so there is
+    nothing to interrogate on the control itself."""
+    key = tuple(path)
+    if key in _UNIT_BY_PATH:
+        return _UNIT_BY_PATH[key]
+    if key and isinstance(key[-1], int) and key[:-1] in _UNIT_BY_PATH:
+        return _UNIT_BY_PATH[key[:-1]]
+    return ""
+
+
+def help_for(path) -> str:
+    """Field.help for a dotted-path tuple/list, or "" if undeclared.
+
+    A composite row bound to one element of a list field (e.g. a zone
+    grid's four Steppers, a WxH pair) falls back to the list's own path
+    with the trailing index dropped, matching _is_advanced_path()."""
+    key = tuple(path)
+    if key in COMPOSITE_HELP:
+        return COMPOSITE_HELP[key]
+    if key in _HELP_BY_PATH:
+        return _HELP_BY_PATH[key]
+    if key and isinstance(key[-1], int) and key[:-1] in _HELP_BY_PATH:
+        return _HELP_BY_PATH[key[:-1]]
+    return ""

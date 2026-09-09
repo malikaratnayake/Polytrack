@@ -142,7 +142,6 @@ insect_tracking:
     enabled: False
     threshold: 0.53                    # Score >= threshold => "insect". Matches TRAIT's own tuned threshold.
     # model_path: "models/trait/xgboost_prauc.ubj"  # Defaults to the bundled model if unset.
-  compressed_video_time_jump: 100      # Time jump after which edge insects are re-evaluated (compressed video).
   edge_analysis:
     edge_pixels: 40                    # Pixels from the frame edge considered a border case.
     max_edge_occlusions: 32            # Max occlusion frames near the frame edge.

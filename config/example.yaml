@@ -57,7 +57,6 @@ insect_tracking:
   trait:
     enabled: false
     threshold: 0.53
-  compressed_video_time_jump: 100
   edge_analysis:
     edge_pixels: 40
     max_edge_occlusions: 32

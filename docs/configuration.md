@@ -4,371 +4,375 @@ Generated from `src/polytrack/config/schema.py` - do not hand-edit; regenerate w
 
 Every key below can be set in a Polytrack YAML config (see `config/default.yaml` for an annotated starting point, or `config/example.yaml` for a complete real-world configuration). Fields marked *optional* may be omitted entirely - the code falls back to a documented default.
 
+Every field carries a tier (see `docs/config-ux-plan.md`), which is also what the desktop Setup screen uses to decide how prominently to show it:
+
+- **essential** - a run cannot produce correct results until this is set. Always shown.
+- **tuning** - has a sensible default, but is what you legitimately change after looking at your first run's output.
+- **expert** - algorithm internals with tuned defaults; changing one without ground truth to measure against usually makes things worse.
+
 ## Input & Output
 
 ### Folders
 
-- **`directories.source`** — Path to a video file, or a directory of videos.
+- **`directories.source`** _(essential)_ — The video file, or the folder of video files, you want to process.
   (type: `str`; default: `'REPLACE_WITH_INPUT_VIDEO_OR_DIRECTORY'`)
-- **`directories.output`** — Path to write processed output.
+- **`directories.output`** _(essential)_ — Where Polytrack writes everything it produces: the annotated video, the track spreadsheets, and the insect snapshots.
   (type: `str`; default: `'REPLACE_WITH_OUTPUT_DIRECTORY'`)
 
 ### Source
 
-- **`source.compressed_video`** — Indicates if the input video is compressed (see EcoMotionZip).
+- **`source.compressed_video`** _(tuning)_ — Turn on if your videos came out of EcoMotionZip, which drops still frames and records what it removed in a separate CSV. Polytrack needs to know so it can map results back to real recording times. Leave off for ordinary video.
   (type: `bool`; default: `False`)
-- **`source.compression_info`** _(advanced)_ — Filepath to the compression sidecar CSV, if compressed_video is True.
+- **`source.compression_info`** _(tuning)_ — The CSV that came with your compressed video. Required whenever Compressed video is on - without it, the times in your results will be wrong.
   (type: `str`; default: `''`)
-- **`source.skip_frames`** — Skip and only process odd frames (deinterlaced videos).
+- **`source.skip_frames`** _(tuning)_ — Processes only every other frame. Halves processing time and is the right choice for interlaced footage, but fast insects travel twice as far between the frames Polytrack sees.
   (type: `bool`; default: `False`)
-- **`source.start_frame`** — Start processing from this frame number (1-indexed). 0 or 1 = from the beginning.
+- **`source.start_frame`** _(tuning)_ — Begin at this frame instead of at the start of the video, counting from 1. Use it to skip a setup period at the beginning of a recording. 0 and 1 both mean “from the beginning”.
   (type: `int`; default: `0`; range: (0, None))
-- **`source.device`** — "auto" or explicit device string (e.g., "cuda:0", "cpu").
+- **`source.device`** _(essential)_ — Which processor runs the AI detector. “auto” uses a graphics card if one is available and falls back to the CPU otherwise. A CPU run is typically tens of times slower, so set this deliberately if you have a GPU.
   (type: `str`; default: `'auto'`; choices: ['auto', 'cpu', 'cuda:0', 'mps'])
 
 ### Output video
 
-- **`output.resolution.0`** — Width of the output video in pixels.
+- **`output.resolution.0`** _(tuning)_ — Width of the annotated output video, in pixels.
   (type: `int`; default: `1920`; range: (16, None))
-- **`output.resolution.1`** — Height of the output video in pixels.
+- **`output.resolution.1`** _(tuning)_ — Height of the annotated output video, in pixels.
   (type: `int`; default: `1080`; range: (16, None))
-- **`output.codec`** — Codec used for the output video.
+- **`output.codec`** _(expert)_ — The video format the annotated output is written in. “mp4v” plays almost everywhere; change this only if your video player refuses the output.
   (type: `str`; default: `'mp4v'`; choices: ['mp4v', 'avc1', 'XVID', 'MJPG'])
-- **`output.save`** — Save the annotated video output to a file.
+- **`output.save`** _(essential)_ — Writes the annotated video, with tracks drawn on it, to the output folder. The track spreadsheets are written either way, so turn this off to save a lot of disk space if you only need the numbers.
   (type: `bool`; default: `True`)
-- **`output.show`** — Display the video output during processing.
+- **`output.show`** _(tuning)_ — Opens a window showing each frame as it is processed. Useful for checking a setup on your own machine. It needs a display, so it will fail or hang on a computing cluster, and it cannot be used with more than one parallel worker.
   (type: `bool`; default: `False`)
-- **`output.save_insect_snapshots`** — Save per-insect snapshot images for manual verification.
+- **`output.save_insect_snapshots`** _(tuning)_ — Saves a small cut-out image of every insect so you can check by eye what was detected. Costs disk space, but it is the fastest way to spot a model that is mis-detecting.
   (type: `bool`; default: `True`)
-- **`output.log_level`** — Console/file logging level (DEBUG, INFO, WARNING, ERROR).
+- **`output.log_level`** _(expert)_ — How much detail Polytrack writes to its log. INFO suits normal use; DEBUG is very verbose and mainly useful when reporting a problem.
   (type: `str`; default: `'INFO'`; choices: ['DEBUG', 'INFO', 'WARNING', 'ERROR'])
-- **`output.compressed_time_as_filename`** _(advanced)_ — Use compressed-video time as filenames for insect detections.
+- **`output.compressed_time_as_filename`** _(expert)_ — Names each saved insect image after its real recording time rather than its frame number. Only meaningful for compressed video.
   (type: `bool`; default: `False`)
 
 ## Insect Tracking
 
 ### Target classes
 
-- **`insect_tracking.labels`** — Human-readable labels for tracked insect classes.
+- **`insect_tracking.labels`** _(essential)_ — The names of the insect types you want to track, for example “honeybee”. These are your own labels and they appear in the output video and the spreadsheets.
   (type: `list`; default: `['insect']`)
-- **`insect_tracking.classes`** — Class IDs corresponding to tracked insect classes.
+- **`insect_tracking.classes`** _(essential)_ — The number your detection model uses internally for each name above, in the same order. If these do not match your model, nothing will be detected.
   (type: `list`; default: `[0]`)
 
 ### Algorithms
 
-- **`insect_tracking.prediction_method`** — Algorithm for predicting insect movement.
+- **`insect_tracking.prediction_method`** _(expert)_ — How Polytrack guesses where an insect will be next. ConstantVelocity assumes it carries on the way it was heading and suits most footage. The Kalman options also model acceleration and use the three Kalman settings below.
   (type: `list`; default: `['ConstantVelocity']`; choices: ['ConstantVelocity', 'KalmanFilter', 'ExtendedKalmanFilter'])
-- **`insect_tracking.assignment_method`** — Algorithm for assigning detections to tracks.
+- **`insect_tracking.assignment_method`** _(expert)_ — How detections are matched to the insects already being tracked, each frame. Hungarian finds the combination with the lowest total error across all insects at once; ABP matches each insect to its nearest detection in turn. Hungarian is more reliable when insects pass close to one another.
   (type: `list`; default: `['HungarianMethod']`; choices: ['HungarianMethod', 'ABP'])
 
 ### Detection & tracking
 
-- **`insect_tracking.detection_interval`** — Frames between re-evaluating insect positions.
+- **`insect_tracking.detection_interval`** _(tuning)_ — How often the AI detector runs a full sweep looking for insects that have just arrived. Between sweeps, insects already being tracked are followed by motion detection, which is far cheaper. Lower = notices arrivals sooner but takes longer to process.
   (type: `int`; default: `300`; range: (1, None))
-- **`insect_tracking.min_track_length`** — Minimum frames a track must span to be saved.
+- **`insect_tracking.min_track_length`** _(tuning)_ — Throw away any track shorter than this. Raise it to clear out brief flickers of noise; lower it if you need to record very short visits.
   (type: `int`; default: `10`; range: (1, None))
-- **`insect_tracking.max_occlusions`** — Max frames an insect can be occluded and still be tracked.
+- **`insect_tracking.max_occlusions`** _(tuning)_ — How long an insect may vanish - behind a leaf, or simply undetected - before Polytrack gives up and ends the track. Higher = follows insects through longer hidden stretches, at the risk of joining two different insects into one track.
   (type: `int`; default: `60`; range: (0, None))
-- **`insect_tracking.max_occlusions_on_flower`** _(advanced)_ — Max frames an insect can be occluded while on a flower.
+- **`insect_tracking.max_occlusions_on_flower`** _(expert)_ — The same allowance, but for an insect last seen on a flower, where it is probably feeding and partly hidden. Usually set higher than the general allowance.
   (type: `int`; default: `150`; range: (0, None))
-- **`insect_tracking.new_track_distance_thresh`** — Suppress new tracks within this distance of an existing one.
+- **`insect_tracking.new_track_distance_thresh`** _(expert)_ — Stops a second track being started right on top of one that already exists. Raise it if single insects are being tracked twice.
   (type: `int`; default: `5`; range: (0, None))
-- **`insect_tracking.min_blob_area`** — Minimum area (px) for a detected insect blob.
+- **`insect_tracking.min_blob_area`** _(tuning)_ — The smallest a patch of movement may be, in pixels, to be considered a possible insect. Anything smaller is treated as sensor noise.
   (type: `int`; default: `5`; range: (0, None))
-- **`insect_tracking.max_blob_area`** — Maximum area (px) for a detected insect blob.
+- **`insect_tracking.max_blob_area`** _(tuning)_ — The largest a patch of movement may be, in pixels, to be considered a possible insect. Anything larger is treated as a swaying branch or a shadow.
   (type: `int`; default: `8000`; range: (0, None))
-- **`insect_tracking.insect_boundary_extension`** _(advanced)_ — Scale factor to extend the boundary around detected insects.
+- **`insect_tracking.insect_boundary_extension`** _(expert)_ — How much room to leave around an insect when cutting out its picture. 2.5 means the saved snapshot is 2.5 times the detected box, so wings and legs are not clipped.
   (type: `float`; default: `2.5`; range: (1.0, None))
-- **`insect_tracking.iou_threshold`** _(advanced)_ — IoU threshold for validating insect detections.
+- **`insect_tracking.iou_threshold`** _(expert)_ — How much two detection boxes must overlap before they are treated as the same insect. 0 switches this check off, which is the default and suits most setups.
   (type: `float`; default: `0`; range: (0.0, 1.0))
-- **`insect_tracking.jump_distance.0`** — Max px an insect moves between frames with AI (DL) detection.
+- **`insect_tracking.jump_distance.0`** _(tuning)_ — The furthest an insect is expected to travel between two frames, in pixels, when the AI detector found it. This is the starting size of the search area; it widens automatically for fast-moving insects. Too small and fast insects are lost, too large and nearby insects get confused with each other.
   (type: `int`; default: `50`; range: (0, None))
-- **`insect_tracking.jump_distance.1`** _(advanced)_ — Max px an insect moves between frames with foreground (FGBG) detection.
+- **`insect_tracking.jump_distance.1`** _(expert)_ — The same distance budget, but for insects found by motion detection rather than by the AI detector.
   (type: `int`; default: `50`; range: (0, None))
-- **`insect_tracking.record_yolo_bbox`** _(advanced)_ — Also save normalized YOLO-format bbox columns in the insect CSV.
+- **`insect_tracking.record_yolo_bbox`** _(expert)_ — Adds the raw detection box coordinates to the insect spreadsheet, in the format used for training models. Turn on if you plan to reuse these results as training data.
   (type: `bool`; default: `False`)
 
-### Track verification
+### Which tracks get saved
 
-- **`insect_tracking.verified_confidence_ratio_threshold`** — Fraction of a track's dl+fgbg evidence that must be DL (confidence >= detection_confidence_floor) for it to count as verified, once it has at least one hit at the full detection_confidence gate.
+- **`insect_tracking.verified_confidence_ratio_threshold`** _(tuning)_ — How sure we must be that a track is a real insect. Each track is a mix of sightings by the AI detector and sightings by motion detection alone; this is the share that must come from the AI detector before the track is marked verified in your results. Higher = fewer, cleaner tracks. Raise it if your output is full of false insects; lower it if real visits are being left unverified.
   (type: `float`; default: `0.25`; range: (0.0, 1.0))
-- **`insect_tracking.stationary_verified_max_displacement`** — If dl_confirmed_ratio is 1.0 but displacement is below this, save as unverified.
+- **`insect_tracking.stationary_verified_max_displacement`** _(tuning)_ — Rejects “insects” that never moved. A track the AI detector was completely confident about, but which travelled less than this many pixels from start to finish, is almost always a leaf or a mark on the lens - it is saved, but not marked verified.
   (type: `float`; default: `6.0`; range: (0.0, None))
-- **`insect_tracking.trait.enabled`** — Score every saved track with TRAIT, a trajectory-shape insect classifier (informational only, never affects which tracks are kept).
+- **`insect_tracking.trait.enabled`** _(tuning)_ — Scores every saved track on the shape of its path using TRAIT, a separate classifier that recognises insect-like movement. The score is recorded alongside your results for reference and never changes which tracks are kept.
   (type: `bool`; default: `False`)
-- **`insect_tracking.trait.threshold`** _(advanced)_ — Score >= threshold => "insect". Matches TRAIT's own tuned threshold.
+- **`insect_tracking.trait.threshold`** _(expert)_ — The TRAIT score at or above which a path's shape is called insect-like. The default matches the value TRAIT's own authors tuned.
   (type: `float`; default: `0.53`; range: (0.0, 1.0))
-- **`insect_tracking.trait.model_path`** _(optional, advanced)_ — Path to a TRAIT xgboost model file. Defaults to the bundled model (models/trait/xgboost_prauc.ubj) if unset.
+- **`insect_tracking.trait.model_path`** _(expert, optional)_ — Use a different TRAIT scoring model instead of the one bundled with Polytrack. Leave blank unless you have trained your own.
   (type: `str`; default: `None`)
 
-### Adaptive association gate
+### Following an insect through a gap
 
-- **`insect_tracking.missing_jump_scale`** — Multiplier for relaxed association on missing tracks.
+- **`insect_tracking.missing_jump_scale`** _(expert)_ — How far to widen the search when an insect disappears for a frame. When a track goes missing, Polytrack looks again over a larger area before giving up. 1.5 means “look 50% further than normal”. Higher = better at following insects through brief occlusions, more likely to jump onto the wrong target.
   (type: `float`; default: `1.5`; range: (0.0, None))
-- **`insect_tracking.gate_speed_multiplier`** — Gate growth per px/frame of a track's last-known speed.
+- **`insect_tracking.gate_speed_multiplier`** _(expert)_ — Extra search area given to fast-moving insects. At the default of 2, a bee travelling 10 pixels per frame gets a search area 20 pixels wider than a stationary one. Higher = keeps up with fast fliers, more risk of swapping identities in a crowd.
   (type: `float`; default: `2.0`; range: (0.0, None))
-- **`insect_tracking.gate_missing_growth_px`** — Gate growth per consecutive missing frame.
+- **`insect_tracking.gate_missing_growth_px`** _(expert)_ — How much wider the search area gets for each frame an insect stays missing. Lets a track survive a short disappearance without the search area growing without limit.
   (type: `float`; default: `5.0`; range: (0.0, None))
-- **`insect_tracking.gate_missing_growth_cap_frames`** — Missing-frame count stops adding to the gate beyond this.
+- **`insect_tracking.gate_missing_growth_cap_frames`** _(expert)_ — After this many missing frames the search area stops growing, so a long-lost track cannot eventually match anything on screen.
   (type: `int`; default: `10`; range: (0, None))
-- **`insect_tracking.gate_max_multiplier`** — Hard ceiling on the adaptive gate, as a multiple of jump_distance.
+- **`insect_tracking.gate_max_multiplier`** _(expert)_ — A hard ceiling on how far the search area may ever grow, as a multiple of Jump distance. 3 means it can never exceed three times the base distance, however fast or long-missing the insect.
   (type: `float`; default: `3.0`; range: (1.0, None))
 
-### New-track persistence
+### Starting a new track
 
-- **`insect_tracking.new_track_min_hits_dl`** — Hits required for a DL-sourced candidate (already model-confidence-gated).
+- **`insect_tracking.new_track_min_hits_dl`** _(tuning)_ — How many separate sightings are needed before a new insect becomes a real track, when the AI detector is the one seeing it. The detector's own confidence has already been checked, so 1 is usually enough.
   (type: `int`; default: `1`; range: (1, None))
-- **`insect_tracking.new_track_min_hits_fgbg`** — Hits required for an FGBG-only candidate.
+- **`insect_tracking.new_track_min_hits_fgbg`** _(tuning)_ — How many separate sightings are needed before something becomes a track when the AI detector never confirmed it - motion alone. Higher = far fewer wind and debris tracks, but very brief real visits are missed. Raise this first if windy footage is producing junk.
   (type: `int`; default: `2`; range: (1, None))
-- **`insect_tracking.new_track_activity_hit_growth`** — Extra hits required per unit of scene_activity_scale above calm.
+- **`insect_tracking.new_track_activity_hit_growth`** _(expert)_ — Demands extra sightings when the scene is busier than usual, so a gust of wind has to work harder to start a track. Higher = stricter in wind, more likely to miss brief real visits.
   (type: `float`; default: `3.0`; range: (0.0, None))
-- **`insect_tracking.new_track_pending_expiry_frames`** — Drop a pending candidate not re-matched within this many frames.
+- **`insect_tracking.new_track_pending_expiry_frames`** _(expert)_ — How long a possible new insect is remembered while waiting to be seen again. If it is not re-sighted within this many frames it is forgotten.
   (type: `int`; default: `5`; range: (1, None))
-- **`insect_tracking.new_track_pending_match_distance`** _(optional)_ — Base distance (px) to match a new detection to a pending candidate across frames. Defaults to jump_distance[0] (the DL association budget) if unset - NOT new_track_distance_thresh, which is a much tighter check for suppressing a pending candidate that lands on top of an already-confirmed track. A real insect can move up to jump_distance px/frame, so a tighter default here would make the persistence gate select for stationary debris.
+- **`insect_tracking.new_track_pending_match_distance`** _(expert, optional)_ — How far away a new sighting may be and still count as the same possible insect. Best left unset: it then follows Jump distance (AI detector), which is tuned to how fast a real insect actually moves. Setting it tighter makes this check select for things that do not move, which is the opposite of what it is for.
   (type: `float`; default: `None`; range: (0.0, None))
-- **`insect_tracking.new_track_pending_speed_multiplier`** _(advanced)_ — Further widens the pending-match gate by a candidate's own observed speed (px/frame) between hits, so a fast-moving candidate keeps matching its own pending entry instead of spawning duplicates.
+- **`insect_tracking.new_track_pending_speed_multiplier`** _(expert)_ — Widens the matching distance above for a possible insect that is itself moving quickly, so a fast arrival keeps matching its own record instead of spawning several duplicates.
   (type: `float`; default: `2.0`; range: (0.0, None))
-- **`insect_tracking.new_track_pending_max_age_frames`** _(optional, advanced)_ — Hard cap (frames since first sighting) on how long a pending candidate may keep accumulating hits before it expires outright, independent of the re-match expiry above.
+- **`insect_tracking.new_track_pending_max_age_frames`** _(expert, optional)_ — The longest a possible new insect may keep collecting sightings before it is discarded outright, however recently it was last seen. A backstop against something slowly accumulating sightings forever.
   (type: `int`; default: `60`; range: (1, None))
-- **`insect_tracking.allow_fgbg_new_tracks`** _(optional, advanced)_ — Whether an FGBG-only sighting (no DL evidence at all) may start a new pending candidate. Disable to require every new track to have at least one DL hit.
+- **`insect_tracking.allow_fgbg_new_tracks`** _(tuning, optional)_ — Whether something seen only by motion detection, and never confirmed by the AI detector, may start a new track at all. Turn off to require AI evidence for every track: the strongest single defence against wind and debris, at the cost of missing insects your model does not recognise.
   (type: `bool`; default: `True`)
 
-### Kalman filter (advanced)
+### Kalman filter
 
-- **`insect_tracking.kalman_initial_covariance`** _(optional, advanced)_ — Starting position uncertainty for a new Kalman/EKF filter.
+- **`insect_tracking.kalman_initial_covariance`** _(expert, optional)_ — How unsure the motion predictor is about where a brand-new insect is. Higher = it trusts the first few detections more than its own guess. Only used when Motion prediction is Kalman or EKF.
   (type: `float`; default: `None`; range: (0.0, None))
-- **`insect_tracking.kalman_process_noise`** _(optional, advanced)_ — How much the Kalman/EKF filter trusts its own motion model.
+- **`insect_tracking.kalman_process_noise`** _(expert, optional)_ — How much the motion predictor trusts its own guess rather than the camera. Low = it assumes insects fly smoothly and irons out jitter. High = it follows every detection closely, including noisy ones. Only used when Motion prediction is Kalman or EKF.
   (type: `float`; default: `None`; range: (0.0, None))
-- **`insect_tracking.kalman_observation_noise`** _(optional, advanced)_ — How much the Kalman/EKF filter trusts each new detection.
+- **`insect_tracking.kalman_observation_noise`** _(expert, optional)_ — How much the motion predictor trusts each new detection. Higher = it treats detections as noisy and leans on its own smooth prediction instead. Only used when Motion prediction is Kalman or EKF.
   (type: `float`; default: `None`; range: (0.0, None))
 
-### New-track persistence
+### Starting a new track
 
-- **`insect_tracking.dl_rescue_require_species_match`** _(optional, advanced)_ — When a missing track is rescued by a DL detection at the relaxed missing-track gate, require the detection's class to match the track's own species (see missing_jump_scale_by_class).
+- **`insect_tracking.dl_rescue_require_species_match`** _(expert, optional)_ — When a missing insect is picked up again by the AI detector at the widened search area, require the detector to agree it is the same species. Turn off if your model regularly confuses two of your classes but still follows the same physical insect correctly.
   (type: `bool`; default: `True`)
-- **`insect_tracking.missing_jump_scale_by_class`** _(optional, advanced)_ — Per-class override of missing_jump_scale, in the same order as insect_tracking.classes - lets one species (e.g. a fast-flying moth) get a wider missing-track rescue gate than the rest without loosening it globally.
+- **`insect_tracking.missing_jump_scale_by_class`** _(expert, optional)_ — Give individual species their own value for Missing rescue scale, listed in the same order as your tracked labels. Lets one fast-flying species get a wider search area without loosening it for everything else. Leave blank to use the same value for all.
   (type: `list`; default: `None`)
 
 ### Edge / compressed video
 
-- **`insect_tracking.compressed_video_time_jump`** _(advanced)_ — Time jump after which edge insects are re-evaluated (compressed video).
-  (type: `int`; default: `100`; range: (0, None))
-- **`insect_tracking.edge_analysis.edge_pixels`** _(advanced)_ — Pixels from the frame edge considered a border case.
+- **`insect_tracking.edge_analysis.edge_pixels`** _(expert)_ — How close to the edge of the frame an insect must be, in pixels, to be treated as a border case. Insects near the edge are handled more carefully because they may be about to leave the scene.
   (type: `int`; default: `40`; range: (0, None))
-- **`insect_tracking.edge_analysis.max_edge_occlusions`** _(advanced)_ — Max occlusion frames near the frame edge.
+- **`insect_tracking.edge_analysis.max_edge_occlusions`** _(expert)_ — How long an insect near the frame edge may go missing before its track is ended. Usually shorter than the general allowance, because an insect at the edge has probably flown out of shot.
   (type: `int`; default: `32`; range: (0, None))
-- **`insect_tracking.edge_analysis.continious_analysis`** _(advanced)_ — Enable continuous analysis of edge insects.
+- **`insect_tracking.edge_analysis.continious_analysis`** _(expert)_ — Keeps re-examining insects near the frame edge on every frame, rather than only when they are first noticed there.
   (type: `bool`; default: `False`)
-- **`insect_tracking.edge_analysis.compressed_video_time_jump`** _(advanced)_ — Time jump for edge re-evaluation, compressed-video variant.
+- **`insect_tracking.edge_analysis.compressed_video_time_jump`** _(expert)_ — For compressed video: how big a jump in recording time must be before insects near the frame edge are re-examined. Compressed video can skip long still periods, during which an insect at the edge has almost certainly gone.
   (type: `int`; default: `100`; range: (0, None))
 
 ### Spatial filtering
 
-- **`insect_tracking.spatial_filtering.use_include_zone`** — Only track insects inside include_zone_coord.
+- **`insect_tracking.spatial_filtering.use_include_zone`** _(tuning)_ — Only track insects inside a rectangle you choose, ignoring everything outside it. Use it to exclude a busy background such as a path or a neighbouring plot.
   (type: `bool`; default: `False`)
-- **`insect_tracking.spatial_filtering.include_zone_coord`** — x1, y1, x2, y2 in source pixels.
+- **`insect_tracking.spatial_filtering.include_zone_coord`** _(tuning)_ — The rectangle to track inside, as two corners in source-video pixels: left, top, then right, bottom.
   (type: `list`; default: `[0, 0, 0, 0]`)
-- **`insect_tracking.spatial_filtering.use_exclude_zone`** _(advanced)_ — Ignore insects inside exclude_zone_coord.
+- **`insect_tracking.spatial_filtering.use_exclude_zone`** _(tuning)_ — Ignore insects inside a rectangle you choose. Use it to blank out a single trouble spot - a rustling hedge, a moving shadow - while still tracking everywhere else.
   (type: `bool`; default: `False`)
-- **`insect_tracking.spatial_filtering.exclude_zone_coord`** _(advanced)_ — x1, y1, x2, y2 in source pixels.
+- **`insect_tracking.spatial_filtering.exclude_zone_coord`** _(tuning)_ — The rectangle to ignore, as two corners in source-video pixels: left, top, then right, bottom.
   (type: `list`; default: `[0, 0, 0, 0]`)
 
 ## Detection Models
 
 ### Primary detector
 
-- **`insect_tracking.detector_properties.dl_detection.model`** — Path to the primary insect-detection model (.pt/.onnx/.engine for YOLO, .pth for RF-DETR).
+- **`insect_tracking.detector_properties.dl_detection.model`** _(essential)_ — The trained AI model file that finds your insects. YOLO models end in .pt, .onnx or .engine; RF-DETR models end in .pth.
   (type: `str`; default: `'REPLACE_WITH_INSECT_MODEL_PATH.pt'`)
-- **`insect_tracking.detector_properties.dl_detection.architecture`** — "auto" (infer from file extension), "yolo", or "rfdetr".
+- **`insect_tracking.detector_properties.dl_detection.architecture`** _(tuning)_ — Which kind of AI detector the model file is. “auto” works this out from the file extension and is almost always right.
   (type: `str`; default: `'auto'`; choices: ['auto', 'yolo', 'rfdetr'])
-- **`insect_tracking.detector_properties.dl_detection.detection_confidence`** — Minimum confidence per tracked class.
+- **`insect_tracking.detector_properties.dl_detection.detection_confidence`** _(essential)_ — How sure the AI detector must be before it reports an insect, from 0 to 1. Lower = finds more insects but more false ones. This is the single biggest lever on your results, and the right value differs for every model.
   (type: `list`; default: `[0.2]`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.dl_detection.detection_confidence_floor`** — Inference floor; below this, detections are discarded.
+- **`insect_tracking.detector_properties.dl_detection.detection_confidence_floor`** _(tuning)_ — The weakest detection Polytrack will even look at; anything below this is thrown away. Kept lower than Detection confidence so that faint repeat sightings can still support a track that has already been confirmed once.
   (type: `list`; default: `[0.05]`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.dl_detection.image_size.0`** — Inference image width.
+- **`insect_tracking.detector_properties.dl_detection.image_size.0`** _(tuning)_ — Width each frame is resized to before the AI detector sees it. Should match what the model was trained at, or detections will be poor.
   (type: `int`; default: `1024`; range: (64, None))
-- **`insect_tracking.detector_properties.dl_detection.image_size.1`** _(advanced)_ — Inference image height.
+- **`insect_tracking.detector_properties.dl_detection.image_size.1`** _(expert)_ — Height each frame is resized to before the AI detector sees it. Should match what the model was trained at.
   (type: `int`; default: `1024`; range: (64, None))
-- **`insect_tracking.detector_properties.dl_detection.use_fp16`** — Half-precision inference on CUDA-capable GPUs.
+- **`insect_tracking.detector_properties.dl_detection.use_fp16`** _(tuning)_ — Runs the AI detector at half precision, which is faster and uses less memory on an NVIDIA graphics card. Has no effect on a CPU or an Apple GPU.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.dl_detection.iou_threshold`** _(advanced)_ — NMS IoU threshold. Ultralytics only - RF-DETR does its own set prediction and ignores this.
+- **`insect_tracking.detector_properties.dl_detection.iou_threshold`** _(expert)_ — How much two overlapping boxes from the AI detector must overlap before the weaker one is dropped as a duplicate. Applies to YOLO models only - RF-DETR removes its own duplicates and ignores this.
   (type: `float`; default: `0`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.dl_detection.optimize_for_inference`** — RF-DETR only: trace/compile the model once at load for faster inference. Ignored by the YOLO backend.
+- **`insect_tracking.detector_properties.dl_detection.optimize_for_inference`** _(expert)_ — Compiles an RF-DETR model once when it loads, making every later frame faster at the cost of a slower start. Ignored by YOLO models.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.dl_detection.rfdetr_variant`** _(optional)_ — nano/small/medium/base/large - only needed if loading fails with "Could not infer model class..." (this checkpoint's own metadata doesn't say which size it is).
+- **`insect_tracking.detector_properties.dl_detection.rfdetr_variant`** _(expert, optional)_ — The size of RF-DETR model this file holds. Only needed if loading fails with “Could not infer model class”, which means the file does not record its own size.
   (type: `str`; default: `None`; choices: ['nano', 'small', 'medium', 'base', 'large'])
-- **`insect_tracking.detector_properties.dl_detection.class_id_offset`** _(optional, advanced)_ — Some checkpoints (e.g. Roboflow-exported COCO) come out with every real detection shifted one class id above what `classes:` expects. Set to 1 to compensate; see detection_backends.py's "Class id offset" note.
+- **`insect_tracking.detector_properties.dl_detection.class_id_offset`** _(expert, optional)_ — Shifts every class number the model reports by this amount. Some exported models number their classes one higher than expected; set this to 1 if all your detections are being read as the wrong species.
   (type: `int`; default: `0`)
 
 ### Secondary verification
 
-- **`insect_tracking.detectors`** — Insect detection methods to run - any subset of dl_detection, fgbg_detection, secondary_verification. The Setup screen currently only exposes toggling secondary_verification (validate new detections with a 2nd model before confirming them); dl_detection/fgbg_detection are set once here from the template's own on/off choice.
+- **`insect_tracking.detectors`** _(tuning)_ — Which detection methods run. The AI detector recognises the species you trained it on; motion detection finds anything that moves, which is cheap but easily fooled by wind; second-opinion verification re-checks each new detection with a second model before accepting it. At least one must stay switched on.
   (type: `list`; default: `['dl_detection', 'fgbg_detection']`; choices: ['dl_detection', 'fgbg_detection', 'secondary_verification'])
-- **`insect_tracking.detector_properties.secondary_verification.model`** — Path to the secondary verification model (optional).
+- **`insect_tracking.detector_properties.secondary_verification.model`** _(tuning)_ — The second AI model used to double-check new detections before they are accepted. Slower, but cuts down on false insects.
   (type: `str`; default: `''`)
-- **`insect_tracking.detector_properties.secondary_verification.architecture`** — "auto", "yolo", or "rfdetr".
+- **`insect_tracking.detector_properties.secondary_verification.architecture`** _(expert)_ — Which kind of AI detector the second model file is. “auto” works it out from the file extension.
   (type: `str`; default: `'auto'`; choices: ['auto', 'yolo', 'rfdetr'])
-- **`insect_tracking.detector_properties.secondary_verification.detection_confidence`** — Confidence for the primary class.
+- **`insect_tracking.detector_properties.secondary_verification.detection_confidence`** _(tuning)_ — How sure the second model must be to confirm a detection, from 0 to 1.
   (type: `list`; default: `[0.5]`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.secondary_verification.black_pixel_threshold`** _(advanced)_ — Fraction of black pixels in a crop above which it's rejected.
+- **`insect_tracking.detector_properties.secondary_verification.black_pixel_threshold`** _(expert)_ — Discards cut-outs that are mostly empty black. When an insect is right at the edge of the frame its cut-out is padded with black; above this fraction the second model refuses to judge it. 0.5 rejects anything more than half black.
   (type: `float`; default: `0.5`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.secondary_verification.image_size.0`** _(advanced)_ — Inference image width.
+- **`insect_tracking.detector_properties.secondary_verification.image_size.0`** _(expert)_ — Width each cut-out is resized to before the second model sees it. Should match what that model was trained at.
   (type: `int`; default: `640`; range: (64, None))
-- **`insect_tracking.detector_properties.secondary_verification.image_size.1`** _(advanced)_ — Inference image height.
+- **`insect_tracking.detector_properties.secondary_verification.image_size.1`** _(expert)_ — Height each cut-out is resized to before the second model sees it. Should match what that model was trained at.
   (type: `int`; default: `640`; range: (64, None))
-- **`insect_tracking.detector_properties.secondary_verification.rfdetr_variant`** _(optional)_ — nano/small/medium/base/large.
+- **`insect_tracking.detector_properties.secondary_verification.rfdetr_variant`** _(expert, optional)_ — The size of RF-DETR model the second model file holds. Only needed if loading fails.
   (type: `str`; default: `None`; choices: ['nano', 'small', 'medium', 'base', 'large'])
-- **`insect_tracking.detector_properties.secondary_verification.class_id_offset`** _(optional, advanced)_ — See the primary detector's class_id_offset note.
+- **`insect_tracking.detector_properties.secondary_verification.class_id_offset`** _(expert, optional)_ — Shifts every class number the second model reports, exactly as for the main detector.
   (type: `int`; default: `0`)
 
-### Foreground segmentation
+### Motion detection
 
-- **`insect_tracking.detector_properties.fgbg_detection.model`** — "MOG2" or "FrameDifference".
+- **`insect_tracking.detector_properties.fgbg_detection.model`** _(expert)_ — How motion detection separates moving things from the still background. MOG2 learns the background over time and copes with gradual light changes; FrameDifference simply compares consecutive frames, which is faster but noisier.
   (type: `list`; default: `['MOG2']`; choices: ['MOG2', 'FrameDifference'])
-- **`insect_tracking.detector_properties.fgbg_detection.movement_threshold`** — Intensity threshold for motion. Must stay below 127 (see detect_shadows).
+- **`insect_tracking.detector_properties.fgbg_detection.movement_threshold`** _(tuning)_ — How much a pixel's brightness must change to count as movement, from 0 to 255. Lower = notices fainter movement, including more noise. Keep it below 127.
   (type: `int`; default: `80`; range: (0, 255))
-- **`insect_tracking.detector_properties.fgbg_detection.dilate_kernel_size`** — Kernel size for blob dilation.
+- **`insect_tracking.detector_properties.fgbg_detection.dilate_kernel_size`** _(expert)_ — Grows each patch of movement by this many pixels, so an insect broken into fragments is joined back into one patch.
   (type: `int`; default: `4`; range: (0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.warmup_frames`** — MOG2 background warmup.
+- **`insect_tracking.detector_properties.fgbg_detection.warmup_frames`** _(expert)_ — How many frames motion detection watches before it starts reporting anything, so that it has learned what the still background looks like.
   (type: `int`; default: `5`; range: (0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.downscale_factor`** _(advanced)_ — Downscale the frame before FGBG (1 = no downscale).
+- **`insect_tracking.detector_properties.fgbg_detection.downscale_factor`** _(expert)_ — Shrinks the frame before looking for movement, which is faster but misses small insects. 1 means no shrinking.
   (type: `int`; default: `1`; range: (1, None))
-- **`insect_tracking.detector_properties.fgbg_detection.detect_shadows`** _(advanced)_ — MOG2 shadow detection. Only meaningful if movement_threshold >= 127 (MOG2's shadow-pixel value) - below that, shadow pixels already pass the threshold as foreground either way, so this just adds cost for no behavioural change.
+- **`insect_tracking.detector_properties.fgbg_detection.detect_shadows`** _(expert)_ — Asks the background model to label shadows separately. This only has any effect when Movement threshold is 127 or above; below that, shadow pixels already count as movement either way. MOG2 only.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.fgbg_detection.show`** _(advanced)_ — Display the raw FGBG mask during processing.
+- **`insect_tracking.detector_properties.fgbg_detection.show`** _(expert)_ — Opens a window showing the raw motion-detection mask. A diagnostic view for working out why wind or shadows are being picked up. Needs a display, so it will fail or hang on a computing cluster.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.fgbg_detection.clean_detections`** _(advanced)_ — Remove FGBG blobs that closely track a previous-frame blob's position/area (likely static noise, not an insect).
+- **`insect_tracking.detector_properties.fgbg_detection.clean_detections`** _(tuning)_ — Discards patches of movement that stay in the same place and stay the same size frame after frame - almost always a mark on the lens or a still object, not an insect.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.fgbg_detection.clean_distance_thresh`** _(advanced)_ — Max centroid drift (px) between frames still counted as the same static blob.
+- **`insect_tracking.detector_properties.fgbg_detection.clean_distance_thresh`** _(expert)_ — How far a patch may drift between frames and still be judged the same still object, in pixels.
   (type: `float`; default: `3.0`; range: (0.0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.clean_area_ratio_thresh`** _(advanced)_ — Max relative area change between frames still counted as the same static blob.
+- **`insect_tracking.detector_properties.fgbg_detection.clean_area_ratio_thresh`** _(expert)_ — How much a patch may change size between frames and still be judged the same still object, as a fraction of its area.
   (type: `float`; default: `0.25`; range: (0.0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.max_fgbg_candidates`** _(advanced)_ — Above this candidate count, thin gracefully rather than discarding every FGBG detection for the frame.
+- **`insect_tracking.detector_properties.fgbg_detection.max_fgbg_candidates`** _(expert)_ — Above this many patches of movement in a single frame, Polytrack starts dropping the least insect-like rather than trying to consider them all.
   (type: `int`; default: `500`; range: (1, None))
 
-### Wind robustness (adaptive)
+### Windy footage - automatic handling
 
-- **`insect_tracking.detector_properties.fgbg_detection.activity_ema_alpha`** — How quickly the 'normal' scene-activity baseline adapts (lower = slower-moving baseline).
+- **`insect_tracking.detector_properties.fgbg_detection.activity_ema_alpha`** _(expert)_ — How fast Polytrack re-learns what a calm scene looks like. It keeps a running sense of normal background movement so it can spot a gust. Higher = adapts within seconds, so a long steady breeze becomes the new “calm”. Lower = remembers the calm baseline for minutes.
   (type: `float`; default: `0.05`; range: (0.001, 1.0))
-- **`insect_tracking.detector_properties.fgbg_detection.activity_gain`** — Converts activity above baseline into a gate/hit-count multiplier.
+- **`insect_tracking.detector_properties.fgbg_detection.activity_gain`** _(expert)_ — How strongly extra movement in the scene tightens the checks for starting a new track. Higher = reacts sharply to a gust; lower = barely reacts at all.
   (type: `float`; default: `40.0`; range: (0.0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.activity_scale_cap`** — Ceiling on the activity scale factor.
+- **`insect_tracking.detector_properties.fgbg_detection.activity_scale_cap`** _(expert)_ — A ceiling on how strict that wind reaction may become, however violent the gust.
   (type: `float`; default: `4.0`; range: (1.0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.candidate_thin_growth`** — Per-step area-threshold growth when thinning excess candidates.
+- **`insect_tracking.detector_properties.fgbg_detection.candidate_thin_growth`** _(expert)_ — When there are too many patches of movement, how quickly the minimum size is raised on each pass to thin them out. Higher = thins more aggressively per pass.
   (type: `float`; default: `1.5`; range: (1.01, None))
-- **`insect_tracking.detector_properties.fgbg_detection.candidate_thin_max_steps`** — Max thinning steps before falling back to keep-largest-N.
+- **`insect_tracking.detector_properties.fgbg_detection.candidate_thin_max_steps`** _(expert)_ — How many thinning passes to try before simply keeping the largest patches and discarding the rest.
   (type: `int`; default: `5`; range: (1, None))
 
-### Wind mode (YOLO-first, confident FGBG fallback)
+### Windy footage - strict mode
 
-- **`insect_tracking.detector_properties.fgbg_detection.wind_yolo_only`** — Give YOLO first look on a high-clutter frame, with a confidence-gated FGBG fallback.
+- **`insect_tracking.detector_properties.fgbg_detection.wind_yolo_only`** _(tuning)_ — In frames that look wind-blown, let the AI detector decide first and accept motion detection only where it closely agrees. Turn on for footage with moving foliage.
   (type: `bool`; default: `False`)
-- **`insect_tracking.detector_properties.fgbg_detection.wind_excess_blob_margin`** — Wind requires FGBG blob count > tracked insects + this margin.
+- **`insect_tracking.detector_properties.fgbg_detection.wind_excess_blob_margin`** _(expert)_ — How many more patches of movement than tracked insects a frame must contain before it is even considered windy.
   (type: `int`; default: `5`; range: (0, None))
-- **`insect_tracking.detector_properties.fgbg_detection.wind_dispersion_grid`** — Frame split into an NxN grid to measure how spread out/dense blobs are.
+- **`insect_tracking.detector_properties.fgbg_detection.wind_dispersion_grid`** _(expert)_ — The frame is divided into this many squares across and down to measure how spread out the movement is. A finer grid picks up smaller clumps.
   (type: `int`; default: `8`; range: (2, None))
-- **`insect_tracking.detector_properties.fgbg_detection.wind_min_cell_fraction`** — Scene-wide: blobs must occupy >= this fraction of grid cells to trigger wind mode.
+- **`insect_tracking.detector_properties.fgbg_detection.wind_min_cell_fraction`** _(tuning)_ — How widely movement must be spread across the whole frame before it is called wind. Higher setting = calls it wind sooner. This is the check for scene-wide sway.
   (type: `float`; default: `0.2`; range: (0.0, 1.0))
-- **`insect_tracking.detector_properties.fgbg_detection.wind_cluster_blob_threshold`** — Localized: blobs packed into any single grid cell >= this count triggers wind mode.
+- **`insect_tracking.detector_properties.fgbg_detection.wind_cluster_blob_threshold`** _(tuning)_ — How densely movement must pack into one part of the frame before it is called wind. Higher setting = calls it wind sooner. This is the check for a single rustling bush.
   (type: `int`; default: `6`; range: (1, None))
-- **`insect_tracking.detector_properties.fgbg_detection.wind_fallback_gate_scale`** — FGBG may rescue a YOLO-missed track only within this x the normal FGBG jump gate of its predicted position (tighter = stricter).
+- **`insect_tracking.detector_properties.fgbg_detection.wind_fallback_gate_scale`** _(expert)_ — In wind mode, how close a patch of movement must land to where an insect was expected before it is trusted, as a fraction of the normal search area. Higher = more insects kept through gusts, more risk of following blowing foliage. Lower = safer, but loses more tracks.
   (type: `float`; default: `0.5`; range: (0.0, None))
 
 ## Flower Tracking
 
 ### Tracking
 
-- **`flower_tracking.track`** — Enable/disable flower tracking.
+- **`flower_tracking.track`** _(essential)_ — Find flowers as well as insects, and record which flowers each insect visits. Needs either its own trained flower model or a folder of flower positions you marked by hand. Costs a second model in graphics memory, but it runs rarely, so it adds little to processing time.
   (type: `bool`; default: `False`)
-- **`flower_tracking.labels`** — One or more flower classes from the detection model.
+- **`flower_tracking.labels`** _(essential)_ — The names of the flower types you want to find, for example “strawberry”. Each gets its own colour in the output video when there is more than one.
   (type: `list`; default: `['flower']`)
-- **`flower_tracking.classes`** — Class IDs corresponding to flower_tracking.labels, in the same order.
+- **`flower_tracking.classes`** _(essential)_ — The number your flower model uses internally for each name above, in the same order.
   (type: `list`; default: `[0]`)
-- **`flower_tracking.position_source`** — "detection" (YOLO model) or "annotation" (manual YOLO .txt files).
+- **`flower_tracking.position_source`** _(tuning)_ — Where flower positions come from. “detection” runs a trained flower model on the video; “annotation” reads positions you marked by hand.
   (type: `str`; default: `'detection'`; choices: ['detection', 'annotation'])
-- **`flower_tracking.annotation_directory`** — Directory of YOLO-format .txt annotations (position_source: annotation).
+- **`flower_tracking.annotation_directory`** _(tuning)_ — The folder of hand-marked flower position files, used when Position source is set to annotation.
   (type: `str`; default: `''`)
-- **`flower_tracking.detector_properties.model`** — Path to the flower-detection model (used when track: True; .pt/.onnx/.engine for YOLO, .pth for RF-DETR).
+- **`flower_tracking.detector_properties.model`** _(essential)_ — The trained AI model file that finds your flowers. YOLO models end in .pt, .onnx or .engine; RF-DETR models end in .pth.
   (type: `str`; default: `'REPLACE_WITH_FLOWER_MODEL_PATH.pt'`)
-- **`flower_tracking.detector_properties.architecture`** — "auto" (infer from file extension), "yolo", or "rfdetr".
+- **`flower_tracking.detector_properties.architecture`** _(tuning)_ — Which kind of AI detector the flower model file is. “auto” works it out from the file extension.
   (type: `str`; default: `'auto'`; choices: ['auto', 'yolo', 'rfdetr'])
-- **`flower_tracking.detector_properties.rfdetr_variant`** _(optional)_ — nano/small/medium/base/large.
+- **`flower_tracking.detector_properties.rfdetr_variant`** _(expert, optional)_ — The size of RF-DETR model the flower model file holds. Only needed if loading fails.
   (type: `str`; default: `None`; choices: ['nano', 'small', 'medium', 'base', 'large'])
-- **`flower_tracking.detector_properties.class_id_offset`** _(optional, advanced)_ — See the insect primary detector's class_id_offset note.
+- **`flower_tracking.detector_properties.class_id_offset`** _(expert, optional)_ — Shifts every class number the flower model reports, exactly as for the insect detector.
   (type: `int`; default: `0`)
-- **`flower_tracking.detector_properties.detection_confidence`** — Minimum confidence for valid detections.
+- **`flower_tracking.detector_properties.detection_confidence`** _(tuning)_ — How sure the flower detector must be before it reports a flower, from 0 to 1.
   (type: `float`; default: `0.1`; range: (0.0, 1.0))
-- **`flower_tracking.detection_interval`** — Frames between flower detection updates.
+- **`flower_tracking.detection_interval`** _(tuning)_ — How often to look for flowers again. Flowers barely move, so this can be far less frequent than insect detection - the default is roughly every couple of minutes of footage.
   (type: `int`; default: `4000`; range: (1, None))
-- **`flower_tracking.detector_properties.image_size.0`** — Inference image width.
+- **`flower_tracking.detector_properties.image_size.0`** _(tuning)_ — Width each frame is resized to before the flower detector sees it. Should match what the model was trained at.
   (type: `int`; default: `1024`; range: (64, None))
-- **`flower_tracking.detector_properties.image_size.1`** _(advanced)_ — Inference image height.
+- **`flower_tracking.detector_properties.image_size.1`** _(expert)_ — Height each frame is resized to before the flower detector sees it. Should match what the model was trained at.
   (type: `int`; default: `1024`; range: (64, None))
-- **`flower_tracking.detector_properties.use_fp16`** _(advanced)_ — Half-precision inference on CUDA-capable GPUs.
+- **`flower_tracking.detector_properties.use_fp16`** _(expert)_ — Runs the flower detector at half precision, which is faster on an NVIDIA graphics card. Has no effect on a CPU or an Apple GPU.
   (type: `bool`; default: `False`)
-- **`flower_tracking.detector_properties.iou_threshold`** _(advanced)_ — NMS IoU threshold. Ultralytics only - RF-DETR ignores this for inference (same-class box merging still runs on either backend's output).
+- **`flower_tracking.detector_properties.iou_threshold`** _(expert)_ — How much two overlapping flower boxes must overlap before the weaker one is dropped as a duplicate. Applies to YOLO models only.
   (type: `float`; default: `0.95`; range: (0.0, 1.0))
-- **`flower_tracking.detector_properties.optimize_for_inference`** _(advanced)_ — RF-DETR only: trace/compile the model once at load.
+- **`flower_tracking.detector_properties.optimize_for_inference`** _(expert)_ — Compiles an RF-DETR flower model once when it loads, making later frames faster. Ignored by YOLO models.
   (type: `bool`; default: `False`)
-- **`flower_tracking.prediction_method`** _(advanced)_ — Algorithm for predicting flower position between detections.
+- **`flower_tracking.prediction_method`** _(expert)_ — How a flower's position is carried forward between detections. Flowers barely move, so there is only one option.
   (type: `str`; default: `'ConstantVelocity'`; choices: ['ConstantVelocity'])
 
 ### Position smoothing
 
-- **`flower_tracking.flower_smoothing_half_life_seconds`** — Time for a new detection to close half the gap to the smoothed position.
+- **`flower_tracking.flower_smoothing_half_life_seconds`** _(expert)_ — How quickly a flower's recorded position follows a new detection. After this many seconds the stored position has moved half way towards the new one. Higher = steadier in wind, slower to follow a flower that really has moved.
   (type: `float`; default: `60.0`; range: (0.0, None))
-- **`flower_tracking.match_distance`** — Minimum association gate for a flower with no recorded radius yet.
+- **`flower_tracking.match_distance`** _(expert)_ — How far a new detection may be from a known flower and still count as the same flower, for a flower whose size is not yet known.
   (type: `float`; default: `40.0`; range: (0.0, None))
-- **`flower_tracking.match_radius_scale`** — Association gate grows with a flower's own last-known radius.
+- **`flower_tracking.match_radius_scale`** _(expert)_ — Lets the matching distance above grow with the flower's own size, so large flowers get more room than small ones.
   (type: `float`; default: `2.0`; range: (0.0, None))
 
 ### Visit detection
 
-- **`flower_tracking.visit_dwell_open_seconds`** — Time inside a flower's radius required to confirm a visit.
+- **`flower_tracking.visit_dwell_open_seconds`** _(tuning)_ — How long an insect must stay within a flower's area before it counts as a visit. Stops an insect that merely passes overhead being recorded as visiting.
   (type: `float`; default: `0.3`; range: (0.0, None))
-- **`flower_tracking.visit_dwell_close_seconds`** — Time outside a flower's radius required to end a visit.
+- **`flower_tracking.visit_dwell_close_seconds`** _(tuning)_ — How long an insect must stay away before a visit is recorded as over. Stops one visit being split in two when tracking flickers.
   (type: `float`; default: `0.5`; range: (0.0, None))
 
 ### Shading
 
-- **`flower_tracking.output_shape`** — How flower areas are shaded.
+- **`flower_tracking.output_shape`** _(tuning)_ — Whether flowers are shaded as circles or as rectangles in the output video.
   (type: `str`; default: `'Circle'`; choices: ['Circle', 'Box'])
-- **`flower_tracking.border_extension`** — Scale factor to extend flower boundaries.
+- **`flower_tracking.border_extension`** _(tuning)_ — Enlarges each flower's area by this multiple when deciding whether an insect is on it. At 2.5, an insect within 2.5 times the flower's own radius counts as visiting.
   (type: `float`; default: `2.5`; range: (0.1, None))
-- **`flower_tracking.mark_insects_on_flower`** — Mark insect positions inside flower radius.
+- **`flower_tracking.mark_insects_on_flower`** _(tuning)_ — Highlights insects in the output video while they are on a flower, so visits are easy to pick out when reviewing.
   (type: `bool`; default: `True`)
-- **`flower_tracking.show_border_extension`** _(advanced)_ — Draw the extended border (not just the flower's own radius) in the output video.
+- **`flower_tracking.show_border_extension`** _(expert)_ — Draws the enlarged visit area in the output video, not just the flower itself. Useful for checking whether Border extension is set sensibly.
   (type: `bool`; default: `True`)
 
 ## Stitching
 
 ### General
 
-- **`stitching.enabled`** — When True, the desktop UI (Processing screen) automatically runs tools/stitch_tracks.py after a successful tracking run. Has no effect on the CLI/headless path - main.py never reads this block; run tools/stitch_tracks.py yourself there.
+- **`stitching.enabled`** _(tuning)_ — After tracking finishes, automatically run the track-joining step that reconnects fragments of the same insect's path. Desktop app only - when running from the command line, run tools/stitch_tracks.py yourself.
   (type: `bool`; default: `False`)
-- **`stitching.max_gap_frames`** — Longest tracklet-to-tracklet gap (frames) worth even considering.
+- **`stitching.max_gap_frames`** _(tuning)_ — The longest break between two track fragments that is worth trying to bridge. Longer gaps are left as separate tracks.
   (type: `int`; default: `60`; range: (1, None))
-- **`stitching.jump_distance`** — Base association distance (px, gap of 0 frames).
+- **`stitching.jump_distance`** _(tuning)_ — How far apart two track fragments may be, in pixels, to be joined when there is no gap between them. The allowance grows with the length of the gap and the insect's speed.
   (type: `float`; default: `35`; range: (0.0, None))
-- **`stitching.species_strict`** — Forbid linking two DL-confirmed tracklets of different species.
+- **`stitching.species_strict`** _(tuning)_ — Refuse to join two fragments the AI detector identified as different species. Turn off only if your model regularly confuses two of your classes.
   (type: `bool`; default: `True`)
 
 ### Adaptive gate
 
-- **`stitching.gate_speed_multiplier`** — Gate growth per px/frame of a tracklet's own exit speed.
+- **`stitching.gate_speed_multiplier`** _(expert)_ — Extra joining distance allowed per pixel-per-frame of the first fragment's exit speed, so a fast-moving insect can be joined across a wider gap.
   (type: `float`; default: `2.0`; range: (0.0, None))
-- **`stitching.gate_missing_growth_px`** — Gate growth per frame of the gap being bridged.
+- **`stitching.gate_missing_growth_px`** _(expert)_ — Extra joining distance allowed for each frame of the gap being bridged.
   (type: `float`; default: `5.0`; range: (0.0, None))
-- **`stitching.gate_missing_growth_cap_frames`** — Gap-length contribution to the gate stops growing beyond this.
+- **`stitching.gate_missing_growth_cap_frames`** _(expert)_ — Once the gap is this long, the joining distance stops growing with it.
   (type: `int`; default: `10`; range: (0, None))
-- **`stitching.gate_max_multiplier`** — Hard ceiling on the gate, as a multiple of jump_distance.
+- **`stitching.gate_max_multiplier`** _(expert)_ — A hard ceiling on the joining distance, as a multiple of Jump distance.
   (type: `float`; default: `3.0`; range: (1.0, None))
 
 ### Plausibility ranking
 
-- **`stitching.heading_max_deg`** — Hard reject beyond this angle (degrees) between a tracklet's exit heading and the candidate link.
+- **`stitching.heading_max_deg`** _(expert)_ — How sharp a turn an insect is allowed to make across a gap. When joining two fragments, the second must not sit more than this many degrees off the direction the first was travelling. 150° allows almost any turn including a near-reversal; 90° allows only forward-ish continuations.
   (type: `float`; default: `150`; range: (0.0, 180.0))
-- **`stitching.w_heading`** — Soft per-degree cost weight - the main plausibility ranking signal.
+- **`stitching.w_heading`** _(expert)_ — How strongly a change of direction counts against joining two fragments. This is the main signal used to choose between competing joins. Higher = strongly prefers joins that carry straight on.
   (type: `float`; default: `2.0`; range: (0.0, None))
-- **`stitching.w_appearance`** _(advanced)_ — Extra cost weight for an optional appearance/crop-similarity term.
+- **`stitching.w_appearance`** _(expert)_ — How strongly the two fragments needing to look alike counts towards joining them. 0 switches the appearance check off, which is the default.
   (type: `float`; default: `0.0`; range: (0.0, None))

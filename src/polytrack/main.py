@@ -669,6 +669,18 @@ def cli_main() -> None:
     ``main()`` above - sequentially, or fanned out across a worker pool when
     ``--num-workers`` > 1 (see module docstring).
     """
+    # Become our own process group leader. The desktop UI runs this module
+    # as a QProcess and pauses/stops a run by signalling this pid - on
+    # POSIX, spawned ProcessPoolExecutor workers inherit whatever pgid this
+    # process has at the moment they're created, so doing this before any
+    # worker spawns puts this process and every worker it launches in one
+    # group, letting the UI reach all of them with os.killpg(pid, sig)
+    # instead of only this top-level process.
+    if hasattr(os, "setpgid"):
+        try:
+            os.setpgid(0, 0)
+        except OSError:
+            pass
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 

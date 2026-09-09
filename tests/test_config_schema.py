@@ -258,3 +258,47 @@ def test_docs_configuration_md_is_up_to_date_with_schema():
         "docs/configuration.md is stale - regenerate with "
         "`python -m polytrack.config.generate --emit-docs > docs/configuration.md`"
     )
+
+
+# ---------------------------------------------------------------------------
+# Tier ratchets (docs/config-ux-plan.md §2). The three-tier split replaced
+# the original advanced=True/False flag; these keep the tiering honest as
+# fields are added.
+# ---------------------------------------------------------------------------
+
+def test_every_field_declares_a_valid_tier():
+    from polytrack.config.schema import TIERS
+
+    bad = [(f.dotted, f.tier) for f in SCHEMA if f.tier not in TIERS]
+    assert not bad, f"field(s) with an unknown tier (expected one of {TIERS}): {bad}"
+
+
+def test_every_placeholder_default_is_essential():
+    """A field whose shipped default is a REPLACE_WITH_... placeholder
+    cannot run as-is, so it must be in the tier the Setup screen always
+    shows - otherwise a new user can collapse away the very fields that
+    stop the run from starting."""
+    misfiled = [f.dotted for f in SCHEMA
+                if isinstance(f.default, str) and f.default.startswith("REPLACE_WITH")
+                and f.tier != "essential"]
+    assert misfiled == [], (
+        "placeholder-default field(s) not tiered essential: " + ", ".join(misfiled))
+
+
+def test_advanced_property_is_exactly_the_expert_tier():
+    """`advanced` is kept as a derived alias so the Setup screen's global
+    toggle and generate.py's marker keep working; it must not drift into
+    meaning anything other than "expert"."""
+    for f in SCHEMA:
+        assert f.advanced == (f.tier == "expert"), f.dotted
+
+
+def test_essential_tier_stays_small():
+    """The essential tier is the whole point of the split - it is the
+    screen a new user meets. If it grows past a couple of dozen fields the
+    tiering has stopped doing its job and wants re-examining, not a bigger
+    number here."""
+    essential = [f.dotted for f in SCHEMA if f.tier == "essential"]
+    assert len(essential) <= 20, (
+        f"{len(essential)} essential fields - see docs/config-ux-plan.md §2.2 "
+        f"before raising this bound:\n" + "\n".join(essential))

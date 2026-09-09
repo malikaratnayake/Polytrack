@@ -50,7 +50,7 @@ def emit_template() -> str:
                 lines.append(f"# --- {f.group} ---" if f.group else "")
                 last_group = f.group
             prefix = "# " if f.optional else ""
-            marker = " [advanced]" if f.advanced else ""
+            marker = "" if f.tier == "tuning" else f" [{f.tier}]"
             lines.append(f"{prefix}{f.dotted}: {_yaml_scalar(f.default)}{marker}  # {f.help}")
         lines.append("")
     return "\n".join(lines)
@@ -69,7 +69,17 @@ def emit_docs() -> str:
              "`config/default.yaml` for an annotated starting point, or "
              "`config/example.yaml` for a complete real-world configuration). "
              "Fields marked *optional* may be omitted entirely - the code falls "
-             "back to a documented default.", ""]
+             "back to a documented default.", "",
+             "Every field carries a tier (see `docs/config-ux-plan.md`), which is "
+             "also what the desktop Setup screen uses to decide how prominently to "
+             "show it:", "",
+             "- **essential** - a run cannot produce correct results until this is "
+             "set. Always shown.",
+             "- **tuning** - has a sensible default, but is what you legitimately "
+             "change after looking at your first run's output.",
+             "- **expert** - algorithm internals with tuned defaults; changing one "
+             "without ground truth to measure against usually makes things worse.",
+             ""]
     for section in sections():
         lines.append(f"## {section}")
         last_group = None
@@ -80,12 +90,10 @@ def emit_docs() -> str:
                     lines.append(f"### {f.group}")
                     lines.append("")
                 last_group = f.group
-            tags = []
+            tags = [f.tier]
             if f.optional:
                 tags.append("optional")
-            if f.advanced:
-                tags.append("advanced")
-            tag_str = f" _({', '.join(tags)})_" if tags else ""
+            tag_str = f" _({', '.join(tags)})_"
             lines.append(f"- **`{f.dotted}`**{tag_str} — {f.help}")
             detail = [f"type: `{f.type.__name__}`", f"default: `{f.default!r}`"]
             if f.value_range:
