@@ -392,3 +392,25 @@ def test_candidate_near_track_that_appeared_during_pending_is_dropped_at_graduat
 
     assert graduated == []
     assert len(recorder.pending_candidates) == 0  # resolved (dropped), not left pending forever
+
+
+def test_reversal_fraction_separates_a_swaying_blob_from_a_travelling_one():
+    from polytrack.insect_recorder import Recorder
+    sway = [(100 + (6 if i % 2 else 0), 50) for i in range(8)]            # back and forth
+    flight = [(100 + 7 * i, 50 + 2 * i) for i in range(8)]                # steady heading
+    assert Recorder.reversal_fraction(sway) == 1.0
+    assert Recorder.reversal_fraction(flight) == 0.0
+    assert Recorder.reversal_fraction(flight[:3]) is None                  # too short to judge
+    assert Recorder.reversal_fraction([(5, 5)] * 8) is None                # sub-pixel jitter is not direction
+
+
+def test_reversal_check_is_off_by_default_and_only_judges_fgbg_candidates():
+    from polytrack.insect_recorder import Recorder
+    r = Recorder.__new__(Recorder)
+    hist = [{"x": 100 + (6 if i % 2 else 0), "y": 50} for i in range(8)]
+    cand = {"source": "fgbg", "history": hist}
+    r.new_track_reversal_max = 0.0
+    assert r._reverses_too_often(cand) is False
+    r.new_track_reversal_max = 0.5
+    assert r._reverses_too_often(cand) is True
+    assert r._reverses_too_often({"source": "dl", "history": hist}) is False

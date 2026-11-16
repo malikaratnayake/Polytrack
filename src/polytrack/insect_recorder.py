@@ -623,6 +623,7 @@ class Recorder(VideoWriter):
         self.new_track_min_hits_dl = getattr(insect_config, "new_track_min_hits_dl", 1)
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
+        self.new_track_reversal_max = float(getattr(insect_config, "new_track_reversal_max", 0.0) or 0.0)
         self.new_track_pending_expiry_frames = getattr(insect_config, "new_track_pending_expiry_frames", 5)
         self.new_track_pending_max_age_frames = getattr(insect_config, "new_track_pending_max_age_frames", 60)
         # Base gate for matching a new detection to a pending candidate
@@ -1271,6 +1272,34 @@ class Recorder(VideoWriter):
                 best_id, best_dist = candidate_id, dist
         return best_id
 
+    @staticmethod
+    def reversal_fraction(points: list) -> float | None:
+        """Share of consecutive step pairs that turn back on themselves
+        (angle between steps over about 107 degrees). Steps under one pixel
+        are noise and skipped. None when there are fewer than two usable
+        pairs, so a short history is never judged."""
+        steps = []
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            dx, dy = x1 - x0, y1 - y0
+            if math.hypot(dx, dy) >= 1.0:
+                steps.append((dx, dy))
+        pairs = list(zip(steps, steps[1:]))
+        if len(pairs) < 2:
+            return None
+        back = sum(1 for (ax, ay), (bx, by) in pairs
+                   if ax * bx + ay * by < -0.3 * math.hypot(ax, ay) * math.hypot(bx, by))
+        return back / len(pairs)
+
+    def _reverses_too_often(self, candidate: dict) -> bool:
+        limit = getattr(self, "new_track_reversal_max", 0.0)
+        if not limit or candidate.get("source") != "fgbg":
+            return False
+        history = candidate.get("history", [])
+        if len(history) < 4:
+            return False
+        fraction = self.reversal_fraction([(h["x"], h["y"]) for h in history])
+        return fraction is not None and fraction > limit
+
     def _required_hits(self, source: str, scene_activity_scale: float) -> int:
         base = self.new_track_min_hits_dl if source == "dl" else self.new_track_min_hits_fgbg
         extra = round(max(0.0, scene_activity_scale - 1.0) * self.new_track_activity_hit_growth)
@@ -1307,6 +1336,9 @@ class Recorder(VideoWriter):
                 continue
             source_hits = candidate.get(f"{candidate['source']}_hits", candidate["hits"])
             if source_hits >= required:
+                if self._reverses_too_often(candidate):
+                    resolved_ids.append(candidate_id)      # foliage-like: never becomes a track
+                    continue
                 info = self._create_track_from_candidate(frame, mapped_frame_num, candidate)
                 if info is not None:
                     graduated_info.append(info)

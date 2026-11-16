@@ -1133,6 +1133,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Activity hit growth",
                   Stepper(3.0, 0.0, 20.0, 0.5, is_float=True, decimals=2),
                   ["insect_tracking", "new_track_activity_hit_growth"], "num")
+        self._add(v, "Direction-reversal limit",
+                  Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
+                  ["insect_tracking", "new_track_reversal_max"], "num")
         self._add(v, "Pending expiry",
                   Stepper(5, 1, 1000, 1, unit="frames"),
                   ["insect_tracking", "new_track_pending_expiry_frames"], "num")

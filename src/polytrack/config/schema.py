@@ -603,6 +603,13 @@ SCHEMA: tuple[Field, ...] = (
           "has to work harder to start a track. Higher = stricter in wind, more likely to "
           "miss brief real visits.",
           SEC_INSECT, "Starting a new track", value_range=(0.0, None), widget="num", tier="expert"),
+    Field(("insect_tracking", "new_track_reversal_max"), float, 0.0, "Direction-reversal limit",
+          "Refuses to start a track from motion that keeps doubling back on itself, as a "
+          "swaying leaf does and a travelling insect does not. This is the largest share of "
+          "its steps that may reverse direction; 0.5 is a reasonable start for windy sites. "
+          "0 switches the check off. Only judged once the candidate has been seen at least "
+          "four times.",
+          SEC_INSECT, "Starting a new track", value_range=(0.0, 1.0), widget="num", tier="expert"),
     Field(("insect_tracking", "new_track_pending_expiry_frames"), int, 5, "Pending expiry",
           "How long a possible new insect is remembered while waiting to be seen again. If "
           "it is not re-sighted within this many frames it is forgotten.",

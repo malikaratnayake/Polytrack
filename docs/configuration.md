@@ -140,6 +140,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `2`; range: (1, None))
 - **`insect_tracking.new_track_activity_hit_growth`** _(expert)_ — Demands extra sightings when the scene is busier than usual, so a gust of wind has to work harder to start a track. Higher = stricter in wind, more likely to miss brief real visits.
   (type: `float`; default: `3.0`; range: (0.0, None))
+- **`insect_tracking.new_track_reversal_max`** _(expert)_ — Refuses to start a track from motion that keeps doubling back on itself, as a swaying leaf does and a travelling insect does not. This is the largest share of its steps that may reverse direction; 0.5 is a reasonable start for windy sites. 0 switches the check off. Only judged once the candidate has been seen at least four times.
+  (type: `float`; default: `0.0`; range: (0.0, 1.0))
 - **`insect_tracking.new_track_pending_expiry_frames`** _(expert)_ — How long a possible new insect is remembered while waiting to be seen again. If it is not re-sighted within this many frames it is forgotten.
   (type: `int`; default: `5`; range: (1, None))
 - **`insect_tracking.new_track_pending_match_distance`** _(expert, optional)_ — How far away a new sighting may be and still count as the same possible insect. Best left unset: it then follows Jump distance (AI detector), which is tuned to how fast a real insect actually moves. Setting it tighter makes this check select for things that do not move, which is the opposite of what it is for.
