@@ -55,7 +55,7 @@ class _StubRecordTracks:
     def get_unverified_track_ids(self):
         return []
 
-    def record_track(self, frame, nframe, mapped_frame_num, *args):
+    def record_track(self, frame, nframe, mapped_frame_num, *args, **kwargs):
         self.calls.append((nframe, mapped_frame_num, int(frame[0, 0, 0])))
         return [], []
 

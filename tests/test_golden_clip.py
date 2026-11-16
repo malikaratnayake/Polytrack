@@ -83,3 +83,32 @@ def test_run_summary_is_written_and_healthy(golden_run):
     assert summary["stats"]["dl_calls"] == 0
     assert summary["video"]["sha256_first_16MB"]
     assert summary["flags"] == []
+
+
+def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
+    """Report item 9: a run replayed from recorded detections must write the
+    same track as the live run, with no detection work."""
+    work = golden_run.parents[2]
+    cache_dir = tmp_path / "cache"
+    cfg = work / "cfg.yaml"
+    base = yaml.safe_load(cfg.read_text())
+
+    def run(flag, out_name):
+        conf = dict(base)
+        conf["directories"] = {"source": base["directories"]["source"], "output": str(tmp_path / out_name)}
+        path = tmp_path / f"{out_name}.yaml"
+        path.write_text(yaml.safe_dump(conf))
+        result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(path),
+                                 flag, str(cache_dir)], capture_output=True, text=True, timeout=300)
+        assert result.returncode == 0, result.stderr[-2000:]
+        return tmp_path / out_name / "Polytrack" / "clip"
+
+    recorded = run("--record-detections", "rec")
+    assert (cache_dir / "clip.detcache.npz").exists()
+    replayed = run("--replay-detections", "rep")
+
+    live, again = _track_rows(golden_run), _track_rows(replayed)
+    assert list(live[["nframe", "x", "y"]].itertuples(index=False)) == \
+           list(again[["nframe", "x", "y"]].itertuples(index=False))
+    summary = json.loads((replayed / "run_summary.json").read_text())
+    assert summary["stats"]["cache_mode"] == "replay" and summary["stats"]["cache_misses"] == 0

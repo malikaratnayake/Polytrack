@@ -61,6 +61,12 @@ VERIFICATION_COLUMNS = (
     "confidence_mean",
     "confidence_median",
     "dl_detection_count",
+    # Report item 8: frames on which the DL detector ran while this track
+    # was alive (attempts) and the subset where it found the track (hits).
+    # dl_confirmed_ratio alone cannot tell "DL looked and missed" from
+    # "DL never looked".
+    "dl_attempts",
+    "dl_hits",
 )
 
 
@@ -571,6 +577,8 @@ class Recorder(VideoWriter):
             insect_config, "stationary_verified_max_displacement", 6.0
         )
         self.track_sources = {}
+        self.dl_attempts: dict[int, int] = {}
+        self.dl_hits: dict[int, int] = {}
         # track id -> class index. The tracker reads this instead of decoding
         # the id's first digit, which breaks for 10+ classes and for tracks
         # whose species changed on DL confirmation (report B2).
@@ -785,7 +793,17 @@ class Recorder(VideoWriter):
                      new_insects: np.ndarray,
                      new_insects_fgbg: np.ndarray,
                      low_conf_associated_detections: np.ndarray,
-                     scene_activity_scale: float = 1.0) -> np.ndarray:
+                     scene_activity_scale: float = 1.0,
+                     dl_ran: bool = False) -> np.ndarray:
+
+        if dl_ran:
+            # Every track alive going into this frame had a DL attempt;
+            # those the detector associated this frame also had a hit.
+            for track_id in set(self.active_tracks) | set(self.missing_tracks):
+                self.dl_attempts[track_id] = self.dl_attempts.get(track_id, 0) + 1
+            for det in dl_associated_detections:
+                track_id = int(det[0])
+                self.dl_hits[track_id] = self.dl_hits.get(track_id, 0) + 1
 
         self.active_tracks = []
         self.missing_tracks = []
@@ -1536,6 +1554,8 @@ class Recorder(VideoWriter):
                 confidence_mean,
                 confidence_median,
                 dl_detection_count,
+                self.dl_attempts.pop(track_id, 0),
+                self.dl_hits.pop(track_id, 0),
             )
             self.saved_track_ids.add(track_id)
             if verified:
@@ -1735,6 +1755,8 @@ class Recorder(VideoWriter):
         confidence_mean: float | None = None,
         confidence_median: float | None = None,
         dl_detection_count: int | None = None,
+        dl_attempts: int | None = None,
+        dl_hits: int | None = None,
     ) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
         info_path = os.path.join(self.output_directory, f"{video_name}_verification_Info.csv")
@@ -1758,6 +1780,8 @@ class Recorder(VideoWriter):
             "confidence_mean": _fmt(confidence_mean),
             "confidence_median": _fmt(confidence_median),
             "dl_detection_count": "" if dl_detection_count is None else str(dl_detection_count),
+            "dl_attempts": "" if dl_attempts is None else str(dl_attempts),
+            "dl_hits": "" if dl_hits is None else str(dl_hits),
         }
         with open(info_path, "a", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)

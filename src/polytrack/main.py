@@ -155,6 +155,8 @@ class TracknRecord():
         summary failure break a finished run."""
         try:
             from polytrack.run_summary import write_run_summary
+            if hasattr(self.TrackInsects, "close_detection_cache"):
+                self.TrackInsects.close_detection_cache()   # idempotent; adds cache stats
             stats = dict(getattr(self.TrackInsects, "run_stats", {}))
             stats.update({
                 "tracks_saved": saved_count,
@@ -212,7 +214,7 @@ class TracknRecord():
                         unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
                         self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
                         fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
-                        for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale)
+                        for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale, dl_ran=getattr(self.TrackInsects, "dl_ran_this_frame", False))
                         predicted_position = self.TrackInsects.predict_next(for_predictions)
 
 
@@ -274,6 +276,8 @@ class TracknRecord():
                 self.RecordFlowers.save_flower_tracks()
             self.RecordTracks.plot_track_summary()
         finally:
+            if hasattr(self.TrackInsects, "close_detection_cache"):
+                self.TrackInsects.close_detection_cache()
             self.RecordTracks.close_video_output()
             self.vid.release()
             cv2.destroyAllWindows()
@@ -775,7 +779,33 @@ def cli_main() -> None:
         ),
     )
 
+    ap.add_argument(
+        "--record-detections",
+        dest="record_detections",
+        type=str,
+        default=None,
+        help=(
+            "Save every frame's detector output to this directory while tracking "
+            "(runs the DL detector on every frame; see detection_cache.py)."
+        ),
+    )
+    ap.add_argument(
+        "--replay-detections",
+        dest="replay_detections",
+        type=str,
+        default=None,
+        help="Track from detector output recorded earlier with --record-detections, skipping detection.",
+    )
+
     args = ap.parse_args()
+    if args.record_detections and args.replay_detections:
+        raise SystemExit("Use either --record-detections or --replay-detections, not both.")
+    # Environment variables reach spawned worker processes without threading
+    # another argument through every call.
+    if args.record_detections:
+        os.environ["POLYTRACK_RECORD_DETECTIONS"] = args.record_detections
+    if args.replay_detections:
+        os.environ["POLYTRACK_REPLAY_DETECTIONS"] = args.replay_detections
     config_directory = args.custom_config
     input_dir = args.input_dir
     output_dir = args.output_dir

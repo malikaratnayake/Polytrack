@@ -520,3 +520,17 @@ def test_tracking_stats_count_only_live_tracks(tmp_path):
     recorder.dl_confirmed_tracks = {1, 3}
     tracking, verified, _, _ = recorder.get_tracking_stats()
     assert (tracking, verified) == (1, 1)
+
+
+def test_dl_attempt_and_hit_counters(tmp_path):
+    """Report item 8: attempts only count frames where DL actually ran."""
+    recorder = _make_recorder(tmp_path)
+    recorder.active_tracks = [7]
+    recorder.missing_tracks = [8]
+    empty = np.zeros((0, 7))
+    hit = np.array([[7, 10.0, 10.0, 50, 0, 0.9, 5.0, 5.0]])
+    recorder.record_track(None, 1, 1, empty, hit, [], [], [], empty, dl_ran=True)
+    recorder.active_tracks, recorder.missing_tracks = [7], [8]
+    recorder.record_track(None, 2, 2, empty, empty, [], [], [], empty, dl_ran=False)
+    assert recorder.dl_attempts == {7: 1, 8: 1}
+    assert recorder.dl_hits == {7: 1}

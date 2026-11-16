@@ -25,6 +25,7 @@ InsectTracker
 import cv2
 import numpy as np
 import logging
+from polytrack.detection_cache import DetectionCache
 from polytrack.detection_backends import load_detector
 from polytrack.tracking_methods import TrackingMethods
 from polytrack import fgbg_resolution
@@ -144,11 +145,47 @@ class DL_Detector():
         stats = self.__dict__.setdefault("run_stats", {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0})
         stats[key] = stats.get(key, 0) + 1
 
+    def _fgbg_cached(self, frame: np.ndarray, nframe: int) -> np.ndarray:
+        """run_fgbg_detector, or its recorded output when a detection cache
+        is active (see detection_cache.py)."""
+        cache = getattr(self, "det_cache", None)
+        if cache is not None and cache.replaying:
+            scale = cache.get(nframe, "scale", empty_columns=1)
+            if len(scale):
+                self.activity_scale = float(scale.ravel()[0])
+            return cache.get(nframe, "fgbg")
+        detections = self.run_fgbg_detector(frame, nframe)
+        if cache is not None and cache.recording:
+            cache.put(nframe, "fgbg", detections)
+            cache.put(nframe, "scale", [self.activity_scale])
+        return detections
+
+    def _dl_cached(self, frame: np.ndarray, fg_detections, nframe: int) -> np.ndarray:
+        cache = getattr(self, "det_cache", None)
+        if cache is not None and cache.replaying:
+            self._bump_stat("dl_calls")
+            self.dl_ran_this_frame = True
+            self.last_low_confidence_detections = cache.get(nframe, "low")
+            return cache.get(nframe, "dl")
+        detections = self.run_dl_detector(frame, fg_detections)
+        if cache is not None and cache.recording:
+            cache.put(nframe, "dl", detections)
+            cache.put(nframe, "low", getattr(self, "last_low_confidence_detections", np.zeros((0, 7))))
+        return detections
+
+    def close_detection_cache(self) -> None:
+        cache = getattr(self, "det_cache", None)
+        if cache is not None:
+            cache.save()
+            self.run_stats["cache_misses"] = cache.misses
+            self.run_stats["cache_mode"] = cache.mode
+
     def run_dl_detector(self, 
                         frame: np.ndarray,
                         fg_detections: np.ndarray | None = None) -> np.ndarray:
 
         self._bump_stat("dl_calls")
+        self.dl_ran_this_frame = True
 
         
         detections = self.insect_detector.predict(
@@ -778,6 +815,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # Always defined so run_tracker() can safely report it regardless of
         # whether FGBG (the only source of the underlying signal) is enabled.
         self.activity_scale: float = 1.0
+        self.det_cache = DetectionCache.from_env(getattr(directory_config, "source", None))
         self.run_stats = {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0}
         self.model_paths = [m for m in (
             getattr(getattr(config.detector_properties, "dl_detection", None), "model", None) if self.dl_detector else None,
@@ -929,6 +967,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         
         self.predictions = predictions
         self._bump_stat("frames_processed")
+        self.dl_ran_this_frame = False
 
         LOGGER.debug(f"Frame Number: {nframe}------------------------------")
 
@@ -937,7 +976,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
 
         if self.fgbg_detector is True:
         
-            fg_detections = self.run_fgbg_detector(frame, nframe)
+            fg_detections = self._fgbg_cached(frame, nframe)
 
             if self.clean_fgbg_detections:
 
@@ -1000,10 +1039,11 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 or len(unverified_track_ids) > 0
                 or self.fgbg_detector is False
                 or wind_mode
+                or (getattr(self, "det_cache", None) is not None and self.det_cache.recording)
                 or (getattr(self, "dl_sweep_interval", None) is not None and nframe % self.dl_sweep_interval == 0)):
 
                 
-                dl_detections = self.run_dl_detector(frame, fg_detections)
+                dl_detections = self._dl_cached(frame, fg_detections, nframe)
                 low_conf_detections = getattr(self, "last_low_confidence_detections", np.zeros((0, 7)))
 
                 # if len(fgbg_associated_detections) > 0: 
