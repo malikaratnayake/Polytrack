@@ -118,6 +118,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `float`; default: `0.53`; range: (0.0, 1.0))
 - **`insect_tracking.trait.model_path`** _(expert, optional)_ — Use a different TRAIT scoring model instead of the one bundled with Polytrack. Leave blank unless you have trained your own.
   (type: `str`; default: `None`)
+- **`insect_tracking.verifier_model`** _(expert, optional)_ — A track verifier you trained on your own labels (tools/train_verifier.py). Every saved track is then given a probability of being a real insect and a band (accept, review or reject) in the verification info. Recorded for your reference only; it never changes which tracks are kept. Leave blank to skip.
+  (type: `str`; default: `None`)
 
 ### Following an insect through a gap
 

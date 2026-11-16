@@ -68,6 +68,11 @@ VERIFICATION_COLUMNS = (
     # "DL never looked".
     "dl_attempts",
     "dl_hits",
+    # Learned verifier (tools/train_verifier.py), blank unless
+    # insect_tracking.verifier_model is set. Informational, like TRAIT: it
+    # never changes which tracks are kept or the verified flag.
+    "verifier_probability",
+    "verifier_band",
 )
 
 
@@ -656,6 +661,7 @@ class Recorder(VideoWriter):
         )
 
         self.trait_classifier = self._build_trait_classifier(getattr(insect_config, "trait", None))
+        self.verifier_model, self.verifier_bands = self._load_verifier(getattr(insect_config, "verifier_model", None))
 
         return None
 
@@ -1592,6 +1598,8 @@ class Recorder(VideoWriter):
                 max_conf = confidence_mean = confidence_median = None
                 dl_detection_count = 0
             trait_score, trait_label = self._trait_score(insect_track)
+            dl_attempts_n = self.dl_attempts.pop(track_id, 0)
+            dl_hits_n = self.dl_hits.pop(track_id, 0)
             track_filename = (
                 os.path.basename(output_filepath) if verified
                 else os.path.join('unverified', os.path.basename(output_filepath))
@@ -1610,8 +1618,14 @@ class Recorder(VideoWriter):
                 confidence_mean,
                 confidence_median,
                 dl_detection_count,
-                self.dl_attempts.pop(track_id, 0),
-                self.dl_hits.pop(track_id, 0),
+                dl_attempts_n,
+                dl_hits_n,
+                *self._verifier_score({
+                    "dl_confirmed_ratio": dl_confirmed_ratio, "dl_attempts": dl_attempts_n, "dl_hits": dl_hits_n,
+                    "track_length": track_length, "detected_frames": detected_frames,
+                    "distance": distance, "displacement": displacement,
+                    "confidence_mean": confidence_mean, "dl_detection_count": dl_detection_count,
+                }),
             )
             if self.appearance is not None:
                 vec = self.appearance.mean(track_id)
@@ -1779,6 +1793,30 @@ class Recorder(VideoWriter):
             return None
         return (dl_hits + low_conf_count) / total
 
+    @staticmethod
+    def _load_verifier(path):
+        """(model, bands) from tools/train_verifier.py's JSON, or (None, None).
+        A bad path warns and disables the column rather than stopping a run."""
+        if not path:
+            return None, None
+        try:
+            from polytrack.validation import verifier
+            return verifier.load(path)
+        except Exception as e:
+            LOGGER.warning(f"Verifier model unavailable ({e}); verifier columns will be left blank.")
+            return None, None
+
+    def _verifier_score(self, row: dict) -> tuple[float | None, str | None]:
+        if getattr(self, "verifier_model", None) is None:
+            return None, None
+        try:
+            from polytrack.validation import verifier
+            p = float(verifier.predict(self.verifier_model, [row])[0])
+            return p, verifier.band(p, self.verifier_bands)
+        except Exception as e:
+            LOGGER.warning(f"Verifier scoring failed ({e}); left blank for this track.")
+            return None, None
+
     def _trait_score(self, insect_track: list) -> tuple[float | None, str | None]:
         """
         Score a saved track with TRAIT, if enabled (see
@@ -1818,6 +1856,8 @@ class Recorder(VideoWriter):
         dl_detection_count: int | None = None,
         dl_attempts: int | None = None,
         dl_hits: int | None = None,
+        verifier_probability: float | None = None,
+        verifier_band: str | None = None,
     ) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
         info_path = os.path.join(self.output_directory, f"{video_name}_verification_Info.csv")
@@ -1843,6 +1883,8 @@ class Recorder(VideoWriter):
             "dl_detection_count": "" if dl_detection_count is None else str(dl_detection_count),
             "dl_attempts": "" if dl_attempts is None else str(dl_attempts),
             "dl_hits": "" if dl_hits is None else str(dl_hits),
+            "verifier_probability": _fmt(verifier_probability, 4),
+            "verifier_band": "" if verifier_band is None else verifier_band,
         }
         with open(info_path, "a", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)

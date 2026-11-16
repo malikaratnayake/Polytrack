@@ -165,3 +165,29 @@ def test_half_resolution_clip_tracks_agree_when_reference_width_is_set(golden_ru
     errors = [np.hypot(2 * r.x - _truth(int(r.nframe) - 1)[0], 2 * r.y - _truth(int(r.nframe) - 1)[1])
               for r in df.itertuples()]
     assert np.mean(errors) < 8.0     # half-res pixels are 2 full-res pixels wide
+
+
+def test_verifier_model_adds_probability_and_band_columns(golden_run, tmp_path):
+    """The learned verifier, when configured, scores every saved track in the
+    verification info without changing the verified flag."""
+    from polytrack.validation import verifier
+    sys.path.insert(0, str(REPO_ROOT / "tests"))
+    from test_verifier import _rows
+
+    model = verifier.fit(_rows(120))
+    model_path = tmp_path / "v.json"
+    verifier.save(model, {"accept_at_or_above": 0.9, "reject_below": 0.1}, model_path)
+
+    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text())
+    base["directories"] = {"source": base["directories"]["source"], "output": str(tmp_path / "v_out")}
+    base["insect_tracking"]["verifier_model"] = str(model_path)
+    cfg = tmp_path / "v.yaml"
+    cfg.write_text(yaml.safe_dump(base))
+    result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg)],
+                            capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stderr[-2000:]
+    import pandas as pd
+    info = pd.read_csv(next((tmp_path / "v_out" / "Polytrack" / "clip").glob("*_verification_Info.csv")))
+    assert 0.0 <= float(info["verifier_probability"].iloc[0]) <= 1.0
+    assert info["verifier_band"].iloc[0] in ("accept", "review", "reject")
+    assert str(info["verification"].iloc[0]) == "False"           # the verified flag is untouched

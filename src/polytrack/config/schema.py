@@ -556,6 +556,14 @@ SCHEMA: tuple[Field, ...] = (
           SEC_INSECT, "Which tracks get saved", optional=True, widget="path",
           widget_opts={"kind": "file"}, tier="expert"),
 
+    Field(("insect_tracking", "verifier_model"), str, None, "Track verifier model",
+          "A track verifier you trained on your own labels (tools/train_verifier.py). Every "
+          "saved track is then given a probability of being a real insect and a band "
+          "(accept, review or reject) in the verification info. Recorded for your reference "
+          "only; it never changes which tracks are kept. Leave blank to skip.",
+          SEC_INSECT, "Which tracks get saved", optional=True, widget="path",
+          widget_opts={"kind": "file"}, tier="expert"),
+
     Field(("insect_tracking", "missing_jump_scale"), float, 1.5, "Missing rescue scale",
           "How far to widen the search when an insect disappears for a frame. When a track "
           "goes missing, Polytrack looks again over a larger area before giving up. 1.5 "

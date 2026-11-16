@@ -35,6 +35,7 @@ _FLOAT_FIELDS = (
     "trait_score",
     "confidence_mean",
     "confidence_median",
+    "verifier_probability",
 )
 _INT_FIELDS = ("track_length", "detected_frames", "dl_detection_count", "dl_attempts", "dl_hits")
 

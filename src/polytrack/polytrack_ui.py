@@ -1097,6 +1097,13 @@ class SetupScreen(BackgroundMixin, QWidget):
                   trait_model_edit, ["insect_tracking", "trait", "model_path"], "path",
                   optional=True)
 
+        verifier_edit = QLineEdit()
+        verifier_edit.setFixedHeight(32)
+        verifier_edit.setPlaceholderText("leave blank to skip")
+        register_style(verifier_edit, _style_field)
+        self._add(v, "Track verifier model",
+                  verifier_edit, ["insect_tracking", "verifier_model"], "path", optional=True)
+
         self._group(v, "Following an insect through a gap")
         self._add(v, "Missing rescue scale",
                   Stepper(1.5, 0.1, 20.0, 0.1, is_float=True, decimals=2),
