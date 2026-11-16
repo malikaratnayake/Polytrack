@@ -36,7 +36,7 @@ _FLOAT_FIELDS = (
     "confidence_mean",
     "confidence_median",
 )
-_INT_FIELDS = ("track_length", "detected_frames", "dl_detection_count")
+_INT_FIELDS = ("track_length", "detected_frames", "dl_detection_count", "dl_attempts", "dl_hits")
 
 
 def norm_path(p: str) -> str:

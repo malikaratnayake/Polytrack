@@ -1,0 +1,7 @@
+# Overlay for footage where insects are only a few pixels across.
+insect_tracking:
+  detector_properties:
+    dl_detection:
+      native_crops: True
+    fgbg_detection:
+      mog2_var_threshold: 60.0

@@ -1,3 +1,4 @@
+import pytest
 import sys
 from pathlib import Path
 
@@ -61,10 +62,14 @@ def test_confusion_matrix_basic():
     predicted = [True, True, False, False]
     actual = [True, False, True, False]
     metrics = _confusion(predicted, actual)
+    intervals = {key: metrics.pop(key) for key in ("precision_ci", "recall_ci")}
     assert metrics == {
         "n": 4, "tp": 1, "fp": 1, "tn": 1, "fn": 1,
         "precision": 0.5, "recall": 0.5, "f1": 0.5, "accuracy": 0.5,
     }
+    # Wilson 95% interval for 1 of 2 (report item 15).
+    for low, high in intervals.values():
+        assert low == pytest.approx(0.095, abs=0.002) and high == pytest.approx(0.905, abs=0.002)
 
 
 def test_evaluate_joins_labels_and_reports_coverage(tmp_path):

@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from polytrack.validation.stats import wilson_interval
 from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
 
 DEFAULT_MIN_RECALL = 0.99
@@ -41,6 +42,10 @@ def _confusion(predicted_positive: list[bool], actual_positive: list[bool]) -> d
     return {
         "n": n, "tp": tp, "fp": fp, "tn": tn, "fn": fn,
         "precision": precision, "recall": recall, "f1": f1, "accuracy": accuracy,
+        # 95% Wilson intervals (report item 15): "precision 1.00" on twelve
+        # tracks is not the same claim as on twelve hundred.
+        "precision_ci": wilson_interval(tp, tp + fp),
+        "recall_ci": wilson_interval(tp, tp + fn),
     }
 
 

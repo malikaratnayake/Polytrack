@@ -1,0 +1,6 @@
+# Overlay for cameras on a light tripod or mast that move in the wind.
+insect_tracking:
+  detector_properties:
+    fgbg_detection:
+      stabilise: True
+      normalise_illumination: True

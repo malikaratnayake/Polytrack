@@ -1,0 +1,8 @@
+# Overlay for sites with moving foliage. Apply with: --preset windy_site
+# Only the keys listed here change; everything else comes from your config.
+insect_tracking:
+  detector_properties:
+    fgbg_detection:
+      wind_yolo_only: True
+      wind_hold_frames: 15
+      mog2_var_threshold: 150.0

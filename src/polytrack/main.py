@@ -812,6 +812,18 @@ def cli_main() -> None:
         help="Track from detector output recorded earlier with --record-detections, skipping detection.",
     )
 
+    ap.add_argument(
+        "--preset",
+        dest="presets",
+        action="append",
+        default=[],
+        help=(
+            "Overlay a named preset from config/presets/ (e.g. windy_site, shaky_camera, "
+            "small_distant_insects) or a path to an overlay YAML on top of the config. "
+            "May be given more than once; later overlays win."
+        ),
+    )
+
     args = ap.parse_args()
     if args.record_detections and args.replay_detections:
         raise SystemExit("Use either --record-detections or --replay-detections, not both.")
@@ -853,6 +865,13 @@ def cli_main() -> None:
     # Load system configuration from YAML file
     with open(config_directory, 'r') as f:
         yaml_config = yaml.safe_load(f)
+
+    from polytrack.config.presets import apply_presets
+    yaml_config = apply_presets(yaml_config, args.presets)
+    from polytrack.config.lint import lint
+    for level, path, message in lint(yaml_config):
+        if level == "warn":
+            EventLogger.temp_log("warning", f"Config check - {path}: {message}")
 
     # Create Config instances
     DIRECTORY_CONFIG = Config(yaml_config["directories"])
