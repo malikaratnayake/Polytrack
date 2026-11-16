@@ -1875,7 +1875,14 @@ class Recorder(VideoWriter):
             LOGGER.info(f'Insect track saved: {_insect}')
 
     def get_unverified_track_ids(self) -> list[int]:
-        return [track_id for track_id, source in self.track_sources.items() if source == "fgbg" and track_id not in self.dl_confirmed_tracks]
+        # Saved (finished) tracks are excluded: insect_tracks and
+        # track_sources are never pruned, so without this check every FGBG
+        # track that ended unverified would keep forcing the DL detector to
+        # run on every later frame for the rest of the video (report B1).
+        return [track_id for track_id, source in self.track_sources.items()
+                if source == "fgbg"
+                and track_id not in self.dl_confirmed_tracks
+                and track_id not in self.saved_track_ids]
 
     def get_tracking_stats(self) -> tuple[int, int, int, int]:
         tracking_count = len(self.insect_tracks)

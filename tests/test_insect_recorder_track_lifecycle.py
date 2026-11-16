@@ -495,3 +495,17 @@ def test_append_widens_preexisting_old_header(tmp_path):
     assert rows[0]["dl_detection_count"] == ""
     assert rows[1]["filename"].endswith(".csv")
     assert float(rows[1]["confidence_mean"]) == 0.9
+
+
+def test_saved_fgbg_track_is_not_reported_unverified(tmp_path):
+    """Report B1: finished FGBG tracks must not keep forcing DL runs."""
+    recorder = _make_recorder(tmp_path)
+    recorder.track_sources[123] = "fgbg"
+    recorder.track_sources[456] = "fgbg"
+    assert sorted(recorder.get_unverified_track_ids()) == [123, 456]
+
+    recorder.saved_track_ids.add(123)
+    assert recorder.get_unverified_track_ids() == [456]
+
+    recorder.dl_confirmed_tracks.add(456)
+    assert recorder.get_unverified_track_ids() == []

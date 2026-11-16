@@ -27,11 +27,9 @@ from polytrack.validation.configpath import get_path
 # directly:
 #   - trait_score_sweep_best_at_min_recall -> a track-level TRAIT decision
 #     threshold, which is exactly what insect_tracking.trait.threshold is.
-#   - dl_confirmed_ratio_sweep_best_at_min_recall has no corresponding
-#     config key today (nothing in the pipeline reads a
-#     "min dl_confirmed_ratio" threshold), so it is deliberately not
-#     proposed here - offering to apply a key nothing consumes would be
-#     worse than not offering it.
+#   - dl_confirmed_ratio_sweep_best_at_min_recall corresponds to
+#     insect_tracking.verified_confidence_ratio_threshold, which the
+#     recorder reads when it sets a saved track's verified flag.
 #   - the DL detector's own confidence gate
 #     (insect_tracking.detector_properties.dl_detection.detection_confidence)
 #     is a frame-level gate; the sweep measures a track-level score. Mapping

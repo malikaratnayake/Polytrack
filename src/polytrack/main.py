@@ -273,7 +273,9 @@ def get_video_properties(video_source):
 
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    framerate = int(cap.get(cv2.CAP_PROP_FPS))
+    # Rounded, not truncated: int(29.97) == 29 drifts timestamps by ~30 s per
+    # 15 min of video (report B6).
+    framerate = int(round(cap.get(cv2.CAP_PROP_FPS)))
     cap.release()
 
     if width <= 0 or height <= 0:

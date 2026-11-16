@@ -23,7 +23,9 @@ from pathlib import Path
 from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
 
 DEFAULT_MIN_RECALL = 0.99
-DEFAULT_THRESHOLD_STEPS = 41  # 0.00, 0.025, ..., 1.00
+# 0.000, 0.005, ..., 1.000. The old 0.025 step could not resolve the
+# verified_confidence_ratio_threshold values that fit real labels (~0.006-0.03).
+DEFAULT_THRESHOLD_STEPS = 201
 
 
 def _confusion(predicted_positive: list[bool], actual_positive: list[bool]) -> dict:
