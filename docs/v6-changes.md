@@ -50,9 +50,16 @@ solver, `tools/clean_tracks.py` (duplicate tracks, smoothed paths). Presets: `--
 - **N7** is the existing global stitching (`resolve_chains`), now with the appearance term.
 - **N8-N11, N17** `tools/export_run.py`; **N12** `tools/flower_phenology.py`; **N9** species vote; **N14** `train_verifier.py --queue`; **N15/N16** `scene_index.csv` and camera flags.
 
+## Final pass
+- `online_relink_frames` (item 19, online half): finished tracks are held for that many frames and a track restarting beside one (same species) continues it; the gap becomes missing rows. Off by default; start at 30.
+- `new_track_reversal_max` (item 12, direction check): refuses candidates whose steps keep reversing, as swaying foliage does. Off by default; ~0.5 for windy sites.
+- `verifier_model`: adds `verifier_probability` and `verifier_band` to the verification info. Informational only.
+- `tools/compare_runs.py A B`: track counts, verified counts, DL calls per 1,000 frames and path agreement between two runs of one video.
+- `tools/register_flowers.py` + `export_run.py --flower-map`: stable flower ids across a site's videos (assumes a fixed camera).
+- `tools/export_dataset.py`: insect boxes (`--keep-species` for one class per species), hard negatives, motion-aware copy.
+- The `movement_threshold` lint note now says when it is inert (MOG2 at downscale 1); it is not removed because the full-resolution re-check uses it at higher downscale.
+
 ## Not done
-- Item 19's *online* re-link of tracks already saved (the offline stitcher and `tools/clean_tracks.py` cover it after the run).
-- Item 12's direction-coherence check (only the size check was built).
-- N2's mask-producing model and N3's class-preserving export (no species labels or segmenter in the repo).
-- Cross-video flower registry (needed to follow one flower through a season; N12 compares aggregates only).
-- Every accuracy gate that needs real footage or labels: DL calls per 1,000 frames, false tracks per hour, verifier vs TRAIT, whether `stabilise`, `native_crops`, `patch_flow` and `Switching` help on your videos. The repo contains none; tests use synthetic clips.
+- N2's mask-producing model and N1's trained detector: they need weights and labels the repo does not have.
+- Every accuracy gate that needs real footage or labels: DL calls per 1,000 frames, false tracks per hour, verifier vs TRAIT, and whether `stabilise`, `native_crops`, `patch_flow`, `Switching`, `online_relink_frames` and `new_track_reversal_max` help on your videos. Tests use synthetic clips.
+- Adding the new dataset exports to the Validation screen's "Create dataset" dialog (the CLI covers them).

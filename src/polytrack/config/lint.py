@@ -45,10 +45,13 @@ def lint(cfg: dict) -> list[tuple[str, str, str]]:
     model = _g(cfg, FG + ("model",), "MOG2")
     model = model[0] if isinstance(model, list) and model else model
     thr = _g(cfg, FG + ("movement_threshold",), 80)
-    if fgbg_on and model == "MOG2":
+    downscale = _g(cfg, FG + ("downscale_factor",), 1)
+    if fgbg_on and model == "MOG2" and downscale == 1:
         findings.append(("info", ".".join(FG + ("movement_threshold",)),
-                         "MOG2 already outputs a yes/no mask, so any movement_threshold below 255 behaves "
-                         "identically. To make motion detection more or less sensitive change mog2_var_threshold."))
+                         "With MOG2 at downscale_factor 1, movement_threshold acts on an already yes/no mask, so any "
+                         "value below 255 behaves identically. To make motion detection more or less sensitive change "
+                         "mog2_var_threshold. (It does matter when downscale_factor is above 1: the full-resolution "
+                         "re-check uses it.)"))
     if fgbg_on and _g(cfg, FG + ("detect_shadows",), False) and thr < 127:
         add("info", FG + ("detect_shadows",),
             "detect_shadows only changes anything when movement_threshold is 127 or more; "

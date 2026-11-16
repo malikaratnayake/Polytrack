@@ -43,3 +43,21 @@ def test_max_images_caps_the_export(tmp_path):
     _track(neg, range(0, 15))
     result = generate_hard_negatives([{"file": str(neg)}], [], tmp_path / "ds", 1, tmp_path, max_images=4)
     assert result.images_written == 4
+
+
+def test_species_become_separate_classes_when_asked(tmp_path):
+    from polytrack.validation.dataset import generate_yolo_dataset
+    run = tmp_path / "vid"
+    run.mkdir()
+    _video(run / "vid.mp4")
+    bee, fly = run / "vid_bee_100001000001.csv", run / "vid_fly_200001000002.csv"
+    _track(bee, range(2, 6))
+    _track(fly, range(8, 12))
+    rows = [{"file": str(bee)}, {"file": str(fly)}]
+    one = generate_yolo_dataset(rows, tmp_path / "one", 1, tmp_path)
+    assert (tmp_path / "one" / "classes.txt").read_text().split() == ["insect"]
+    generate_yolo_dataset(rows, tmp_path / "many", 1, tmp_path, keep_species=True)
+    assert (tmp_path / "many" / "classes.txt").read_text().split() == ["bee", "fly"]
+    label = lambda stub: (tmp_path / "many" / "labels" / f"{stub}.txt").read_text().split()[0]
+    assert label("vid_3") == "0" and label("vid_9") == "1"
+    assert one.images_written > 0

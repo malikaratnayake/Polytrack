@@ -97,6 +97,13 @@ def _bbox_from_detection(det: dict, frame_w: int, frame_h: int) -> tuple[float, 
     return cx, cy, w, h
 
 
+def _species_name_for(csv_file: str) -> str:
+    """Species label from a track filename (<video>_<species>_<id>.csv), or
+    "insect" when the name does not follow the convention."""
+    from polytrack.track_stitching import _parse_species
+    return _parse_species(Path(csv_file).stem) or CLASS_NAME
+
+
 def _clip01(v: float) -> float:
     return max(0.0, min(1.0, v))
 
@@ -108,8 +115,15 @@ def generate_yolo_dataset(
     videos_dir: Path,
     progress_callback: Callable[[int, int], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    keep_species: bool = False,
 ) -> DatasetResult:
     """
+    keep_species: give each species its own class (named from the track
+    filenames, numbered in alphabetical order, listed in classes.txt)
+    instead of collapsing everything to one "insect" class (feature N3).
+    Tracks whose species cannot be read from the filename fall back to
+    "insect".
+
     insect_rows: discovery rows (see discovery.discover_verification_rows)
     already filtered to the tracks labelled "insect" - this function
     trusts its caller for that filter, it does not re-check labels.
@@ -121,7 +135,10 @@ def generate_yolo_dataset(
     labels_dir = output_dir / "labels"
     images_dir.mkdir(parents=True, exist_ok=True)
     labels_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "classes.txt").write_text(f"{CLASS_NAME}\n")
+    species_of = (lambda row: _species_name_for(row["file"])) if keep_species else (lambda row: CLASS_NAME)
+    names = sorted({species_of(r) for r in insect_rows}) or [CLASS_NAME]
+    class_id = {name: i for i, name in enumerate(names)}
+    (output_dir / "classes.txt").write_text("".join(f"{n}\n" for n in names))
 
     result = DatasetResult(output_dir=str(output_dir))
 
@@ -149,8 +166,11 @@ def generate_yolo_dataset(
                 continue
             result.tracks_used += 1
             frames = det_df["nframe"].tolist()
+            row_class = class_id[species_of(row)]
             for _, det_row in det_df.iterrows():
-                detections[int(det_row["nframe"])].append(det_row.to_dict())
+                det = det_row.to_dict()
+                det["_class"] = row_class
+                detections[int(det_row["nframe"])].append(det)
             selected.update(int(f) for f in frames[::sample_rate])
         per_video_detections[video_path] = detections
         per_video_selected[video_path] = selected
@@ -186,7 +206,7 @@ def generate_yolo_dataset(
                 if bbox is None:
                     continue
                 cx, cy, w, h = (_clip01(v) for v in bbox)
-                lines.append(f"{CLASS_ID} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}")
+                lines.append(f"{det.get('_class', CLASS_ID)} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}")
 
             if not lines:
                 result.skipped_no_bbox += 1
