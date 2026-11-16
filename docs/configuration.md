@@ -89,6 +89,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `8000`; range: (0, None))
 - **`insect_tracking.insect_boundary_extension`** _(expert)_ — How much room to leave around an insect when cutting out its picture. 2.5 means the saved snapshot is 2.5 times the detected box, so wings and legs are not clipped.
   (type: `float`; default: `2.5`; range: (1.0, None))
+- **`insect_tracking.overlap_use_boxes`** _(expert)_ — When deciding whether a detection is just a second sighting of an insect already being followed, compare the actual detected boxes instead of enlarged circles. The default test treats any overlap of enlarged circles as the same insect, which can swallow a second insect resting right beside the first on one flower. A detection is dropped only when its box overlaps by more than the IoU threshold below (at least 0.2).
+  (type: `bool`; default: `False`)
 - **`insect_tracking.iou_threshold`** _(expert)_ — How much two detection boxes must overlap before they are treated as the same insect. 0 switches this check off, which is the default and suits most setups.
   (type: `float`; default: `0`; range: (0.0, 1.0))
 - **`insect_tracking.jump_distance.0`** _(tuning)_ — The furthest an insect is expected to travel between two frames, in pixels, when the AI detector found it. This is the starting size of the search area; it widens automatically for fast-moving insects. Too small and fast insects are lost, too large and nearby insects get confused with each other.
@@ -301,6 +303,15 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `6`; range: (1, None))
 - **`insect_tracking.detector_properties.fgbg_detection.wind_fallback_gate_scale`** _(expert)_ — In wind mode, how close a patch of movement must land to where an insect was expected before it is trusted, as a fraction of the normal search area. Higher = more insects kept through gusts, more risk of following blowing foliage. Lower = safer, but loses more tracks.
   (type: `float`; default: `0.5`; range: (0.0, None))
+- **`insect_tracking.detector_properties.fgbg_detection.wind_hold_frames`** _(expert)_ — Once a frame is called windy, keep treating the next frames as windy for this many frames. Gusts flicker on and off; without a hold, tracking flips between strict and normal mode every few frames and lets blowing foliage in during the gaps. 0 = no hold.
+  (type: `int`; default: `10`; range: (0, None))
+
+### Motion detection
+
+- **`insect_tracking.detector_properties.fgbg_detection.stabilise`** _(expert)_ — Measures how far the whole picture has shifted since the first frame and shifts it back before looking for movement, so a camera knocked by wind or a tripod that wobbles does not make every edge look like an insect. Corrects sideways and up-down shifts only.
+  (type: `bool`; default: `False`)
+- **`insect_tracking.detector_properties.fgbg_detection.normalise_illumination`** _(expert)_ — Scales each frame so its overall brightness stays steady, which stops a cloud passing over or a camera exposure change from lighting up the whole frame as movement. Slow daylight changes are still handled by the background model.
+  (type: `bool`; default: `False`)
 
 ## Flower Tracking
 

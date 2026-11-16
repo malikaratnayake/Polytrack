@@ -478,6 +478,14 @@ SCHEMA: tuple[Field, ...] = (
           "the saved snapshot is 2.5 times the detected box, so wings and legs are not "
           "clipped.",
           SEC_INSECT, "Detection & tracking", value_range=(1.0, None), widget="num", tier="expert"),
+    Field(("insect_tracking", "overlap_use_boxes"), bool, False, "Compare real boxes",
+          "When deciding whether a detection is just a second sighting of an insect already "
+          "being followed, compare the actual detected boxes instead of enlarged circles. "
+          "The default test treats any overlap of enlarged circles as the same insect, which "
+          "can swallow a second insect resting right beside the first on one flower. A "
+          "detection is dropped only when its box overlaps by more than the IoU threshold "
+          "below (at least 0.2).",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
     Field(("insect_tracking", "iou_threshold"), float, 0, "IoU threshold",
           "How much two detection boxes must overlap before they are treated as the same "
           "insect. 0 switches this check off, which is the default and suits most setups.",
@@ -1006,6 +1014,29 @@ SCHEMA: tuple[Field, ...] = (
           "safer, but loses more tracks.",
           SEC_MODELS, "Windy footage - strict mode",
           value_range=(0.0, None), widget="num", tier="expert"),
+
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_hold_frames"),
+          int, 10, "Wind hold",
+          "Once a frame is called windy, keep treating the next frames as windy for this "
+          "many frames. Gusts flicker on and off; without a hold, tracking flips between "
+          "strict and normal mode every few frames and lets blowing foliage in during the "
+          "gaps. 0 = no hold.",
+          SEC_MODELS, "Windy footage - strict mode",
+          value_range=(0, None), widget="num", widget_opts={"unit": "frames"}, tier="expert"),
+
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "stabilise"), bool, False,
+          "Steady a shaking camera",
+          "Measures how far the whole picture has shifted since the first frame and shifts "
+          "it back before looking for movement, so a camera knocked by wind or a tripod "
+          "that wobbles does not make every edge look like an insect. Corrects sideways and "
+          "up-down shifts only.",
+          SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "normalise_illumination"), bool, False,
+          "Even out brightness steps",
+          "Scales each frame so its overall brightness stays steady, which stops a cloud "
+          "passing over or a camera exposure change from lighting up the whole frame as "
+          "movement. Slow daylight changes are still handled by the background model.",
+          SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
 
     # ============================================================= Flower Tracking
     Field(("flower_tracking", "track"), bool, False, "Track flowers",

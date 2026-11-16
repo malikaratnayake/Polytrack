@@ -27,6 +27,7 @@ import numpy as np
 import logging
 from polytrack.detection_cache import DetectionCache
 from polytrack import roi_detection
+from polytrack.scene_compensation import IlluminationNormaliser, StabiliseGlobalMotion
 from polytrack.detection_backends import load_detector
 from polytrack.tracking_methods import TrackingMethods
 from polytrack import fgbg_resolution
@@ -204,6 +205,10 @@ class DL_Detector():
         return detections
 
     def close_detection_cache(self) -> None:
+        if getattr(self, "stabiliser", None) is not None:
+            self.run_stats["frames_stabilised"] = self.stabiliser.frames_corrected
+        if getattr(self, "illumination", None) is not None:
+            self.run_stats["lighting_events"] = self.illumination.lighting_events
         cache = getattr(self, "det_cache", None)
         if cache is not None:
             cache.save()
@@ -337,7 +342,9 @@ class FGBG_Detector(TrackingMethods):
                  refine_roi_padding: int = 16,
                  mog2_history: int = 100,
                  mog2_var_threshold: float = 100.0,
-                 base_majority_ksize: int = fgbg_resolution.BASE_MAJORITY_KSIZE) -> None:
+                 base_majority_ksize: int = fgbg_resolution.BASE_MAJORITY_KSIZE,
+                 stabilise: bool = False,
+                 normalise_illumination: bool = False) -> None:
 
         super().__init__(prediction_method = prediction_method)
         self.min_blob_area = min_blob_area
@@ -346,6 +353,8 @@ class FGBG_Detector(TrackingMethods):
         self.dilate_kernel_size = dilate_kernel_size
         self.movement_threshold = movement_threshold
         self.base_majority_ksize = int(base_majority_ksize)
+        self.stabiliser = StabiliseGlobalMotion() if stabilise else None
+        self.illumination = IlluminationNormaliser() if normalise_illumination else None
         self.warmup_frames = warmup_frames
         self.warmup_count = 0
         self.compressed_video = compressed_video
@@ -471,6 +480,11 @@ class FGBG_Detector(TrackingMethods):
         self._ensure_downscale_resolved(frame.shape)
 
         gray_full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        # Remove camera shake and exposure steps first (report items 16, 17).
+        if getattr(self, "stabiliser", None) is not None:
+            gray_full = self.stabiliser.apply(gray_full)
+        if getattr(self, "illumination", None) is not None:
+            gray_full = self.illumination.apply(gray_full)
 
         if self.downscale_factor == 1:
             downscaled_frame = gray_full
@@ -879,6 +893,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                     detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True),
                                     mog2_history = getattr(config.detector_properties.fgbg_detection, "mog2_history", 100),
                                     mog2_var_threshold = getattr(config.detector_properties.fgbg_detection, "mog2_var_threshold", 100.0),
+                                    stabilise = getattr(config.detector_properties.fgbg_detection, "stabilise", False),
+                                    normalise_illumination = getattr(config.detector_properties.fgbg_detection, "normalise_illumination", False),
                                     base_majority_ksize = getattr(config.detector_properties.fgbg_detection, "base_majority_ksize", fgbg_resolution.BASE_MAJORITY_KSIZE),
                                     downscale_max = getattr(config.detector_properties.fgbg_detection, "downscale_max", 3),
                                     downscale_min_height = getattr(config.detector_properties.fgbg_detection, "downscale_min_height", 360),
@@ -899,6 +915,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             # enough to trust (see _detect_wind_mode / _confident_fgbg_rescue).
             self.wind_yolo_only = getattr(wind_props, "wind_yolo_only", False)
             self.wind_excess_blob_margin = getattr(wind_props, "wind_excess_blob_margin", 5)
+            self.wind_hold_frames = int(getattr(wind_props, "wind_hold_frames", 10))
             self.wind_dispersion_grid = getattr(wind_props, "wind_dispersion_grid", 8)
             self.wind_min_cell_fraction = getattr(wind_props, "wind_min_cell_fraction", 0.2)
             self.wind_cluster_blob_threshold = getattr(wind_props, "wind_cluster_blob_threshold", 6)
@@ -909,6 +926,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.compressed_video = source_config.compressed_video
         self.iou_threshold = config.iou_threshold
         self.insect_boundary_extension = config.insect_boundary_extension
+        self.overlap_use_boxes = bool(getattr(config, "overlap_use_boxes", False))
        
         if self.secondary_verification:
             self.secondary_verification_confidence = config.detector_properties.secondary_verification.detection_confidence
@@ -1056,6 +1074,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         wind_mode = self.fgbg_detector and self.dl_detector and self._detect_wind_mode(
             fg_detections, self.predictions, frame.shape
         )
+        wind_mode = self._apply_wind_hold(bool(wind_mode))
 
         if wind_mode:
             self._bump_stat("wind_mode_frames")
@@ -1213,6 +1232,20 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             low_conf_associated_detections,
             self.activity_scale,
         )
+
+    def _apply_wind_hold(self, windy_now: bool) -> bool:
+        """Hysteresis: after a windy frame, stay in wind mode for
+        wind_hold_frames more frames (report item 12). Gusts flicker; a mode
+        that flips every few frames lets foliage through in the gaps."""
+        hold = int(getattr(self, "wind_hold_frames", 0) or 0)
+        if windy_now:
+            self._wind_hold_left = hold
+            return True
+        left = getattr(self, "_wind_hold_left", 0)
+        if left > 0:
+            self._wind_hold_left = left - 1
+            return True
+        return False
 
     def _detect_wind_mode(self, fg_detections: np.ndarray, predictions, frame_shape) -> bool:
         """
@@ -1705,6 +1738,11 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         if len(dl_detections) == 0 or len(bs_associated_detections) == 0:
             return dl_detections  # No processing needed if either is empty
 
+        if getattr(self, "overlap_use_boxes", False):
+            kept = self._remove_by_real_boxes(dl_detections, bs_associated_detections)
+            if kept is not None:
+                return kept
+
         # Extract only (x, y, area) from BS-associated detections
         bs_boxes = bs_associated_detections[:, 1:4]  
 
@@ -1730,6 +1768,32 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             })
 
         return filtered_detections
+
+    def _remove_by_real_boxes(self, detections: np.ndarray, associated: np.ndarray):
+        """Report item 20: drop a detection only when its real box overlaps an
+        already-associated box by more than max(iou_threshold, 0.2). The
+        default test inflates both boxes to 2.5x an equal-area circle and
+        treats any overlap as a duplicate, which also swallows a second
+        insect sitting next to the first on one flower. Returns None when
+        the rows carry no box sizes, so the caller falls back."""
+        if detections.shape[1] < 7 or associated.shape[1] < 8:
+            return None
+        det_w, det_h = detections[:, 5], detections[:, 6]
+        bs_w, bs_h = associated[:, 6], associated[:, 7]
+        if not (np.all(det_w > 0) and np.all(det_h > 0) and np.all(bs_w > 0) and np.all(bs_h > 0)):
+            return None
+        threshold = max(float(self.iou_threshold), 0.2)
+        keep = np.ones(len(detections), dtype=bool)
+        for j, det in enumerate(detections):
+            for k, bs in enumerate(associated):
+                ix = max(0.0, min(det[0] + det_w[j] / 2, bs[1] + bs_w[k] / 2) - max(det[0] - det_w[j] / 2, bs[1] - bs_w[k] / 2))
+                iy = max(0.0, min(det[1] + det_h[j] / 2, bs[2] + bs_h[k] / 2) - max(det[1] - det_h[j] / 2, bs[2] - bs_h[k] / 2))
+                inter = ix * iy
+                union = det_w[j] * det_h[j] + bs_w[k] * bs_h[k] - inter
+                if union > 0 and inter / union > threshold:
+                    keep[j] = False
+                    break
+        return detections[keep]
 
     def calculate_iou(self, bs_bounding_box: np.ndarray, dl_bounding_box: np.ndarray, insect_boundary_extension: float) -> float:
         """

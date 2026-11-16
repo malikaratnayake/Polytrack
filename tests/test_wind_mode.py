@@ -209,3 +209,18 @@ def test_confident_rescue_leniency_scale_widens_and_tightens_gate():
 
     lenient = _WindModeHarness(wind_fallback_gate_scale=1.0)  # gate = 50px
     assert len(lenient._confident_fgbg_rescue(match_35px, predictions)) == 1
+
+
+def test_wind_hold_keeps_mode_on_through_a_flicker_then_releases():
+    from polytrack.insect_tracker import InsectTracker
+    t = InsectTracker.__new__(InsectTracker)
+    t.wind_hold_frames = 3
+    seq = [t._apply_wind_hold(w) for w in (True, False, False, False, False)]
+    assert seq == [True, True, True, True, False]
+
+
+def test_wind_hold_zero_is_the_old_behaviour():
+    from polytrack.insect_tracker import InsectTracker
+    t = InsectTracker.__new__(InsectTracker)
+    t.wind_hold_frames = 0
+    assert [t._apply_wind_hold(w) for w in (True, False)] == [True, False]

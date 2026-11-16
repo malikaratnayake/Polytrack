@@ -260,11 +260,16 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         det_xy = np.asarray(detections, dtype=float)[:, 0:2]
         pred_xy = np.asarray(predictions, dtype=float)[:, 1:3]
         cost_matrix = cdist(det_xy, pred_xy)
-
-        # Use the Hungarian algorithm to find the optimal assignments
-        detection_indices, prediction_indices = linear_sum_assignment(cost_matrix)
-
         thresholds = self._resolve_thresholds(cost_threshold, num_predictions)
+
+        # Gate BEFORE solving (report item 13). Solving first and filtering
+        # afterwards lets an out-of-gate pair take a detection that an
+        # in-gate pair needed, losing a valid match. Out-of-gate pairs get a
+        # cost larger than any real alternative, so they are chosen only
+        # when nothing else is left, and the filter below then drops them.
+        gated_cost = np.where(cost_matrix <= thresholds[None, :], cost_matrix,
+                              cost_matrix.max() + 1e6)
+        detection_indices, prediction_indices = linear_sum_assignment(gated_cost)
 
         # Filter assignments based on each prediction's own cost threshold
         assignments = []

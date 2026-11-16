@@ -118,3 +118,28 @@ def test_assign_by_proximity_scalar_threshold_is_backward_compatible():
 
     assert tm.assign_by_proximity(detections, predictions, cost_threshold=5.0) == []
     assert tm.assign_by_proximity(detections, predictions, cost_threshold=20.0) == [(0, 0)]
+
+
+def test_hungarian_gating_never_loses_matches_and_sometimes_gains_them():
+    """Report item 13: gate before solving. Over random scenes the gated
+    solver returns at least as many in-gate matches as solve-then-filter,
+    and more in at least one of them."""
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
+    tm = _tm()
+    rng = np.random.default_rng(7)
+    gained = 0
+    for _ in range(300):
+        n = rng.integers(2, 6)
+        det = rng.uniform(0, 60, (n, 2))
+        pred = np.c_[np.arange(n), rng.uniform(0, 60, (n, 2))]
+        gates = rng.uniform(3, 25, n)
+        pairs = tm.hungarian_assignment(det, pred, cost_threshold=gates)
+        cost = cdist(det, pred[:, 1:3])
+        assert all(cost[d, p] <= gates[p] for d, p in pairs)            # never returns an out-of-gate pair
+        r, c = linear_sum_assignment(cost)
+        old = sum(1 for d, p in zip(r, c) if cost[d, p] <= gates[p])    # solve, then filter
+        assert len(pairs) >= old
+        gained += len(pairs) > old
+    assert gained > 0

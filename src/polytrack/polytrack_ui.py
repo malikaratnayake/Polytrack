@@ -1062,6 +1062,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Boundary extension",
                   Stepper(2.5, 1.0, 20.0, 0.1, is_float=True, decimals=2),
                   ["insect_tracking", "insect_boundary_extension"], "num")
+        self._add(v, "Compare real boxes",
+                  ToggleSwitch(), ["insect_tracking", "overlap_use_boxes"], "bool")
         self._add(v, "IoU threshold",
                   Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
                   ["insect_tracking", "iou_threshold"], "num")
@@ -1314,6 +1316,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Segmented(["MOG2", "FrameDifference"]), fgp + ["model"], "seg_list")
         self._add(v, "Movement threshold",
                   Stepper(80, 0, 255, 1), fgp + ["movement_threshold"], "num")
+        self._add(v, "Steady a shaking camera",
+                  ToggleSwitch(), fgp + ["stabilise"], "bool")
+        self._add(v, "Even out brightness steps",
+                  ToggleSwitch(), fgp + ["normalise_illumination"], "bool")
         self._add(v, "MOG2 history",
                   Stepper(100, 1, 5000, 10, unit="frames"), fgp + ["mog2_history"], "num")
         self._add(v, "MOG2 variance threshold",
@@ -1382,6 +1388,8 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Slider(0.5, 0.1, 1.0, is_float=True, decimals=2,
                          display_fn=lambda v: f"{int(round(v * 100))}%"),
                   fgp + ["wind_fallback_gate_scale"], "num")
+        self._add(v, "Wind hold",
+                  Stepper(10, 0, 1000, 1, unit="frames"), fgp + ["wind_hold_frames"], "num")
         self._add(v, "Excess blob margin",
                   Stepper(5, 0, 500, 1), fgp + ["wind_excess_blob_margin"], "num")
         self._add(v, "Dispersion grid size",
