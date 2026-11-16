@@ -140,9 +140,15 @@ class DL_Detector():
         return _insect_detection, _low_conf_detection
         
 
+    def _bump_stat(self, key: str) -> None:
+        stats = self.__dict__.setdefault("run_stats", {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0})
+        stats[key] = stats.get(key, 0) + 1
+
     def run_dl_detector(self, 
                         frame: np.ndarray,
                         fg_detections: np.ndarray | None = None) -> np.ndarray:
+
+        self._bump_stat("dl_calls")
 
         
         detections = self.insect_detector.predict(
@@ -772,6 +778,11 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # Always defined so run_tracker() can safely report it regardless of
         # whether FGBG (the only source of the underlying signal) is enabled.
         self.activity_scale: float = 1.0
+        self.run_stats = {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0}
+        self.model_paths = [m for m in (
+            getattr(getattr(config.detector_properties, "dl_detection", None), "model", None) if self.dl_detector else None,
+            getattr(getattr(config.detector_properties, "secondary_verification", None), "model", None) if self.secondary_verification else None,
+        ) if m] if getattr(config, "detector_properties", None) is not None else []
 
         if self.fgbg_detector is True:
             FGBG_Detector.__init__(self,
@@ -917,6 +928,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 
         
         self.predictions = predictions
+        self._bump_stat("frames_processed")
 
         LOGGER.debug(f"Frame Number: {nframe}------------------------------")
 
@@ -967,6 +979,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         )
 
         if wind_mode:
+            self._bump_stat("wind_mode_frames")
             LOGGER.info(
                 f"Wind mode (frame {nframe}): {len(fg_detections)} FGBG blobs vs "
                 f"{len(self.predictions)} tracked insects -> YOLO-first, "
@@ -1080,7 +1093,10 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         else:
             dl_associated_detections = []
             dl_missing_insects = fgbg_missing_insects
-            new_insects = fgbg_unassociated_detections
+            # FGBG-only: new motion candidates go out as new_insects_fgbg. They
+            # used to be returned here too, so the recorder stamped them
+            # "dl" with confidence 0 and counted a DL hit that never ran (B16).
+            new_insects = []
             low_conf_associated_detections = np.zeros((0, self.associated_columns))
 
         if self.fgbg_detector:

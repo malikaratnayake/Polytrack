@@ -150,6 +150,25 @@ class TracknRecord():
         if self.compressed_video:
             _, _, self.full_frame_numbers = self.TrackInsects.get_compression_details(self.video_source, self.info_filename)
 
+    def _write_run_summary(self, saved_count: int, saved_verified: int, duration_seconds: float) -> None:
+        """Provenance stamp and health counters (report item 7). Never lets a
+        summary failure break a finished run."""
+        try:
+            from polytrack.run_summary import write_run_summary
+            stats = dict(getattr(self.TrackInsects, "run_stats", {}))
+            stats.update({
+                "tracks_saved": saved_count,
+                "tracks_saved_verified": saved_verified,
+                "dl_enabled": bool(getattr(self.TrackInsects, "dl_detector", False)),
+                "duration_seconds": round(duration_seconds, 2),
+            })
+            write_run_summary(video_source=self.video_source,
+                              output_directory=self.RecordTracks.output_directory,
+                              stats=stats,
+                              model_paths=getattr(self.TrackInsects, "model_paths", []))
+        except Exception as exc:  # pragma: no cover - diagnostics only
+            LOGGER.warning(f"Could not write run summary: {exc}")
+
     def run(self) -> None:
         nframe = self.start_frame - 1 if self.start_frame > 1 else 0
         predicted_position = []
@@ -227,6 +246,9 @@ class TracknRecord():
                         print()  # move off the \r-overwritten progress line
                     duration_seconds = max(0.0, time.time() - start_time)
                     fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
+                    self.RecordTracks.save_inprogress_tracks(predicted_position)
+                    if self.RecordFlowers is not None: self.RecordFlowers.save_flower_tracks()
+                    self.RecordTracks.plot_track_summary()
                     tracking_count, verified_count, saved_count, saved_verified = self.RecordTracks.get_tracking_stats()
                     flower_count = len(self.RecordTracks.latest_flower_positions) if hasattr(self.RecordTracks, "latest_flower_positions") else 0
                     print(
@@ -240,9 +262,7 @@ class TracknRecord():
                     else:
                         print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f}")
                     LOGGER.info("Finished processing video. Exiting...")
-                    self.RecordTracks.save_inprogress_tracks(predicted_position)
-                    if self.RecordFlowers is not None: self.RecordFlowers.save_flower_tracks()
-                    self.RecordTracks.plot_track_summary()
+                    self._write_run_summary(saved_count, saved_verified, duration_seconds)
 
                     break
         except KeyboardInterrupt:

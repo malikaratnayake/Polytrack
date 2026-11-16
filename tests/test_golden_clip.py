@@ -1,0 +1,85 @@
+"""
+End-to-end regression test (report item 7): a synthetic clip with one dark
+insect-sized disc crossing a textured static background is run through the
+real CLI with FGBG only, and the saved path is compared with the known
+ground truth. Needs no model weights and runs in a couple of seconds.
+"""
+import json
+import subprocess
+import sys
+
+import cv2
+import numpy as np
+import pytest
+import yaml
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FIRST_MOVING_FRAME = 30   # 0-based; the CSV is 1-indexed
+N_FRAMES = 150
+
+
+def _truth(i):
+    return 60 + 3 * (i - FIRST_MOVING_FRAME), 135 + int(30 * np.sin((i - FIRST_MOVING_FRAME) / 15))
+
+
+def _make_clip(path: Path) -> None:
+    rng = np.random.default_rng(0)
+    bg = cv2.GaussianBlur(rng.normal(120, 6, (270, 480)).clip(0, 255).astype(np.uint8), (0, 0), 2)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 30, (480, 270), True)
+    for i in range(N_FRAMES):
+        frame = bg.copy()
+        if i >= FIRST_MOVING_FRAME:
+            cv2.circle(frame, _truth(i), 9, 30, -1)
+        writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+    writer.release()
+
+
+@pytest.fixture(scope="module")
+def golden_run(tmp_path_factory):
+    work = tmp_path_factory.mktemp("golden")
+    clip = work / "clip.mp4"
+    _make_clip(clip)
+    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text())
+    cfg["directories"] = {"source": str(clip), "output": str(work / "out")}
+    cfg["insect_tracking"]["detectors"] = ["fgbg_detection"]
+    cfg["output"].update(save=False, save_insect_snapshots=False, resolution=[480, 270])
+    cfg_path = work / "cfg.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg_path)],
+                            capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stderr[-2000:]
+    return work / "out" / "Polytrack" / "clip"
+
+
+def _track_rows(run_dir: Path) -> np.ndarray:
+    files = [p for p in run_dir.rglob("clip_insect_*.csv") if "post_processed" not in p.name]
+    assert len(files) == 1, f"expected exactly one track, got {len(files)}"
+    import pandas as pd
+    df = pd.read_csv(files[0], skipinitialspace=True)
+    return df
+
+
+def test_golden_path_matches_truth(golden_run):
+    df = _track_rows(golden_run)
+    assert len(df) >= 110                       # truth is 120 moving frames
+    errors = []
+    for _, row in df.iterrows():
+        tx, ty = _truth(int(row["nframe"]) - 1)
+        errors.append(np.hypot(row["x"] - tx, row["y"] - ty))
+    assert np.mean(errors) < 4.0
+    assert max(errors) < 12.0
+
+
+def test_fgbg_only_run_reports_no_dl_hits(golden_run):
+    df = _track_rows(golden_run)
+    assert set(df["detection_method"]) == {"fgbg"}   # B16
+
+
+def test_run_summary_is_written_and_healthy(golden_run):
+    summary = json.loads((golden_run / "run_summary.json").read_text())
+    assert summary["stats"]["frames_processed"] == N_FRAMES
+    assert summary["stats"]["tracks_saved"] == 1
+    assert summary["stats"]["dl_calls"] == 0
+    assert summary["video"]["sha256_first_16MB"]
+    assert summary["flags"] == []
