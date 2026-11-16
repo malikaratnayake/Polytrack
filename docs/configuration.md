@@ -207,6 +207,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `1024`; range: (64, None))
 - **`insect_tracking.detector_properties.dl_detection.use_fp16`** _(tuning)_ — Runs the AI detector at half precision, which is faster and uses less memory on an NVIDIA graphics card. Has no effect on a CPU or an Apple GPU.
   (type: `bool`; default: `False`)
+- **`insect_tracking.detector_properties.dl_detection.motion_input`** _(expert)_ — Feeds the AI detector the current frame together with how much it changed over the last two frames, instead of the plain colour picture. ONLY turn this on for a model that was trained on such images (see tools/export_motion_dataset.py); an ordinary model will give nonsense. Pair with steady-camera correction.
+  (type: `bool`; default: `False`)
 - **`insect_tracking.detector_properties.dl_detection.native_crops`** _(expert)_ — Also runs the AI detector on full-resolution windows around moving objects and tracked insects, then merges the results. Helps find small or distant insects that shrink to a few pixels when the whole frame is resized for the model. Costs extra detector calls on frames larger than the model's image size; has no effect on smaller frames.
   (type: `bool`; default: `False`)
 - **`insect_tracking.detector_properties.dl_detection.native_crop_size`** _(expert)_ — Width and height of each full-resolution window.

@@ -27,6 +27,7 @@ import numpy as np
 import logging
 from polytrack.detection_cache import DetectionCache
 from polytrack import roi_detection
+from polytrack.motion_input import MotionInputBuilder
 from polytrack.patch_flow import flow_step
 from polytrack.scene_log import SceneLog
 from polytrack.scene_compensation import IlluminationNormaliser, StabiliseGlobalMotion
@@ -225,6 +226,9 @@ class DL_Detector():
         self.dl_ran_this_frame = True
 
         
+        mb = getattr(self, "motion_builder", None)
+        if mb is not None:
+            frame = mb.build(frame)         # feature N1: carry motion in the channels
         detections = self.insect_detector.predict(
             frame,
             confidence=self.min_detector_confidence,
@@ -868,6 +872,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.activity_scale: float = 1.0
         _dl = getattr(getattr(config, "detector_properties", None), "dl_detection", None)
         self.native_crops = bool(getattr(_dl, "native_crops", False))
+        self.motion_builder = MotionInputBuilder() if bool(getattr(_dl, "motion_input", False)) else None
         self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
         self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
         self.scene_log = SceneLog()

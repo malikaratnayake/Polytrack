@@ -1261,6 +1261,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.addWidget(form_row("Image size", help_for(dlp + ["image_size"]), dl_img))
         self._add(v, "Use FP16",
                   ToggleSwitch(), dlp + ["use_fp16"], "bool")
+        self._add(v, "Motion-aware input",
+                  ToggleSwitch(), dlp + ["motion_input"], "bool")
         self._add(v, "Native-resolution crops",
                   ToggleSwitch(), dlp + ["native_crops"], "bool")
         self._add(v, "Crop size",

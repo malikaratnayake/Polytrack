@@ -166,6 +166,7 @@ insect_tracking:
       detection_confidence_floor:
         - 0.05                                      # Inference floor; below this, detections are discarded.
       use_fp16: False                                # Use FP16 inference on CUDA-capable GPUs.
+      motion_input: False                            # Feed the detector frame + two frame differences. Only for a model trained that way.
       native_crops: False                            # Also detect on full-resolution windows around motion/tracks (small, distant insects).
       native_crop_size: 640                          # Window size (px) for native_crops.
       native_crop_max: 6                             # Most windows examined per frame.

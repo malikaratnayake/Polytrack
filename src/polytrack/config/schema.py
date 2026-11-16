@@ -752,6 +752,13 @@ SCHEMA: tuple[Field, ...] = (
                       "less memory on an NVIDIA graphics card. Has no effect on a CPU or an "
                       "Apple GPU.",
           SEC_MODELS, "Primary detector", widget="bool"),
+    Field(("insect_tracking", "detector_properties", "dl_detection", "motion_input"), bool, False,
+          "Motion-aware input",
+          "Feeds the AI detector the current frame together with how much it changed over "
+          "the last two frames, instead of the plain colour picture. ONLY turn this on for a "
+          "model that was trained on such images (see tools/export_motion_dataset.py); an "
+          "ordinary model will give nonsense. Pair with steady-camera correction.",
+          SEC_MODELS, "Primary detector", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "native_crops"), bool, False,
           "Native-resolution crops",
           "Also runs the AI detector on full-resolution windows around moving objects and "

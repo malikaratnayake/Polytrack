@@ -37,8 +37,22 @@ solver, `tools/clean_tracks.py` (duplicate tracks, smoothed paths). Presets: `--
 - Validation numbers now carry 95% Wilson intervals; `validation/stats.py` has the stratified sampler for choosing what to label.
 - `python -m polytrack.config.lint cfg.yaml` (also run at startup, warnings only).
 
+## Completion pass - remaining items and new features
+- **Item 12** finished: wind is called against a learned calm baseline (`wind_baseline_frames`), and in wind mode candidates far from the typical DL-confirmed insect size cannot start tracks (`wind_size_check`).
+- **Item 13** finished: every predictor steps by the real frame gap (compressed video). Two-stage association already exists (primary match, then `relink_missing_tracks`).
+- **B17** (found while testing N6): `KalmanFilter` / `ExtendedKalmanFilter`, the spellings the schema, Setup screen and site configs use, silently ran ConstantVelocity. They now activate the filters.
+- **N1** `dl_detection.motion_input` + `tools/export_motion_dataset.py` (needs a model you train on those images).
+- **N2** `mask_geometry.py` measures area/length/width/angle from a mask. No segmentation model ships, so nothing produces masks yet.
+- **N3** `generate_hard_negatives` + dataset `manifest.json`.
+- **N4** `track_appearance` writes `appearance.npz`; `tools/stitch_tracks.py --w-appearance W` uses it.
+- **N5** `patch_flow`: keep a track alive through missed detections by following its pixels; rows are recorded as `flow`.
+- **N6** `prediction_method: Switching` (moving vs hovering).
+- **N7** is the existing global stitching (`resolve_chains`), now with the appearance term.
+- **N8-N11, N17** `tools/export_run.py`; **N12** `tools/flower_phenology.py`; **N9** species vote; **N14** `train_verifier.py --queue`; **N15/N16** `scene_index.csv` and camera flags.
+
 ## Not done
-Item 12 rolling-quantile wind baseline and size/direction checks; item 13 Kalman filter stepped by true
-frame gap and two-stage association; item 19 online re-link beyond the existing one; new features N1-N17
-except those named above. None of the accuracy gates that need real footage or labels (DL calls per
-1,000 frames, false tracks per hour, verifier vs TRAIT) has been measured - the repo contains none.
+- Item 19's *online* re-link of tracks already saved (the offline stitcher and `tools/clean_tracks.py` cover it after the run).
+- Item 12's direction-coherence check (only the size check was built).
+- N2's mask-producing model and N3's class-preserving export (no species labels or segmenter in the repo).
+- Cross-video flower registry (needed to follow one flower through a season; N12 compares aggregates only).
+- Every accuracy gate that needs real footage or labels: DL calls per 1,000 frames, false tracks per hour, verifier vs TRAIT, whether `stabilise`, `native_crops`, `patch_flow` and `Switching` help on your videos. The repo contains none; tests use synthetic clips.

@@ -307,3 +307,59 @@ def generate_hard_negatives(
     write_manifest(output_dir, hard_negative_images=result.images_written,
                    hard_negative_tracks=result.tracks_used, sample_rate=sample_rate)
     return result
+
+
+def convert_to_motion_dataset(dataset_dir: Path, output_dir: Path, videos_dir: Path) -> DatasetResult:
+    """Re-render an exported YOLO dataset as motion-aware training images
+    (feature N1): each image <video>_<frame>.jpg becomes the three-channel
+    input built from that frame and the two before it (see motion_input.py),
+    labels copied unchanged. Images whose video cannot be found or whose
+    frames cannot be read are skipped and counted. Hard-negative images
+    (neg_ prefix) are converted the same way."""
+    from polytrack.motion_input import compose
+
+    dataset_dir, output_dir = Path(dataset_dir), Path(output_dir)
+    (output_dir / "images").mkdir(parents=True, exist_ok=True)
+    (output_dir / "labels").mkdir(parents=True, exist_ok=True)
+    result = DatasetResult(output_dir=str(output_dir))
+    caps: dict[str, cv2.VideoCapture | None] = {}
+
+    def grey_at(cap, idx):
+        if idx < 0:
+            return None
+        cap.set(cv2.CAP_PROP_POS_FRAMES, float(idx))
+        ok, frame = cap.read()
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if ok else None
+
+    for image_path in sorted((dataset_dir / "images").glob(f"*{IMAGE_EXT}")):
+        stub = image_path.stem
+        name = stub[4:] if stub.startswith("neg_") else stub
+        video_stem, _, frame_text = name.rpartition("_")
+        if not frame_text.isdigit():
+            result.errors.append(f"cannot read a frame number from {image_path.name}")
+            continue
+        if video_stem not in caps:
+            found = next(iter(sorted(Path(videos_dir).glob(f"{video_stem}.*"))), None)
+            caps[video_stem] = cv2.VideoCapture(str(found)) if found else None
+        cap = caps[video_stem]
+        if cap is None or not cap.isOpened():
+            result.skipped_no_video += 1
+            continue
+        idx = int(frame_text)
+        current = grey_at(cap, idx)
+        if current is None:
+            result.errors.append(f"Could not read frame {idx} of {video_stem}")
+            continue
+        image = compose(current, grey_at(cap, idx - 1), grey_at(cap, idx - 2))
+        cv2.imwrite(str(output_dir / "images" / image_path.name), image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        label = dataset_dir / "labels" / f"{stub}.txt"
+        (output_dir / "labels" / f"{stub}.txt").write_text(label.read_text() if label.exists() else "")
+        result.images_written += 1
+    for cap in caps.values():
+        if cap is not None:
+            cap.release()
+    classes = dataset_dir / "classes.txt"
+    if classes.exists():
+        (output_dir / "classes.txt").write_text(classes.read_text())
+    write_manifest(output_dir, motion_input=True, source_dataset=str(dataset_dir), images=result.images_written)
+    return result
