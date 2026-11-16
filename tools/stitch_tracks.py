@@ -39,6 +39,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from polytrack.appearance import load_appearance_fn
 from polytrack.track_stitching import (  # noqa: E402
     StitchConfig,
     load_tracklets_from_dir,
@@ -50,7 +51,7 @@ from polytrack.track_stitching import (  # noqa: E402
 # CLI flag name -> StitchConfig field name, for everything sourceable from
 # either config.yaml's `stitching:` block or an explicit --flag override.
 _CONFIG_FIELDS = (
-    "jump_distance", "max_gap_frames", "heading_max_deg", "w_heading",
+    "jump_distance", "max_gap_frames", "heading_max_deg", "w_heading", "w_appearance",
     "gate_speed_multiplier", "gate_missing_growth_px", "gate_max_multiplier",
     "species_strict",
 )
@@ -68,6 +69,8 @@ def main():
     parser.add_argument("--max-gap-frames", type=int, default=None)
     parser.add_argument("--heading-max-deg", type=float, default=None)
     parser.add_argument("--w-heading", type=float, default=None)
+    parser.add_argument("--w-appearance", type=float, default=None,
+                        help="weight of the colour-signature distance (needs appearance.npz from a run with insect_tracking.track_appearance)")
     parser.add_argument("--gate-speed-multiplier", type=float, default=None)
     parser.add_argument("--gate-missing-growth-px", type=float, default=None)
     parser.add_argument("--gate-max-multiplier", type=float, default=None)
@@ -102,7 +105,11 @@ def main():
         print("Nothing to stitch.")
         return
 
-    links = generate_candidate_links(tracklets, cfg)
+    appearance_fn = load_appearance_fn(args.tracks_dir) if cfg.w_appearance else None
+    if cfg.w_appearance and appearance_fn is None:
+        print(f"w_appearance is set but {args.tracks_dir}/appearance.npz does not exist; "
+              "run Polytrack with insect_tracking.track_appearance: true to create it.")
+    links = generate_candidate_links(tracklets, cfg, appearance_fn)
     chains, accepted = resolve_chains(tracklets, links)
     n_merged = sum(1 for c in chains if len(c) > 1)
     print(f"{len(links)} candidate links -> {len(accepted)} accepted -> {n_merged} tracklets merged into "

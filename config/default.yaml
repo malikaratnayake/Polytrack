@@ -124,6 +124,7 @@ insect_tracking:
   # reference_fps: 30                     # Optional: the frame rate the frame-count settings were tuned at; same idea for frame counts.
   patch_flow: False                    # Keep a track alive through missed detections by following its pixels.
   patch_flow_max_frames: 5             # At most this many consecutive frames kept alive that way.
+  track_appearance: False              # Save a colour signature per track (appearance.npz) for the stitcher.
   min_track_length: 10                 # Minimum frames a track must span to be saved.
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 

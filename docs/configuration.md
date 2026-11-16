@@ -79,6 +79,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `bool`; default: `False`)
 - **`insect_tracking.patch_flow_max_frames`** _(expert)_ — The most consecutive frames a track may be kept alive by following pixels alone.
   (type: `int`; default: `5`; range: (1, None))
+- **`insect_tracking.track_appearance`** _(expert)_ — Saves a small colour signature for each track (appearance.npz) so that the stitching step can avoid joining a dark insect to a pale one, or an insect to a leaf. Cheap: one small histogram every few frames per tracked insect.
+  (type: `bool`; default: `False`)
 - **`insect_tracking.min_track_length`** _(tuning)_ — Throw away any track shorter than this. Raise it to clear out brief flickers of noise; lower it if you need to record very short visits.
   (type: `int`; default: `10`; range: (1, None))
 - **`insect_tracking.max_occlusions`** _(tuning)_ — How long an insect may vanish - behind a leaf, or simply undetected - before Polytrack gives up and ends the track. Higher = follows insects through longer hidden stretches, at the risk of joining two different insects into one track.

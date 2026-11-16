@@ -1038,6 +1038,8 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ToggleSwitch(), ["insect_tracking", "patch_flow"], "bool")
         self._add(v, "Follow limit",
                   Stepper(5, 1, 100, 1, unit="frames"), ["insect_tracking", "patch_flow_max_frames"], "num")
+        self._add(v, "Record track appearance",
+                  ToggleSwitch(), ["insect_tracking", "track_appearance"], "bool")
         self._add(v, "Min track length",
                   Stepper(10, 1, 9999, 1, unit="frames"),
                   ["insect_tracking", "min_track_length"], "num")

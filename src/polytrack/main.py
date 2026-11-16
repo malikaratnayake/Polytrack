@@ -253,6 +253,7 @@ class TracknRecord():
                         if self.RecordFlowers is not None:
                             self.RecordFlowers.save_flower_tracks()
                         self.RecordTracks.plot_track_summary()
+                        if hasattr(self.RecordTracks, "write_appearance"): self.RecordTracks.write_appearance()
                         break
 
                 else:
@@ -276,6 +277,7 @@ class TracknRecord():
                     else:
                         print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f}")
                     LOGGER.info("Finished processing video. Exiting...")
+                    if hasattr(self.RecordTracks, "write_appearance"): self.RecordTracks.write_appearance()
                     self._write_run_summary(saved_count, saved_verified, duration_seconds)
 
                     break

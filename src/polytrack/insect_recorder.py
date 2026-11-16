@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 
 from polytrack.track_verification import is_stationary_dl_track
+from polytrack.appearance import AppearanceAccumulator
 
 if TYPE_CHECKING:
     from polytrack.trait_classifier import TraitClassifier
@@ -584,6 +585,8 @@ class Recorder(VideoWriter):
         # whose species changed on DL confirmation (report B2).
         self.track_species: dict[int, int] = {}
         self.species_votes: dict[int, dict[int, float]] = {}
+        self.appearance = AppearanceAccumulator() if bool(getattr(insect_config, "track_appearance", False)) else None
+        self.appearance_by_file: dict[str, object] = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
         self.saved_verified_track_ids = set()
@@ -829,6 +832,10 @@ class Recorder(VideoWriter):
         new_insect_detections = self._graduate_pending_candidates(frame, nframe, mapped_frame_num, scene_activity_scale)
 
         detections_for_predictions, current_insect_positions = self.get_insect_positions_for_predictions(mapped_frame_num)
+
+        if self.appearance is not None and frame is not None:
+            for row in current_insect_positions:
+                self.appearance.observe(nframe, frame, int(row[0]), float(row[1]), float(row[2]))
 
         if self.show_video_output or self.save_video_output:
             self.process_video_output(frame, nframe, mapped_frame_num, new_insect_detections, detections_for_predictions, dl_associated_detections)
@@ -1574,6 +1581,11 @@ class Recorder(VideoWriter):
                 self.dl_attempts.pop(track_id, 0),
                 self.dl_hits.pop(track_id, 0),
             )
+            if self.appearance is not None:
+                vec = self.appearance.mean(track_id)
+                if vec is not None:
+                    self.appearance_by_file[Path(output_filepath).stem] = vec
+                self.appearance.forget(track_id)
             self.saved_track_ids.add(track_id)
             if verified:
                 self.saved_verified_track_ids.add(track_id)
@@ -1923,6 +1935,12 @@ class Recorder(VideoWriter):
                 continue
             self.save_track(insect_position)
             LOGGER.info(f'Insect track saved: {_insect}')
+
+    def write_appearance(self) -> None:
+        """appearance.npz beside the verification info, for the stitcher."""
+        if self.appearance_by_file:
+            from polytrack import appearance
+            appearance.save(os.path.join(self.output_directory, appearance.FILENAME), self.appearance_by_file)
 
     def get_unverified_track_ids(self) -> list[int]:
         # Saved (finished) tracks are excluded: insect_tracks and

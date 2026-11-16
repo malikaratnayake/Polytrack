@@ -453,6 +453,11 @@ SCHEMA: tuple[Field, ...] = (
           "The most consecutive frames a track may be kept alive by following pixels alone.",
           SEC_INSECT, "Detection & tracking", value_range=(1, None), widget="num",
           widget_opts={"unit": "frames"}, tier="expert"),
+    Field(("insect_tracking", "track_appearance"), bool, False, "Record track appearance",
+          "Saves a small colour signature for each track (appearance.npz) so that the "
+          "stitching step can avoid joining a dark insect to a pale one, or an insect to a "
+          "leaf. Cheap: one small histogram every few frames per tracked insect.",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
     Field(("insect_tracking", "min_track_length"), int, 10, "Min track length",
           "Throw away any track shorter than this. Raise it to clear out brief flickers of "
           "noise; lower it if you need to record very short visits.", SEC_INSECT, "Detection & tracking",
