@@ -6,7 +6,7 @@ Turn a Polytrack run into analysis-ready tables.
         [--start 2026-05-12T09:15:30] [--mm-per-px 0.8] [--body-length-px 40]
 
 Writes into --out:
-  visits.csv       one row per stay on a flower (track, flower, start, end, frames, duration_s [, start_time])
+  visits.csv       one row per stay on a flower (track, flower, start, end, frames, duration_s [, start_time, site_flower])
   behaviour.csv    stationary / slow / fast segments per track (needs --body-length-px)
   tracks_units.csv every detected point with mm and speed columns (needs --mm-per-px or --body-length-px)
   mot.txt          MOTChallenge text, one numeric id per track
@@ -30,6 +30,8 @@ def main() -> None:
     ap.add_argument("--start")
     ap.add_argument("--mm-per-px", type=float)
     ap.add_argument("--body-length-px", type=float)
+    ap.add_argument("--flower-map", help="flower_map.csv from tools/register_flowers.py: visits then use site-wide flower ids")
+    ap.add_argument("--video", help="video name as it appears in --flower-map (default: the output folder's name)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -38,6 +40,11 @@ def main() -> None:
 
     files = sorted(p for p in Path(args.tracks).rglob("*.csv")
                    if "verification_Info" not in p.name and "post_processed" not in p.name)
+    site_id = {}
+    if args.flower_map:
+        video = args.video or Path(args.tracks).name
+        with open(args.flower_map, newline="") as f:
+            site_id = {r["flower_num"]: r["site_flower"] for r in csv.DictReader(f) if r["video"] == video}
     visits, behaviour, units, mot, timed = [], [], [], [], []
     for number, path in enumerate(files, start=1):
         df = pd.read_csv(path, skipinitialspace=True)
@@ -45,6 +52,8 @@ def main() -> None:
             continue
         tid = path.stem
         for e in outputs.visit_events(df, args.fps, track_id=tid):
+            if site_id:
+                e["site_flower"] = site_id.get(str(e["flower"]), "")
             if start:
                 e["start_time"] = outputs.add_absolute_time(pd.DataFrame({"nframe": [e["start"]]}), start, args.fps)["time"][0]
             visits.append(e)
