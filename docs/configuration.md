@@ -62,8 +62,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
 
 ### Algorithms
 
-- **`insect_tracking.prediction_method`** _(expert)_ — How Polytrack guesses where an insect will be next. ConstantVelocity assumes it carries on the way it was heading and suits most footage. The Kalman options also model acceleration and use the three Kalman settings below.
-  (type: `list`; default: `['ConstantVelocity']`; choices: ['ConstantVelocity', 'KalmanFilter', 'ExtendedKalmanFilter'])
+- **`insect_tracking.prediction_method`** _(expert)_ — How Polytrack guesses where an insect will be next. ConstantVelocity assumes it carries on the way it was heading and suits most footage. The Kalman options also model acceleration and use the three Kalman settings below. Switching weighs "keeps moving" against "stays put" by how each has been predicting, which suits insects that stop on flowers.
+  (type: `list`; default: `['ConstantVelocity']`; choices: ['ConstantVelocity', 'KalmanFilter', 'ExtendedKalmanFilter', 'Switching'])
 - **`insect_tracking.assignment_method`** _(expert)_ — How detections are matched to the insects already being tracked, each frame. Hungarian finds the combination with the lowest total error across all insects at once; ABP matches each insect to its nearest detection in turn. Hungarian is more reliable when insects pass close to one another.
   (type: `list`; default: `['HungarianMethod']`; choices: ['HungarianMethod', 'ABP'])
 

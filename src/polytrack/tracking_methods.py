@@ -24,6 +24,12 @@ import logging
 LOGGER = logging.getLogger()
 
 
+PREDICTION_ALIASES = {
+    "KalmanFilter": "Kalman",
+    "ExtendedKalmanFilter": "ExtendedKalman",
+    "EKF": "ExtendedKalman",
+}
+
 # Per-frame decay applied to the stored velocity while a track is missing.
 MISSING_VELOCITY_DECAY = 0.9
 
@@ -142,6 +148,11 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
                 "Could not read prediction_method from config; defaulting to 'ConstantVelocity'."
             )
             self.prediction_method = "ConstantVelocity"
+        # The schema, the Setup screen and the shipped site configs spell the
+        # filters KalmanFilter / ExtendedKalmanFilter, but the predictor
+        # below tests for Kalman / ExtendedKalman, so a config written by
+        # the UI silently ran ConstantVelocity (report B17).
+        self.prediction_method = PREDICTION_ALIASES.get(self.prediction_method, self.prediction_method)
 
         # actual_nframe tracks the de-compressed frame counter used throughout
         # the pipeline. It must be initialised here so that map_frame_number()
@@ -167,6 +178,8 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         # benefits users on the ConstantVelocity default too.
         self.track_velocities: dict[int, tuple[float, float]] = {}
         self.track_missing_frames: dict[int, int] = {}
+        # Switching model state: id -> [P(moving), last prediction if moving, last prediction if hovering]
+        self.track_switching: dict[int, list] = {}
 
         # Default Kalman/EKF tuning - hoisted out of predict_next() so a
         # filter's covariance/process/observation noise persist across calls
@@ -440,6 +453,36 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         return video_frame_number_list, actual_frame_number_list, full_frame_number_list
     
 
+    SWITCH_SIGMA_PX = 3.0      # how far a model may be off, in pixels, and still be "right"
+    SWITCH_STAY = 0.9          # chance an insect keeps its current behaviour from one frame to the next
+
+    def _predict_switching(self, insect_num: int, x0: float, y0: float, vx: float, vy: float,
+                           is_missing: bool, dt: float = 1.0) -> tuple[float, float]:
+        """Two motion models weighted by how well each has been predicting
+        (feature N6): "moving" carries on at the last velocity, "hovering"
+        stays put. An insect that stops on a flower is then predicted to
+        stay, instead of overshooting by a full step every frame, and one
+        that takes off is predicted to go. A two-model simplification of the
+        interacting-multiple-model filter: weights follow each model's
+        recent error through a sticky transition (SWITCH_STAY)."""
+        state = self.track_switching.get(insect_num)
+        if state is None:
+            state = [0.5, None, None]
+            self.track_switching[insect_num] = state
+        mu, last_moving, last_hover = state
+        if not is_missing and last_moving is not None:
+            sigma2 = 2 * self.SWITCH_SIGMA_PX ** 2
+            l_move = np.exp(-((x0 - last_moving[0]) ** 2 + (y0 - last_moving[1]) ** 2) / sigma2)
+            l_hover = np.exp(-((x0 - last_hover[0]) ** 2 + (y0 - last_hover[1]) ** 2) / sigma2)
+            prior = self.SWITCH_STAY * mu + (1 - self.SWITCH_STAY) * (1 - mu)
+            num = prior * l_move
+            den = num + (1 - prior) * l_hover
+            mu = float(num / den) if den > 1e-12 else 0.5
+        moving = (x0 + vx * dt, y0 + vy * dt)
+        hover = (x0, y0)
+        state[0], state[1], state[2] = mu, moving, hover
+        return mu * moving[0] + (1 - mu) * hover[0], mu * moving[1] + (1 - mu) * hover[1]
+
     def _kalman_F_for(self, dt: float) -> np.ndarray:
         """Constant-velocity transition for a step of dt frames (report item
         13): position advances by velocity x dt. dt == 1 is the matrix used
@@ -494,7 +537,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         currently-tracked id (active + missing); once an id is saved/evicted
         by the Recorder it simply stops appearing here.
         """
-        for store in (self.track_filters, self.track_velocities, self.track_missing_frames):
+        for store in (self.track_filters, self.track_velocities, self.track_missing_frames, self.track_switching):
             for stale_id in [tid for tid in store if tid not in current_ids]:
                 del store[stale_id]
 
@@ -530,7 +573,9 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
                 self.track_missing_frames[insect_num] = self.track_missing_frames.get(insect_num, 0) + 1
             vx, vy = self.track_velocities.get(insect_num, (0.0, 0.0))
 
-            if self.prediction_method == 'Kalman':
+            if self.prediction_method == 'Switching':
+                predicted_x, predicted_y = self._predict_switching(insect_num, x0, y0, vx, vy, is_missing, dt)
+            elif self.prediction_method == 'Kalman':
                 predicted_x, predicted_y = self._predict_kalman(insect_num, x0, y0, vx, vy, is_missing, dt)
             elif self.prediction_method == 'ExtendedKalman':
                 predicted_x, predicted_y = self._predict_extended_kalman(insect_num, x0, y0, vx, vy, is_missing, dt)

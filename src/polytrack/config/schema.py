@@ -412,9 +412,11 @@ SCHEMA: tuple[Field, ...] = (
           "Motion prediction", "How Polytrack guesses where an insect will be next. "
                                "ConstantVelocity assumes it carries on the way it was "
                                "heading and suits most footage. The Kalman options also "
-                               "model acceleration and use the three Kalman settings below.",
+                               "model acceleration and use the three Kalman settings below. Switching "
+                               "weighs \"keeps moving\" against \"stays put\" by how each has been "
+                               "predicting, which suits insects that stop on flowers.",
           SEC_INSECT, "Algorithms",
-          choices=("ConstantVelocity", "KalmanFilter", "ExtendedKalmanFilter"),
+          choices=("ConstantVelocity", "KalmanFilter", "ExtendedKalmanFilter", "Switching"),
           widget="seg_map_list", tier="expert"),
     Field(("insect_tracking", "assignment_method"), list, ["HungarianMethod"],
           "Track assignment", "How detections are matched to the insects already being "

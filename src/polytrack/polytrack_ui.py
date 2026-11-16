@@ -1016,10 +1016,10 @@ class SetupScreen(BackgroundMixin, QWidget):
 
         self._group(v, "Algorithms")
         self._add(v, "Motion prediction",
-                  Segmented(["ConstantVelocity", "Kalman", "EKF"]),
+                  Segmented(["ConstantVelocity", "Kalman", "EKF", "Switching"]),
                   ["insect_tracking", "prediction_method"], "seg_map_list",
                   {"map": {"ConstantVelocity": "ConstantVelocity",
-                           "Kalman": "KalmanFilter", "EKF": "ExtendedKalmanFilter"}})
+                           "Kalman": "KalmanFilter", "EKF": "ExtendedKalmanFilter", "Switching": "Switching"}})
         self._add(v, "Track assignment", Segmented(["Hungarian", "ABP"]),
                   ["insect_tracking", "assignment_method"], "seg_map_list",
                   {"map": {"Hungarian": "HungarianMethod", "ABP": "ABP"}})

@@ -157,3 +157,42 @@ def test_prediction_steps_by_the_real_frame_gap():
         assert three > one, method                       # moves further when more frames elapse
     cv = _tm("ConstantVelocity").predict_next([[1, 20.0, 0.0, 10.0, 0.0, 0]], dt=3.0)[0][1]
     assert cv == pytest.approx(50.0)
+
+
+@pytest.mark.parametrize("spelling,expected", [
+    ("KalmanFilter", "Kalman"), ("Kalman", "Kalman"),
+    ("ExtendedKalmanFilter", "ExtendedKalman"), ("EKF", "ExtendedKalman"),
+    ("ConstantVelocity", "ConstantVelocity"),
+])
+def test_every_documented_spelling_of_the_prediction_method_activates_the_filter(spelling, expected):
+    """B17: the UI/schema spelling used to fall through to ConstantVelocity."""
+    from polytrack.tracking_methods import TrackingMethods
+    tm = TrackingMethods([spelling])
+    assert tm.prediction_method == expected
+    tm.predict_next([[1, 20.0, 0.0, 10.0, 0.0, 0]])
+    assert (len(tm.track_filters) == 1) == (expected != "ConstantVelocity")
+
+
+def _noisy_errors(method, sigma, seeds=20):
+    """Insect flies 10 px/frame for 30 frames, sits 40 frames, takes off;
+    detections carry `sigma` px of noise. Error is against the true path."""
+    true = [10.0 * i for i in range(30)] + [290.0] * 40 + [290.0 + 10.0 * i for i in range(1, 31)]
+    runs = []
+    for seed in range(seeds):
+        rng = np.random.default_rng(seed)
+        obs = [x + rng.normal(0, sigma) for x in true]
+        tm = _tm(method)
+        runs.append([abs(tm.predict_next([[1, obs[k], 0.0, obs[k - 1], 0.0, 0]])[0][1] - true[k + 1])
+                     for k in range(1, len(obs) - 1)])
+    return np.mean(runs, axis=0)
+
+
+def test_switching_model_predicts_a_resting_insect_better_under_detection_noise():
+    """Feature N6. Measured over 20 noisy runs: while the insect sits, the
+    constant-velocity guess jitters with the noise (it reads noise as
+    motion); the switching model learns it is hovering. Flight is about the
+    same, a few percent worse."""
+    cv, sw = _noisy_errors("ConstantVelocity", 1.5), _noisy_errors("Switching", 1.5)
+    assert sw[35:65].mean() < 0.7 * cv[35:65].mean()          # resting: >30% better
+    assert sw[3:28].mean() < 1.2 * cv[3:28].mean()            # flying: at most 20% worse
+    assert sw.mean() < cv.mean()                               # overall better
