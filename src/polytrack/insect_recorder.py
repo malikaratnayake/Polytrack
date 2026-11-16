@@ -876,7 +876,8 @@ class Recorder(VideoWriter):
 
             recorded_info.append([_insect_num, _x, _y,])
             yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(_x, _y, box_w, box_h)
-            insect_record = [mapped_frame_num, _x, _y, _flower, _area, "fgbg", None]
+            method = "flow" if _insect_num in getattr(self, "flow_track_ids", ()) else "fgbg"
+            insect_record = [mapped_frame_num, _x, _y, _flower, _area, method, None]
             if self.record_yolo_bbox:
                 insect_record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
             self.insect_tracks[insect_position][3].append(insect_record)

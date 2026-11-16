@@ -1034,6 +1034,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Reference frame rate",
                   Stepper(30.0, 0.1, 1000.0, 1.0, is_float=True, decimals=2, unit="fps"),
                   ["insect_tracking", "reference_fps"], "num", optional=True)
+        self._add(v, "Follow through missed detections",
+                  ToggleSwitch(), ["insect_tracking", "patch_flow"], "bool")
+        self._add(v, "Follow limit",
+                  Stepper(5, 1, 100, 1, unit="frames"), ["insect_tracking", "patch_flow_max_frames"], "num")
         self._add(v, "Min track length",
                   Stepper(10, 1, 9999, 1, unit="frames"),
                   ["insect_tracking", "min_track_length"], "num")

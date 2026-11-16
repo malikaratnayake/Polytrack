@@ -27,6 +27,7 @@ import numpy as np
 import logging
 from polytrack.detection_cache import DetectionCache
 from polytrack import roi_detection
+from polytrack.patch_flow import flow_step
 from polytrack.scene_log import SceneLog
 from polytrack.scene_compensation import IlluminationNormaliser, StabiliseGlobalMotion
 from polytrack.detection_backends import load_detector
@@ -870,6 +871,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
         self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
         self.scene_log = SceneLog()
+        self.patch_flow = bool(getattr(config, "patch_flow", False))
+        self.patch_flow_max_frames = int(getattr(config, "patch_flow_max_frames", 5))
         self.det_cache = DetectionCache.from_env(getattr(directory_config, "source", None))
         self.run_stats = {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0}
         self.model_paths = [m for m in (
@@ -1231,6 +1234,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             del self.consecutive_missing[stale_id]
 
         self._observe_scene(frame, nframe, fg_detections, wind_mode)
+        missing_insects_out, fgbg_associated_detections = self._apply_patch_flow(
+            frame, missing_insects_out, fgbg_associated_detections, dl_associated_detections)
 
         return (
             fgbg_associated_detections,
@@ -1241,6 +1246,50 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             low_conf_associated_detections,
             self.activity_scale,
         )
+
+    def _apply_patch_flow(self, frame, missing_ids, fgbg_associated, dl_associated):
+        """Feature N5: for tracks both detectors missed this frame, follow the
+        pixels inside the last box (patch_flow.flow_step) and, if they can be
+        followed, report the track as seen at the moved position. Those
+        tracks are listed in self.flow_ids so the recorder writes them as
+        "flow", never as FGBG or DL evidence. At most patch_flow_max_frames
+        consecutive flow-only frames per track."""
+        self.flow_ids = set()
+        if not getattr(self, "patch_flow", False):
+            return missing_ids, fgbg_associated
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        last_rows = self.__dict__.setdefault("_flow_last_rows", {})
+        runs = self.__dict__.setdefault("_flow_runs", {})
+        prev = self.__dict__.get("_flow_prev_gray")
+
+        # remember where every genuinely detected track is, to flow from later
+        for rows in (fgbg_associated, dl_associated):
+            for det in (rows if rows is not None else []):
+                last_rows[int(det[0])] = np.array(det, dtype=float)
+                runs[int(det[0])] = 0
+
+        new_rows, still_missing = [], []
+        for mid in missing_ids:
+            mid = int(mid)
+            row = last_rows.get(mid)
+            result = None
+            if prev is not None and row is not None and runs.get(mid, 0) < self.patch_flow_max_frames:
+                half = max(10.0, float(np.sqrt(max(row[3], 1.0))) / 2 + 8)
+                result = flow_step(prev, gray, (row[1], row[2]), half, max_shift=float(self.max_interframe_travel[0]))
+            if result is None:
+                still_missing.append(mid)
+                continue
+            (nx, ny), _ = result
+            moved = row.copy()
+            moved[1], moved[2] = nx, ny
+            last_rows[mid] = moved
+            runs[mid] = runs.get(mid, 0) + 1
+            new_rows.append(moved)
+            self.flow_ids.add(mid)
+        self._flow_prev_gray = gray
+        if new_rows:
+            fgbg_associated = np.vstack([fgbg_associated, new_rows]) if len(fgbg_associated) else np.array(new_rows)
+        return still_missing, fgbg_associated
 
     def _observe_scene(self, frame, nframe, fg_detections, wind_mode) -> None:
         log = getattr(self, "scene_log", None)

@@ -444,6 +444,15 @@ SCHEMA: tuple[Field, ...] = (
           "and they are converted to each video's own frame rate.",
           SEC_INSECT, "Detection & tracking", optional=True, value_range=(0.1, None),
           widget="num", widget_opts={"unit": "fps"}, tier="tuning"),
+    Field(("insect_tracking", "patch_flow"), bool, False, "Follow through missed detections",
+          "When neither detector sees a tracked insect for a frame, follow the pixels inside "
+          "its last box to the next frame and keep the track alive from them. Rows made this "
+          "way are recorded as 'flow' and never count towards verifying a track.",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
+    Field(("insect_tracking", "patch_flow_max_frames"), int, 5, "Follow limit",
+          "The most consecutive frames a track may be kept alive by following pixels alone.",
+          SEC_INSECT, "Detection & tracking", value_range=(1, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "min_track_length"), int, 10, "Min track length",
           "Throw away any track shorter than this. Raise it to clear out brief flickers of "
           "noise; lower it if you need to record very short visits.", SEC_INSECT, "Detection & tracking",

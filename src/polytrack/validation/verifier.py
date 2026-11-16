@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 
 import numpy as np
 
@@ -193,3 +194,25 @@ def load(path) -> tuple[dict, dict]:
     with open(path) as f:
         d = json.load(f)
     return d["model"], d["bands"]
+
+
+def review_queue(model: dict, unlabelled_rows: list[dict], n: int = 50, per_video_cap: int | None = None) -> list[dict]:
+    """The tracks most worth labelling next (feature N14): those the model is
+    least sure about, closest to probability 0.5 first. `per_video_cap`
+    keeps one busy video from filling the queue, so labels cover more
+    conditions. Each returned row carries `probability`."""
+    if not unlabelled_rows:
+        return []
+    probs = predict(model, unlabelled_rows)
+    order = np.argsort(np.abs(probs - 0.5), kind="stable")
+    queue, per_video = [], {}
+    for i in order:
+        row = dict(unlabelled_rows[i], probability=float(probs[i]))
+        video = os.path.dirname(str(row.get("file", "")))
+        if per_video_cap is not None and per_video.get(video, 0) >= per_video_cap:
+            continue
+        per_video[video] = per_video.get(video, 0) + 1
+        queue.append(row)
+        if len(queue) >= n:
+            break
+    return queue

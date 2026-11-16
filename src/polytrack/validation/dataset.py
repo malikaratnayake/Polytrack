@@ -219,3 +219,91 @@ def generate_yolo_dataset(
             break
 
     return result
+
+
+def write_manifest(output_dir: Path, **fields) -> Path:
+    """Version stamp for an exported dataset (feature N3): when, from which
+    tracks, with what settings. Two exports are only comparable if you can
+    tell them apart."""
+    import json
+    from datetime import datetime, timezone
+
+    path = Path(output_dir) / "manifest.json"
+    existing = json.loads(path.read_text()) if path.exists() else {}
+    existing.update({"written_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), **fields})
+    path.write_text(json.dumps(existing, indent=2, default=str))
+    return path
+
+
+def generate_hard_negatives(
+    not_insect_rows: list[dict],
+    insect_rows: list[dict],
+    output_dir: Path,
+    sample_rate: int,
+    videos_dir: Path,
+    max_images: int = 2000,
+) -> DatasetResult:
+    """
+    Background images with EMPTY label files, taken from tracks a reviewer
+    marked not_insect - the things the detector or motion stage wrongly
+    followed (leaves, shadows, flower movement). Training on them teaches
+    the detector what to ignore (feature N3).
+
+    A frame is exported only if no insect-labelled track has a detection on
+    it: an empty label file asserts "no insect here", and a real insect
+    elsewhere in that frame would make that false.
+    """
+    output_dir = Path(output_dir)
+    sample_rate = max(1, int(sample_rate))
+    images_dir, labels_dir = output_dir / "images", output_dir / "labels"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    labels_dir.mkdir(parents=True, exist_ok=True)
+    result = DatasetResult(output_dir=str(output_dir))
+
+    def by_video(rows):
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            video = find_video_for_csv(row["file"], videos_dir)
+            if video is None:
+                result.skipped_no_video += 1
+            else:
+                grouped[str(video)].append(row)
+        return grouped
+
+    neg_by_video, pos_by_video = by_video(not_insect_rows), by_video(insect_rows)
+    for video_path, rows in neg_by_video.items():
+        insect_frames: set[int] = set()
+        for row in pos_by_video.get(video_path, []):
+            det = _track_frame_detections(Path(row["file"]))
+            insect_frames.update(int(f) for f in det["nframe"]) if not det.empty else None
+        wanted: list[int] = []
+        for row in rows:
+            det = _track_frame_detections(Path(row["file"]))
+            if det.empty:
+                continue
+            result.tracks_used += 1
+            wanted += [int(f) for f in det["nframe"].tolist()[::sample_rate] if int(f) not in insect_frames]
+        wanted = sorted(set(wanted))
+        if not wanted:
+            continue
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            result.errors.append(f"Could not open video: {video_path}")
+            continue
+        result.videos_used += 1
+        for frame_idx in wanted:
+            if result.images_written >= max_images:
+                break
+            cap.set(cv2.CAP_PROP_POS_FRAMES, float(frame_idx))
+            ok, frame = cap.read()
+            if not ok:
+                result.errors.append(f"Could not read frame {frame_idx} of {video_path}")
+                continue
+            stub = f"neg_{Path(video_path).stem}_{frame_idx}"
+            cv2.imwrite(str(images_dir / f"{stub}{IMAGE_EXT}"), frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+            (labels_dir / f"{stub}.txt").write_text("")
+            result.images_written += 1
+        cap.release()
+    write_manifest(output_dir, hard_negative_images=result.images_written,
+                   hard_negative_tracks=result.tracks_used, sample_rate=sample_rate)
+    return result

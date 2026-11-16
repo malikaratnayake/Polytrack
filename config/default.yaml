@@ -122,6 +122,8 @@ insect_tracking:
   # reference_width: 1920                # Optional: the video width (px) that the pixel/area settings below were tuned at.
                                         # Set it and every pixel distance, blob area and kernel is rescaled to each video's width.
   # reference_fps: 30                     # Optional: the frame rate the frame-count settings were tuned at; same idea for frame counts.
+  patch_flow: False                    # Keep a track alive through missed detections by following its pixels.
+  patch_flow_max_frames: 5             # At most this many consecutive frames kept alive that way.
   min_track_length: 10                 # Minimum frames a track must span to be saved.
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 

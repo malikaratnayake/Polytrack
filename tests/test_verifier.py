@@ -81,3 +81,16 @@ def test_stratified_sample_covers_rare_strata_and_weights_recover_the_population
     assert {r["stratum"] for r in sample} == {"common", "rare"}
     assert sum(r["sample_weight"] for r in sample) == pytest.approx(1000)
     assert weighted_rate([r["k"] == "rare" for r in sample], [r["sample_weight"] for r in sample]) == pytest.approx(0.05)
+
+
+def test_review_queue_puts_the_most_uncertain_tracks_first_and_respects_the_cap():
+    rows = _rows(200)
+    model = verifier.fit(rows)
+    pool = []
+    for i, r in enumerate(_rows(60, seed=9)):
+        pool.append(dict(r, file=f"/runs/{'a' if i % 2 else 'b'}/t{i}.csv"))
+    queue = verifier.review_queue(model, pool, n=10)
+    gaps = [abs(q["probability"] - 0.5) for q in queue]
+    assert gaps == sorted(gaps) and len(queue) == 10
+    capped = verifier.review_queue(model, pool, n=10, per_video_cap=3)
+    assert len(capped) == 6                              # two folders x 3

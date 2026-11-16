@@ -28,6 +28,9 @@ def main() -> None:
     ap.add_argument("--max-reject-rate", type=float, default=0.02)
     ap.add_argument("--model", default="verifier.json")
     ap.add_argument("--score", help="write a per-track CSV of probability and band")
+    ap.add_argument("--queue", type=int, default=0,
+                    help="also write the N unlabelled tracks most worth labelling next to review_queue.csv")
+    ap.add_argument("--queue-per-video", type=int, default=None, help="cap on queued tracks per video folder")
     args = ap.parse_args()
 
     tracks_dir = Path(args.tracks)
@@ -47,6 +50,17 @@ def main() -> None:
     model = verifier.fit(joined)
     verifier.save(model, bands, args.model)
     print(f"saved {args.model}")
+
+    if args.queue:
+        labelled = {r["file"] for r in joined}
+        queue = verifier.review_queue(model, [r for r in rows if r["file"] not in labelled],
+                                      args.queue, args.queue_per_video)
+        with open("review_queue.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["file", "probability"])
+            for r in queue:
+                w.writerow([r["file"], f"{r['probability']:.4f}"])
+        print(f"wrote review_queue.csv ({len(queue)} tracks)")
 
     if args.score:
         probs = verifier.predict(model, rows)

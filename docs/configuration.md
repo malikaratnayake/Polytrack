@@ -75,6 +75,10 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `None`; range: (16, None))
 - **`insect_tracking.reference_fps`** _(tuning, optional)_ — The frame rate your frame-count settings (occlusion budgets, expiry times) and per-frame speeds were tuned at. Leave unset to use them as written. Set it and they are converted to each video's own frame rate.
   (type: `float`; default: `None`; range: (0.1, None))
+- **`insect_tracking.patch_flow`** _(expert)_ — When neither detector sees a tracked insect for a frame, follow the pixels inside its last box to the next frame and keep the track alive from them. Rows made this way are recorded as 'flow' and never count towards verifying a track.
+  (type: `bool`; default: `False`)
+- **`insect_tracking.patch_flow_max_frames`** _(expert)_ — The most consecutive frames a track may be kept alive by following pixels alone.
+  (type: `int`; default: `5`; range: (1, None))
 - **`insect_tracking.min_track_length`** _(tuning)_ — Throw away any track shorter than this. Raise it to clear out brief flickers of noise; lower it if you need to record very short visits.
   (type: `int`; default: `10`; range: (1, None))
 - **`insect_tracking.max_occlusions`** _(tuning)_ — How long an insect may vanish - behind a leaf, or simply undetected - before Polytrack gives up and ends the track. Higher = follows insects through longer hidden stretches, at the risk of joining two different insects into one track.
