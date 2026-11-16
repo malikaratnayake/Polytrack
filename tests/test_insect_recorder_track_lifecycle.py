@@ -509,3 +509,14 @@ def test_saved_fgbg_track_is_not_reported_unverified(tmp_path):
 
     recorder.dl_confirmed_tracks.add(456)
     assert recorder.get_unverified_track_ids() == []
+
+
+def test_tracking_stats_count_only_live_tracks(tmp_path):
+    """Report B14: 'active' must not be a cumulative total."""
+    recorder = _make_recorder(tmp_path)
+    recorder.insect_tracks = [[1, 0, "bee", []], [2, 0, "bee", []], [3, 0, "bee", []]]
+    recorder.active_tracks = [3]
+    recorder.missing_tracks = []
+    recorder.dl_confirmed_tracks = {1, 3}
+    tracking, verified, _, _ = recorder.get_tracking_stats()
+    assert (tracking, verified) == (1, 1)

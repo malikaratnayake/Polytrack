@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 
+from polytrack.track_verification import is_stationary_dl_track
+
 if TYPE_CHECKING:
     from polytrack.trait_classifier import TraitClassifier
 
@@ -569,6 +571,10 @@ class Recorder(VideoWriter):
             insect_config, "stationary_verified_max_displacement", 6.0
         )
         self.track_sources = {}
+        # track id -> class index. The tracker reads this instead of decoding
+        # the id's first digit, which breaks for 10+ classes and for tracks
+        # whose species changed on DL confirmation (report B2).
+        self.track_species: dict[int, int] = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
         self.saved_verified_track_ids = set()
@@ -907,6 +913,7 @@ class Recorder(VideoWriter):
                 continue  # track already saved/removed; skip silently
             if self.track_sources.get(_insect_num) == "fgbg" and _insect_num not in self.dl_confirmed_tracks:
                 self.insect_tracks[insect_position][2] = self.tracking_insects[_species]
+                self.track_species[_insect_num] = _species
                 self.dl_confirmed_tracks.add(_insect_num)
                 self.low_confidence_hits.pop(_insect_num, None)
                 self.rebuild_trajectory = True
@@ -1310,6 +1317,7 @@ class Recorder(VideoWriter):
         self.track_index[_insect_num] = len(self.insect_tracks) - 1
         self.active_tracks.append(_insect_num)
         self.track_sources[_insect_num] = candidate["source"]
+        self.track_species[_insect_num] = int(_species)
         self.missing_counts[_insect_num] = 0
 
         return [_insect_num, _species, _x, _y]
@@ -1455,9 +1463,9 @@ class Recorder(VideoWriter):
 
             with open(output_filepath, 'w') as f:
                 if self.record_yolo_bbox:
-                    f.write('nframe, x, y, flower, insect_area, detection_method, confidence, yolo_x, yolo_y, yolo_w, yolo_h\n')
+                    f.write('nframe,x,y,flower,insect_area,detection_method,confidence,yolo_x,yolo_y,yolo_w,yolo_h\n')
                 else:
-                    f.write('nframe, x, y, flower, insect_area, detection_method, confidence\n')
+                    f.write('nframe,x,y,flower,insect_area,detection_method,confidence\n')
                 for record in insect_track:
                     if self.record_yolo_bbox:
                         f.write(
@@ -1473,9 +1481,9 @@ class Recorder(VideoWriter):
                 with open(interpolated_output_filepath, 'w') as f:
                     insect_track = self.process_and_interpolate_track(insect_track)
                     if self.record_yolo_bbox:
-                        f.write('nframe, x, y, flower, insect_area, detection_method, confidence, yolo_x, yolo_y, yolo_w, yolo_h\n')
+                        f.write('nframe,x,y,flower,insect_area,detection_method,confidence,yolo_x,yolo_y,yolo_w,yolo_h\n')
                     else:
-                        f.write('nframe, x, y, flower, insect_area, detection_method, confidence\n')
+                        f.write('nframe,x,y,flower,insect_area,detection_method,confidence\n')
                     for record in insect_track:
                         if self.record_yolo_bbox:
                             f.write(
@@ -1709,12 +1717,8 @@ class Recorder(VideoWriter):
         dl_confirmed_ratio: float | None,
         displacement: float | None,
     ) -> bool:
-        if dl_confirmed_ratio is None or displacement is None:
-            return False
-        return (
-            math.isclose(float(dl_confirmed_ratio), 1.0, rel_tol=0.0, abs_tol=1e-9)
-            and float(displacement) < float(self.stationary_verified_max_displacement)
-        )
+        return is_stationary_dl_track(
+            dl_confirmed_ratio, displacement, self.stationary_verified_max_displacement)
 
     def _append_verification_info(
         self,
@@ -1824,19 +1828,24 @@ class Recorder(VideoWriter):
             if insect_position is None:
                 continue
 
-            if len(self.insect_tracks[insect_position][3]) >= 2:
-                _x0 = self.insect_tracks[insect_position][3][-1][1]
-                _y0 = self.insect_tracks[insect_position][3][-1][2]
-                _x1 = self.insect_tracks[insect_position][3][-2][1]
-                _y1 = self.insect_tracks[insect_position][3][-2][2]
+            rows = self.insect_tracks[insect_position][3]
+            _x0 = rows[-1][1]
+            _y0 = rows[-1][2]
+            _x1, _y1 = _x0, _y0
 
-                if _x1 is None or _y1 is None:
-                    _x1 = _x0
-                    _y1 = _y0
-
-            else:
-                _x0 = _x1 = self.insect_tracks[insect_position][3][-1][1]
-                _y0 = _y1 = self.insect_tracks[insect_position][3][-1][2]
+            # Velocity comes from the last two *detected* rows, scaled to
+            # one frame, so a track re-acquired after a dropout keeps its
+            # speed instead of restarting at zero (report B3).
+            if _x0 is not None:
+                prev = None
+                for earlier in range(len(rows) - 2, -1, -1):
+                    if rows[earlier][1] is not None and rows[earlier][2] is not None:
+                        prev = rows[earlier]
+                        break
+                if prev is not None:
+                    gap = max(1, int(rows[-1][0]) - int(prev[0]))
+                    _x1 = _x0 - (_x0 - prev[1]) / gap
+                    _y1 = _y0 - (_y0 - prev[2]) / gap
 
             current_insect_positions = np.vstack([current_insect_positions,(insect,_x0,_y0,_x1,_y1,0)])
             insect_positions_for_predictions = current_insect_positions
@@ -1885,8 +1894,10 @@ class Recorder(VideoWriter):
                 and track_id not in self.saved_track_ids]
 
     def get_tracking_stats(self) -> tuple[int, int, int, int]:
-        tracking_count = len(self.insect_tracks)
-        verified_count = len(self.dl_confirmed_tracks)
+        # Tracks still being followed, not every track ever created: the
+        # progress line used to report a cumulative total as "active" (B14).
+        tracking_count = len(set(self.active_tracks) | set(self.missing_tracks))
+        verified_count = len(self.dl_confirmed_tracks & (set(self.active_tracks) | set(self.missing_tracks)))
         saved_count = len(self.saved_track_ids)
         saved_verified = len(self.saved_verified_track_ids)
         return tracking_count, verified_count, saved_count, saved_verified

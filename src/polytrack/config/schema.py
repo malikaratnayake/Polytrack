@@ -802,6 +802,21 @@ SCHEMA: tuple[Field, ...] = (
           "How much a pixel's brightness must change to count as movement, from 0 to 255. "
           "Lower = notices fainter movement, including more noise. Keep it below 127.",
           SEC_MODELS, "Motion detection", value_range=(0, 255), widget="num"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "mog2_history"),
+          int, 100, "MOG2 history",
+          "How many recent frames the background model remembers. Longer = slower to absorb "
+          "an insect that stops moving into the background, but slower to adapt when "
+          "lighting changes. Only used by the MOG2 model.",
+          SEC_MODELS, "Motion detection", value_range=(1, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "mog2_var_threshold"),
+          float, 100.0, "MOG2 variance threshold",
+          "How far a pixel must differ from the learned background, in squared grey levels, "
+          "before the background model calls it movement. Lower = more sensitive to faint "
+          "or low-contrast insects and to noise; higher = steadier in wind and flicker. "
+          "This is the setting that actually controls sensitivity for the MOG2 model - the "
+          "Movement threshold above acts on an already-binary result.",
+          SEC_MODELS, "Motion detection", value_range=(1, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "dilate_kernel_size"),
           int, 4, "Dilate kernel size", "Grows each patch of movement by this many pixels, "
                                         "so an insect broken into fragments is joined back "

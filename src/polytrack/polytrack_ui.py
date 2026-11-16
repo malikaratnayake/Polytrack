@@ -1302,6 +1302,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Segmented(["MOG2", "FrameDifference"]), fgp + ["model"], "seg_list")
         self._add(v, "Movement threshold",
                   Stepper(80, 0, 255, 1), fgp + ["movement_threshold"], "num")
+        self._add(v, "MOG2 history",
+                  Stepper(100, 1, 5000, 10, unit="frames"), fgp + ["mog2_history"], "num")
+        self._add(v, "MOG2 variance threshold",
+                  Stepper(100, 1, 1000, 5), fgp + ["mog2_var_threshold"], "num")
         self._add(v, "Dilate kernel size",
                   Stepper(4, 0, 64, 1, unit="px"), fgp + ["dilate_kernel_size"], "num")
         self._add(v, "Warmup frames",

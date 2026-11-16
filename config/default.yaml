@@ -202,6 +202,8 @@ insect_tracking:
                                             # resolution frame before accepting it. No effect at factor 1.
       refine_roi_padding: 16               # Full-resolution margin (px) kept around each detection
                                             # during that re-measurement.
+      mog2_history: 100                    # MOG2 background memory (frames).
+      mog2_var_threshold: 100.0            # MOG2 sensitivity; lower = fainter movement detected.
       dilate_kernel_size: 4
       movement_threshold: 80               # Must stay below 127 (see detect_shadows below).
       detect_shadows: False                # MOG2 shadow detection. Only meaningful if movement_threshold

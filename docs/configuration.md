@@ -231,6 +231,10 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `list`; default: `['MOG2']`; choices: ['MOG2', 'FrameDifference'])
 - **`insect_tracking.detector_properties.fgbg_detection.movement_threshold`** _(tuning)_ — How much a pixel's brightness must change to count as movement, from 0 to 255. Lower = notices fainter movement, including more noise. Keep it below 127.
   (type: `int`; default: `80`; range: (0, 255))
+- **`insect_tracking.detector_properties.fgbg_detection.mog2_history`** _(expert)_ — How many recent frames the background model remembers. Longer = slower to absorb an insect that stops moving into the background, but slower to adapt when lighting changes. Only used by the MOG2 model.
+  (type: `int`; default: `100`; range: (1, None))
+- **`insect_tracking.detector_properties.fgbg_detection.mog2_var_threshold`** _(expert)_ — How far a pixel must differ from the learned background, in squared grey levels, before the background model calls it movement. Lower = more sensitive to faint or low-contrast insects and to noise; higher = steadier in wind and flicker. This is the setting that actually controls sensitivity for the MOG2 model - the Movement threshold above acts on an already-binary result.
+  (type: `float`; default: `100.0`; range: (1, None))
 - **`insect_tracking.detector_properties.fgbg_detection.dilate_kernel_size`** _(expert)_ — Grows each patch of movement by this many pixels, so an insect broken into fragments is joined back into one patch.
   (type: `int`; default: `4`; range: (0, None))
 - **`insect_tracking.detector_properties.fgbg_detection.warmup_frames`** _(expert)_ — How many frames motion detection watches before it starts reporting anything, so that it has learned what the still background looks like.

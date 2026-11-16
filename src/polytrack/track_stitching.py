@@ -41,6 +41,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
+from polytrack.track_verification import is_verified
 from polytrack.validation.discovery import discover_verification_rows, norm_path
 from polytrack.validation.tracks import load_track_csv, track_points_by_frame
 
@@ -432,13 +433,15 @@ def _fmt(value, digits: int = 6) -> str:
     return "" if value is None else f"{value:.{digits}f}"
 
 
-def _verification_row(filename: str, merged: pd.DataFrame) -> dict:
+def _verification_row(filename: str, merged: pd.DataFrame,
+                      verified_ratio_threshold: float = 0.25,
+                      stationary_max_displacement: float = 6.0) -> dict:
     """Best-effort *_verification_Info.csv row for a merged track, matching
     insect_recorder.VERIFICATION_COLUMNS so analyze_run.py and
     evaluate_annotations.py read it unchanged. TRAIT scoring and the
     original threshold-based `verified` flag are the online tracker's job,
-    not this module's - `verification` here is only a proxy (True iff the
-    merged track has at least one real "dl" detection), and trait_score/
+    not this module's. `verification` uses the same rule as the recorder
+    (track_verification.is_verified), and trait_score/
     trait_label are always blank."""
     has_xy = "x" in merged.columns and "y" in merged.columns
     valid = merged.dropna(subset=["x", "y"]) if has_xy else merged.iloc[0:0]
@@ -472,7 +475,9 @@ def _verification_row(filename: str, merged: pd.DataFrame) -> dict:
 
     return {
         "filename": filename,
-        "verification": str(dl_detection_count > 0),
+        "verification": str(is_verified(
+            dl_detection_count > 0, dl_confirmed_ratio, displacement,
+            verified_ratio_threshold, stationary_max_displacement)),
         "confidence": "",
         "track_length": track_length,
         "detected_frames": detected_frames,
@@ -503,7 +508,9 @@ def _infer_video_name(tracklets: list[Tracklet], out_dir: Path) -> str:
     return out_dir.parent.name or out_dir.name
 
 
-def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path) -> Path:
+def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path,
+                       verified_ratio_threshold: float = 0.25,
+                       stationary_max_displacement: float = 6.0) -> Path:
     """Write every chain's merged trajectory as a CSV under out_dir (same
     Polytrack schema as the input, so analyze_run.py, evaluate_annotations.py,
     and the Validation UI can run on it unchanged), a regenerated
@@ -525,7 +532,8 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
         new_id = chain[0]
         merged = _reorder_for_polytrack_schema(merge_tracklets(chain, by_key))
         merged.to_csv(out_dir / f"{new_id}.csv", index=False)
-        verification_rows.append(_verification_row(f"{new_id}.csv", merged))
+        verification_rows.append(_verification_row(f"{new_id}.csv", merged,
+                                                   verified_ratio_threshold, stationary_max_displacement))
 
         for i, old_id in enumerate(chain):
             link = link_by_pair.get((old_id, chain[i + 1])) if i + 1 < len(chain) else None

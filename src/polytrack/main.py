@@ -191,6 +191,7 @@ class TracknRecord():
                                 flush=True,
                             )
                         unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
+                        self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
                         fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
                         for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale)
                         predicted_position = self.TrackInsects.predict_next(for_predictions)

@@ -98,11 +98,6 @@ class DL_Detector():
             )
         self.black_pixel_threshold = black_pixel_threshold
         self.dl_image_size = dl_image_size
-        self.prev_small_dl_candidates = np.zeros((0, 5))
-        self.small_box_area_thresh = 500.0
-        self.small_box_match_distance = 15.0
-        self.low_confidence_floor = 0.05
-        self.fg_proximity_distance = 20.0
 
         return None
 
@@ -125,7 +120,6 @@ class DL_Detector():
         # np.vstack inside the loop reallocates on every detection (O(n^2)).
         _insect_rows = []
         _low_conf_rows = []
-        small_candidates = []
         fg_detections = np.asarray(fg_detections) if fg_detections is not None else np.zeros((0, 3))
 
         for result in _results:
@@ -141,12 +135,8 @@ class DL_Detector():
             elif confidence >= self.dl_detection_confidence_floor[insect_class]:
                 _low_conf_rows.append((mid_x, mid_y, area, insect_class, confidence, box_w, box_h))
 
-            if area <= self.small_box_area_thresh:
-                small_candidates.append([mid_x, mid_y, area, insect_class, confidence])
-
         _insect_detection = np.array(_insect_rows, dtype=float) if _insect_rows else np.zeros(shape=(0, 7))
         _low_conf_detection = np.array(_low_conf_rows, dtype=float) if _low_conf_rows else np.zeros(shape=(0, 7))
-        self.prev_small_dl_candidates = np.array(small_candidates) if small_candidates else np.zeros((0, 5))
         return _insect_detection, _low_conf_detection
         
 
@@ -190,10 +180,17 @@ class DL_Detector():
             insect_image = frame[max(mid_y-50,1):min(mid_y+50,frame_height-1), max(mid_x-50,1):min(mid_x+50,frame_width-1)]
 
             # Calculate black pixels in the image
-            black_pixels = np.sum(insect_image == 0)
+            # A pixel is black only if every channel is 0. The old count
+            # summed individual channel values, so the "percentage" divided
+            # by pixels could reach 3 on a colour crop (report B13).
+            is_black = insect_image == 0
+            if is_black.ndim == 3:
+                is_black = is_black.all(axis=-1)
+            black_pixels = np.count_nonzero(is_black)
 
             # Calculate the percentage of black pixels in the image
-            black_pixel_percentage = black_pixels / (insect_image.shape[0]*insect_image.shape[1])
+            n_pixels = insect_image.shape[0] * insect_image.shape[1]
+            black_pixel_percentage = black_pixels / n_pixels if n_pixels else 1.0
 
             if black_pixel_percentage > self.black_pixel_threshold:
                 low_confidence.append(dl_detection)
@@ -262,7 +259,9 @@ class FGBG_Detector(TrackingMethods):
                  downscale_min_height: int = 360,
                  downscale_area_tolerance: float = 1.0,
                  refine_candidates_full_res: bool = True,
-                 refine_roi_padding: int = 16) -> None:
+                 refine_roi_padding: int = 16,
+                 mog2_history: int = 100,
+                 mog2_var_threshold: float = 100.0) -> None:
 
         super().__init__(prediction_method = prediction_method)
         self.min_blob_area = min_blob_area
@@ -278,7 +277,7 @@ class FGBG_Detector(TrackingMethods):
         self.show_fgbg_frame = show_fgbg_frame
         self.fgbf_model = model[0]
         if self.fgbf_model  == "MOG2":
-            self.mog2_model = cv2.createBackgroundSubtractorMOG2(history=100, varThreshold=100, detectShadows=detect_shadows)
+            self.mog2_model = cv2.createBackgroundSubtractorMOG2(history=int(mog2_history), varThreshold=float(mog2_var_threshold), detectShadows=detect_shadows)
         else:
             self.prev_frame = None
 
@@ -646,6 +645,12 @@ class FGBG_Detector(TrackingMethods):
 
         scaled_min_area = self.min_blob_area * self.activity_scale
         refined_rows = []
+        # The re-measurement below uses frame differencing, which only sees
+        # an insect that moved since the previous frame. Under MOG2 the
+        # coarse detection can come from the background model instead (an
+        # insect that has just paused), so failing the double-check must not
+        # discard it - the coarse candidate is kept (report B7).
+        keep_coarse_on_fail = self.fgbf_model == "MOG2"
 
         for cx, cy, _area, species, confidence, box_w, box_h in detections:
             pad = self.refine_roi_padding
@@ -666,7 +671,9 @@ class FGBG_Detector(TrackingMethods):
 
             contours, _ = cv2.findContours(roi_mask, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
             if not contours:
-                continue  # doesn't survive the full-res double-check - drop it
+                if keep_coarse_on_fail:
+                    refined_rows.append((cx, cy, _area, species, confidence, box_w, box_h))
+                continue  # frame differencing is the only judge otherwise - drop it
 
             # Ghosting guard: prev-frame differencing can produce a blob at
             # both the old and new position - keep only the contour
@@ -683,7 +690,7 @@ class FGBG_Detector(TrackingMethods):
             full_cx, full_cy, refined_area, rw, rh = best
 
             if not (scaled_min_area < refined_area < self.max_blob_area):
-                continue
+                continue  # an accurate full-res measurement outside the gate always drops
 
             refined_rows.append((full_cx, full_cy, refined_area, species, confidence, rw, rh))
 
@@ -734,6 +741,12 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         TrackingMethods.__init__(self,
                                  prediction_method=config.prediction_method)
         self.dl_detector, self.secondary_verification, self.fgbg_detector = self.detectors_in_use(config.detectors)
+        # insect_tracking.detection_interval: a periodic full DL sweep that
+        # runs even when motion detection has nothing to report, so an
+        # insect that never moves enough to appear in FGBG is still found.
+        # The setting was documented but never read before (report B4).
+        _interval = getattr(config, "detection_interval", None)
+        self.dl_sweep_interval = int(_interval) if _interval and int(_interval) > 0 else None
         
         if self.dl_detector is True or self.secondary_verification is True:
             secondary_props = config.detector_properties.secondary_verification if self.secondary_verification else None
@@ -755,11 +768,6 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                 secondary_rfdetr_variant = getattr(secondary_props, "rfdetr_variant", None) if secondary_props is not None else None,
                                 class_id_offset = getattr(config.detector_properties.dl_detection, "class_id_offset", 0),
                                 secondary_class_id_offset = getattr(secondary_props, "class_id_offset", 0) if secondary_props is not None else 0)
-            dl_props = config.detector_properties.dl_detection
-            self.small_box_area_thresh = getattr(dl_props, "small_box_area_thresh", self.small_box_area_thresh)
-            self.small_box_match_distance = getattr(dl_props, "small_box_match_distance", self.small_box_match_distance)
-            self.low_confidence_floor = getattr(dl_props, "low_confidence_floor", self.low_confidence_floor)
-            self.fg_proximity_distance = getattr(dl_props, "fg_proximity_distance", self.fg_proximity_distance)
         
         # Always defined so run_tracker() can safely report it regardless of
         # whether FGBG (the only source of the underlying signal) is enabled.
@@ -781,6 +789,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                     show_fgbg_frame = config.detector_properties.fgbg_detection.show,
                                     max_fgbg_candidates = getattr(config.detector_properties.fgbg_detection, "max_fgbg_candidates", None),
                                     detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True),
+                                    mog2_history = getattr(config.detector_properties.fgbg_detection, "mog2_history", 100),
+                                    mog2_var_threshold = getattr(config.detector_properties.fgbg_detection, "mog2_var_threshold", 100.0),
                                     downscale_max = getattr(config.detector_properties.fgbg_detection, "downscale_max", 3),
                                     downscale_min_height = getattr(config.detector_properties.fgbg_detection, "downscale_min_height", 360),
                                     downscale_area_tolerance = getattr(config.detector_properties.fgbg_detection, "downscale_area_tolerance", 1.0),
@@ -976,7 +986,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             if ((len(fgbg_missing_insects) > 0 or len(fgbg_unassociated_detections) > 0)
                 or len(unverified_track_ids) > 0
                 or self.fgbg_detector is False
-                or wind_mode):
+                or wind_mode
+                or (getattr(self, "dl_sweep_interval", None) is not None and nframe % self.dl_sweep_interval == 0)):
 
                 
                 dl_detections = self.run_dl_detector(frame, fg_detections)
@@ -1384,6 +1395,15 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         return int(detection[3]) == predicted_species
 
     def _species_from_track_id(self, track_id) -> int | None:
+        # Authoritative map shared by the recorder (report B2); the id's
+        # first digit is only a fallback for callers that never set it.
+        known = getattr(self, "track_species", None)
+        if known:
+            try:
+                if int(track_id) in known:
+                    return known[int(track_id)]
+            except (TypeError, ValueError):
+                pass
         try:
             digits = str(abs(int(track_id)))
         except (TypeError, ValueError):

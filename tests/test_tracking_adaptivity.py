@@ -49,17 +49,18 @@ def test_kalman_filter_state_is_pruned_when_track_disappears():
     assert 1 not in tm.track_velocities
 
 
-def test_constant_velocity_prediction_is_unchanged_including_missing_rows():
+def test_constant_velocity_prediction_extrapolates_through_missing_rows():
     tm = _tm("ConstantVelocity")
 
     predicted = tm.predict_next([[1, 20.0, 0.0, 10.0, 0.0, 0]])
     assert predicted[0][1:] == pytest.approx([30.0, 0.0])
 
-    # ConstantVelocity never had persistent state, so a missing row
-    # (x0 == x1) still yields the same frozen-position result as before -
-    # only Kalman/ExtendedKalman gained statefulness in this change.
+    # Report B3: while missing, the frozen last position keeps moving along
+    # the stored velocity (10 px/frame), damped by 0.9 per missed frame.
     predicted = tm.predict_next([[1, 20.0, 0.0, 20.0, 0.0, 1]])
-    assert predicted[0][1:] == pytest.approx([20.0, 0.0])
+    assert predicted[0][1:] == pytest.approx([29.0, 0.0])
+    predicted = tm.predict_next([[1, 20.0, 0.0, 20.0, 0.0, 1]])
+    assert predicted[0][1:] == pytest.approx([20.0 + 10 * (0.9 + 0.81), 0.0])
 
 
 # ---------------------------------------------------------------------------

@@ -24,6 +24,10 @@ import logging
 LOGGER = logging.getLogger()
 
 
+# Per-frame decay applied to the stored velocity while a track is missing.
+MISSING_VELOCITY_DECAY = 0.9
+
+
 class ExtendedKalmanFilter:
     """
     Non-linear Extended Kalman Filter for 2-D position tracking.
@@ -162,6 +166,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         # Kalman) so that InsectTracker's speed-adaptive association gate
         # benefits users on the ConstantVelocity default too.
         self.track_velocities: dict[int, tuple[float, float]] = {}
+        self.track_missing_frames: dict[int, int] = {}
 
         # Default Kalman/EKF tuning - hoisted out of predict_next() so a
         # filter's covariance/process/observation noise persist across calls
@@ -473,7 +478,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         currently-tracked id (active + missing); once an id is saved/evicted
         by the Recorder it simply stops appearing here.
         """
-        for store in (self.track_filters, self.track_velocities):
+        for store in (self.track_filters, self.track_velocities, self.track_missing_frames):
             for stale_id in [tid for tid in store if tid not in current_ids]:
                 del store[stale_id]
 
@@ -504,6 +509,9 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
 
             if not is_missing:
                 self.track_velocities[insect_num] = (x0 - x1, y0 - y1)
+                self.track_missing_frames[insect_num] = 0
+            else:
+                self.track_missing_frames[insect_num] = self.track_missing_frames.get(insect_num, 0) + 1
             vx, vy = self.track_velocities.get(insect_num, (0.0, 0.0))
 
             if self.prediction_method == 'Kalman':
@@ -511,8 +519,16 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             elif self.prediction_method == 'ExtendedKalman':
                 predicted_x, predicted_y = self._predict_extended_kalman(insect_num, x0, y0, vx, vy, is_missing)
             else:
-                # Constant-velocity extrapolation: x0 + (x0 - x1).
-                predicted_x, predicted_y = 2 * x0 - x1, 2 * y0 - y1
+                if is_missing:
+                    # x0/y0 is frozen at the last detection, so keep moving
+                    # along the last velocity, damped so a long dropout does
+                    # not run away (report B3).
+                    missed = self.track_missing_frames[insect_num]
+                    travel = sum(MISSING_VELOCITY_DECAY ** i for i in range(1, missed + 1))
+                    predicted_x, predicted_y = x0 + vx * travel, y0 + vy * travel
+                else:
+                    # Constant-velocity extrapolation: x0 + (x0 - x1).
+                    predicted_x, predicted_y = 2 * x0 - x1, 2 * y0 - y1
 
             predicted.append([insect_num, predicted_x, predicted_y])
 
