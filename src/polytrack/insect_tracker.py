@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 import logging
 from polytrack.detection_cache import DetectionCache
+from polytrack import roi_detection
 from polytrack.detection_backends import load_detector
 from polytrack.tracking_methods import TrackingMethods
 from polytrack import fgbg_resolution
@@ -145,6 +146,35 @@ class DL_Detector():
         stats = self.__dict__.setdefault("run_stats", {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0})
         stats[key] = stats.get(key, 0) + 1
 
+    def _add_native_crop_detections(self, frame: np.ndarray, detections, fg_detections) -> np.ndarray:
+        """Report item 11: re-run the detector at native resolution on
+        windows around motion candidates and tracked insects' predicted
+        positions, then merge with the full-frame result. Skipped when the
+        frame is no larger than the model input - there is nothing to gain."""
+        crop_size = int(getattr(self, "native_crop_size", 640))
+        if max(frame.shape[:2]) <= max(self.dl_image_size or [crop_size]) or crop_size >= min(frame.shape[:2]):
+            return detections
+        points = []
+        predictions = getattr(self, "predictions", None)
+        for row in (predictions if predictions is not None else []):
+            points.append((float(row[1]), float(row[2])))
+        for row in (fg_detections if fg_detections is not None else []):
+            points.append((float(row[0]), float(row[1])))
+        crops = roi_detection.plan_crops(points, frame.shape, crop_size, int(getattr(self, "native_crop_max", 6)))
+        pieces = [np.asarray(detections, dtype=float).reshape(-1, 6)]
+        for x0, y0, x1, y1 in crops:
+            found = self.insect_detector.predict(
+                frame[y0:y1, x0:x1],
+                confidence=self.min_detector_confidence,
+                classes=self.tracking_insect_classes,
+                image_size=[crop_size, crop_size],
+                iou_threshold=self.insect_iou_threshold,
+            )
+            if len(found):
+                pieces.append(roi_detection.offset_boxes(found, x0, y0))
+        self._bump_stat("native_crop_calls") if crops else None
+        return roi_detection.merge_detections(np.vstack(pieces), self.insect_iou_threshold or 0.3)
+
     def _fgbg_cached(self, frame: np.ndarray, nframe: int) -> np.ndarray:
         """run_fgbg_detector, or its recorded output when a detection cache
         is active (see detection_cache.py)."""
@@ -195,6 +225,8 @@ class DL_Detector():
             image_size=self.dl_image_size,
             iou_threshold=self.insect_iou_threshold,
         )
+        if getattr(self, "native_crops", False):
+            detections = self._add_native_crop_detections(frame, detections, fg_detections)
 
         processed_detections, low_conf_detections = self.__process_dl_detections(detections, fg_detections)
         self.last_low_confidence_detections = low_conf_detections
@@ -304,7 +336,8 @@ class FGBG_Detector(TrackingMethods):
                  refine_candidates_full_res: bool = True,
                  refine_roi_padding: int = 16,
                  mog2_history: int = 100,
-                 mog2_var_threshold: float = 100.0) -> None:
+                 mog2_var_threshold: float = 100.0,
+                 base_majority_ksize: int = fgbg_resolution.BASE_MAJORITY_KSIZE) -> None:
 
         super().__init__(prediction_method = prediction_method)
         self.min_blob_area = min_blob_area
@@ -312,6 +345,7 @@ class FGBG_Detector(TrackingMethods):
         self.max_fgbg_candidates = max_fgbg_candidates
         self.dilate_kernel_size = dilate_kernel_size
         self.movement_threshold = movement_threshold
+        self.base_majority_ksize = int(base_majority_ksize)
         self.warmup_frames = warmup_frames
         self.warmup_count = 0
         self.compressed_video = compressed_video
@@ -389,7 +423,7 @@ class FGBG_Detector(TrackingMethods):
         ratio preprocess_frame uses."""
         self.downscale_factor = int(factor)
         dilate_s, ksize_s = fgbg_resolution.derive_stage_params(
-            self.downscale_factor, self.dilate_kernel_size
+            self.downscale_factor, self.dilate_kernel_size, self.base_majority_ksize
         )
         self.dilation_kernel = np.ones((dilate_s, dilate_s), dtype=np.uint8)
         self._majority_ksize = ksize_s
@@ -416,6 +450,7 @@ class FGBG_Detector(TrackingMethods):
             downscale_min_height=self.downscale_min_height,
             downscale_area_tolerance=self.downscale_area_tolerance,
             movement_threshold=self.movement_threshold,
+            base_majority_ksize=self.base_majority_ksize,
         )
         if chosen == 1:
             floor = next((r.get("detection_floor_area") for r in table
@@ -684,7 +719,7 @@ class FGBG_Detector(TrackingMethods):
         if full_kernel is None or full_kernel.shape[0] != self.dilate_kernel_size:
             full_kernel = np.ones((max(1, self.dilate_kernel_size),) * 2, dtype=np.uint8)
             self._full_res_dilation_kernel = full_kernel
-        ksize = fgbg_resolution.BASE_MAJORITY_KSIZE
+        ksize = self.base_majority_ksize
 
         scaled_min_area = self.min_blob_area * self.activity_scale
         refined_rows = []
@@ -815,6 +850,10 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # Always defined so run_tracker() can safely report it regardless of
         # whether FGBG (the only source of the underlying signal) is enabled.
         self.activity_scale: float = 1.0
+        _dl = getattr(getattr(config, "detector_properties", None), "dl_detection", None)
+        self.native_crops = bool(getattr(_dl, "native_crops", False))
+        self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
+        self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
         self.det_cache = DetectionCache.from_env(getattr(directory_config, "source", None))
         self.run_stats = {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0}
         self.model_paths = [m for m in (
@@ -840,6 +879,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                                     detect_shadows = getattr(config.detector_properties.fgbg_detection, "detect_shadows", True),
                                     mog2_history = getattr(config.detector_properties.fgbg_detection, "mog2_history", 100),
                                     mog2_var_threshold = getattr(config.detector_properties.fgbg_detection, "mog2_var_threshold", 100.0),
+                                    base_majority_ksize = getattr(config.detector_properties.fgbg_detection, "base_majority_ksize", fgbg_resolution.BASE_MAJORITY_KSIZE),
                                     downscale_max = getattr(config.detector_properties.fgbg_detection, "downscale_max", 3),
                                     downscale_min_height = getattr(config.detector_properties.fgbg_detection, "downscale_min_height", 360),
                                     downscale_area_tolerance = getattr(config.detector_properties.fgbg_detection, "downscale_area_tolerance", 1.0),

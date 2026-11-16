@@ -431,6 +431,19 @@ SCHEMA: tuple[Field, ...] = (
           "detection, which is far cheaper. Lower = notices arrivals sooner but takes "
           "longer to process.", SEC_INSECT, "Detection & tracking",
           value_range=(1, None), widget="num", widget_opts={"unit": "frames"}),
+    Field(("insect_tracking", "reference_width"), int, None, "Reference width",
+          "The video width, in pixels, that your pixel and area settings were tuned at. "
+          "Leave unset to use them exactly as written. Set it (for example 1920) and "
+          "Polytrack rescales every pixel distance, blob area and kernel to each video's "
+          "own width, so one tuned config works across cameras and resolutions.",
+          SEC_INSECT, "Detection & tracking", optional=True, value_range=(16, None),
+          widget="num", widget_opts={"unit": "px"}, tier="tuning"),
+    Field(("insect_tracking", "reference_fps"), float, None, "Reference frame rate",
+          "The frame rate your frame-count settings (occlusion budgets, expiry times) and "
+          "per-frame speeds were tuned at. Leave unset to use them as written. Set it "
+          "and they are converted to each video's own frame rate.",
+          SEC_INSECT, "Detection & tracking", optional=True, value_range=(0.1, None),
+          widget="num", widget_opts={"unit": "fps"}, tier="tuning"),
     Field(("insect_tracking", "min_track_length"), int, 10, "Min track length",
           "Throw away any track shorter than this. Raise it to clear out brief flickers of "
           "noise; lower it if you need to record very short visits.", SEC_INSECT, "Detection & tracking",
@@ -715,6 +728,21 @@ SCHEMA: tuple[Field, ...] = (
                       "less memory on an NVIDIA graphics card. Has no effect on a CPU or an "
                       "Apple GPU.",
           SEC_MODELS, "Primary detector", widget="bool"),
+    Field(("insect_tracking", "detector_properties", "dl_detection", "native_crops"), bool, False,
+          "Native-resolution crops",
+          "Also runs the AI detector on full-resolution windows around moving objects and "
+          "tracked insects, then merges the results. Helps find small or distant insects "
+          "that shrink to a few pixels when the whole frame is resized for the model. "
+          "Costs extra detector calls on frames larger than the model's image size; has no "
+          "effect on smaller frames.",
+          SEC_MODELS, "Primary detector", widget="bool", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "dl_detection", "native_crop_size"), int, 640,
+          "Crop size", "Width and height of each full-resolution window.",
+          SEC_MODELS, "Primary detector", value_range=(64, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
+    Field(("insect_tracking", "detector_properties", "dl_detection", "native_crop_max"), int, 6,
+          "Max crops per frame", "The most windows examined on one frame. Lower = faster.",
+          SEC_MODELS, "Primary detector", value_range=(1, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "iou_threshold"), float, 0,
           "NMS IoU threshold", "How much two overlapping boxes from the AI detector must "
                                "overlap before the weaker one is dropped as a duplicate. "

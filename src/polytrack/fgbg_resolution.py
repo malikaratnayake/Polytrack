@@ -117,7 +117,8 @@ def _synthetic_square_mask(full_res_side: float, downscale_factor: int, pad: int
 
 
 def reported_full_res_area(full_res_side: float, downscale_factor: int,
-                            dilate_kernel_size: int, movement_threshold: int = 80) -> float:
+                            dilate_kernel_size: int, movement_threshold: int = 80,
+                            base_majority_ksize: int = BASE_MAJORITY_KSIZE) -> float:
     """
     The full-resolution area process_foreground_blobs would report for a
     solid full_res_side x full_res_side moving insect, processed at
@@ -125,7 +126,7 @@ def reported_full_res_area(full_res_side: float, downscale_factor: int,
     minAreaRect dimension x downscale_factor before multiplying) - see
     insect_tracker.py.
     """
-    dilate_s, ksize_s = derive_stage_params(downscale_factor, dilate_kernel_size)
+    dilate_s, ksize_s = derive_stage_params(downscale_factor, dilate_kernel_size, base_majority_ksize)
     mask = _synthetic_square_mask(full_res_side, downscale_factor)
     frame_mask = _run_post_diff_stage(mask, dilate_s, ksize_s, movement_threshold)
 
@@ -146,7 +147,8 @@ _PROBE_SIDES = tuple(range(4, 81))
 
 
 def probe_detection_floor(downscale_factor: int, dilate_kernel_size: int,
-                           movement_threshold: int = 80) -> float:
+                           movement_threshold: int = 80,
+                           base_majority_ksize: int = BASE_MAJORITY_KSIZE) -> float:
     """
     Smallest full-res blob area detect_foreground_blobs's own gate can
     resolve at all at this downscale_factor - 0.0 if nothing in
@@ -160,7 +162,8 @@ def probe_detection_floor(downscale_factor: int, dilate_kernel_size: int,
     survivor is also the smallest.
     """
     for side in _PROBE_SIDES:
-        area = reported_full_res_area(side, downscale_factor, dilate_kernel_size, movement_threshold)
+        area = reported_full_res_area(side, downscale_factor, dilate_kernel_size, movement_threshold,
+                                      base_majority_ksize)
         if area > 0:
             return area
     return 0.0
@@ -170,7 +173,8 @@ def select_downscale(resolution: tuple[int, int], min_blob_area: float,
                       dilate_kernel_size: int, downscale_max: int = 3,
                       downscale_min_height: int = 360,
                       downscale_area_tolerance: float = 1.0,
-                      movement_threshold: int = 80) -> tuple[int, list[dict]]:
+                      movement_threshold: int = 80,
+                      base_majority_ksize: int = BASE_MAJORITY_KSIZE) -> tuple[int, list[dict]]:
     """
     Pick the largest downscale factor in [1, downscale_max] whose own
     detection floor (probe_detection_floor) still resolves min_blob_area
@@ -202,7 +206,8 @@ def select_downscale(resolution: tuple[int, int], min_blob_area: float,
             })
             break  # larger s only shrinks processing_height further
 
-        floor_area = probe_detection_floor(s, dilate_kernel_size, movement_threshold)
+        floor_area = probe_detection_floor(s, dilate_kernel_size, movement_threshold,
+                                           base_majority_ksize)
         resolves = floor_area > 0 and floor_area <= min_blob_area * downscale_area_tolerance
         table.append({
             "downscale_factor": s,

@@ -97,6 +97,8 @@ _LIST_PARENT_NAMES = {f.path[-2] for f in SCHEMA
 _NON_CONFIG_LEAF_NAMES = {
     "patch_size",             # RF-DETR model's own config object (detection_backends.py)
     "num_windows",             # ditto
+    "base_majority_ksize",     # derived by scaling.rescale_config from reference_width;
+                                # never user-set YAML
     "flower_annotation_file",  # runtime plumbing main.py's cli_main() injects per video
                                 # from map_annotations_to_videos() - never user-set YAML
 }

@@ -71,6 +71,10 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
 
 - **`insect_tracking.detection_interval`** _(tuning)_ — How often the AI detector runs a full sweep looking for insects that have just arrived. Between sweeps, insects already being tracked are followed by motion detection, which is far cheaper. Lower = notices arrivals sooner but takes longer to process.
   (type: `int`; default: `300`; range: (1, None))
+- **`insect_tracking.reference_width`** _(tuning, optional)_ — The video width, in pixels, that your pixel and area settings were tuned at. Leave unset to use them exactly as written. Set it (for example 1920) and Polytrack rescales every pixel distance, blob area and kernel to each video's own width, so one tuned config works across cameras and resolutions.
+  (type: `int`; default: `None`; range: (16, None))
+- **`insect_tracking.reference_fps`** _(tuning, optional)_ — The frame rate your frame-count settings (occlusion budgets, expiry times) and per-frame speeds were tuned at. Leave unset to use them as written. Set it and they are converted to each video's own frame rate.
+  (type: `float`; default: `None`; range: (0.1, None))
 - **`insect_tracking.min_track_length`** _(tuning)_ — Throw away any track shorter than this. Raise it to clear out brief flickers of noise; lower it if you need to record very short visits.
   (type: `int`; default: `10`; range: (1, None))
 - **`insect_tracking.max_occlusions`** _(tuning)_ — How long an insect may vanish - behind a leaf, or simply undetected - before Polytrack gives up and ends the track. Higher = follows insects through longer hidden stretches, at the risk of joining two different insects into one track.
@@ -195,6 +199,12 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `1024`; range: (64, None))
 - **`insect_tracking.detector_properties.dl_detection.use_fp16`** _(tuning)_ — Runs the AI detector at half precision, which is faster and uses less memory on an NVIDIA graphics card. Has no effect on a CPU or an Apple GPU.
   (type: `bool`; default: `False`)
+- **`insect_tracking.detector_properties.dl_detection.native_crops`** _(expert)_ — Also runs the AI detector on full-resolution windows around moving objects and tracked insects, then merges the results. Helps find small or distant insects that shrink to a few pixels when the whole frame is resized for the model. Costs extra detector calls on frames larger than the model's image size; has no effect on smaller frames.
+  (type: `bool`; default: `False`)
+- **`insect_tracking.detector_properties.dl_detection.native_crop_size`** _(expert)_ — Width and height of each full-resolution window.
+  (type: `int`; default: `640`; range: (64, None))
+- **`insect_tracking.detector_properties.dl_detection.native_crop_max`** _(expert)_ — The most windows examined on one frame. Lower = faster.
+  (type: `int`; default: `6`; range: (1, None))
 - **`insect_tracking.detector_properties.dl_detection.iou_threshold`** _(expert)_ — How much two overlapping boxes from the AI detector must overlap before the weaker one is dropped as a duplicate. Applies to YOLO models only - RF-DETR removes its own duplicates and ignores this.
   (type: `float`; default: `0`; range: (0.0, 1.0))
 - **`insect_tracking.detector_properties.dl_detection.optimize_for_inference`** _(expert)_ — Compiles an RF-DETR model once when it loads, making every later frame faster at the cost of a slower start. Ignored by YOLO models.

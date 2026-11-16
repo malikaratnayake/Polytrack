@@ -1028,6 +1028,12 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Detection interval",
                   Stepper(300, 1, 100000, 10, unit="frames"),
                   ["insect_tracking", "detection_interval"], "num")
+        self._add(v, "Reference width",
+                  Stepper(1920, 16, 20000, 16, unit="px"),
+                  ["insect_tracking", "reference_width"], "num", optional=True)
+        self._add(v, "Reference frame rate",
+                  Stepper(30.0, 0.1, 1000.0, 1.0, is_float=True, decimals=2, unit="fps"),
+                  ["insect_tracking", "reference_fps"], "num", optional=True)
         self._add(v, "Min track length",
                   Stepper(10, 1, 9999, 1, unit="frames"),
                   ["insect_tracking", "min_track_length"], "num")
@@ -1247,6 +1253,12 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.addWidget(form_row("Image size", help_for(dlp + ["image_size"]), dl_img))
         self._add(v, "Use FP16",
                   ToggleSwitch(), dlp + ["use_fp16"], "bool")
+        self._add(v, "Native-resolution crops",
+                  ToggleSwitch(), dlp + ["native_crops"], "bool")
+        self._add(v, "Crop size",
+                  Stepper(640, 64, 8192, 32, unit="px"), dlp + ["native_crop_size"], "num")
+        self._add(v, "Max crops per frame",
+                  Stepper(6, 1, 100, 1), dlp + ["native_crop_max"], "num")
         self._add(v, "Optimize for inference",
                   ToggleSwitch(), dlp + ["optimize_for_inference"], "bool")
         rfdetr_variant_edit = QLineEdit()

@@ -463,6 +463,21 @@ def main(
         LOGGER.error(f"Skipping video due to unreadable/corrupt source: {directory_config.source}")
         return 0
     
+    # Rescale pixel/area/frame settings to this video if reference_width /
+    # reference_fps are set (report item 10; no-op otherwise).
+    from polytrack.scaling import rescale_config
+    scaled_insect, scaled_flower, scaling_report = rescale_config(
+        insect_config.to_dict(), flower_config.to_dict(), video_resolution[0], framerate)
+    if scaling_report:
+        insect_config = Config(scaled_insect)
+        flower_config = Config(scaled_flower)
+        LOGGER.info(
+            f"Rescaled {len(scaling_report['changes'])} settings "
+            f"(pixels x{scaling_report['pixel_factor']:.3f}, frames x{scaling_report['frame_factor']:.3f})")
+        with open(output_parent_directory / "config_scaled.yaml", 'w') as f:
+            yaml.dump({'insect_tracking': scaled_insect, 'flower_tracking': scaled_flower,
+                       'scaling': scaling_report}, f)
+
     # Create all of our threads
     track_insects = InsectTracker(
         config = insect_config,

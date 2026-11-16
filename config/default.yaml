@@ -118,6 +118,9 @@ insect_tracking:
   # allow_fgbg_new_tracks: True           # Optional: whether an FGBG-only sighting (no DL evidence at
                                         # all) may start a new pending candidate. Set False to require
                                         # every new track to have at least one DL hit.
+  # reference_width: 1920                # Optional: the video width (px) that the pixel/area settings below were tuned at.
+                                        # Set it and every pixel distance, blob area and kernel is rescaled to each video's width.
+  # reference_fps: 30                     # Optional: the frame rate the frame-count settings were tuned at; same idea for frame counts.
   min_track_length: 10                 # Minimum frames a track must span to be saved.
   record_yolo_bbox: False              # Also save normalized YOLO-format bbox columns in the insect CSV.
 
@@ -159,6 +162,9 @@ insect_tracking:
       detection_confidence_floor:
         - 0.05                                      # Inference floor; below this, detections are discarded.
       use_fp16: False                                # Use FP16 inference on CUDA-capable GPUs.
+      native_crops: False                            # Also detect on full-resolution windows around motion/tracks (small, distant insects).
+      native_crop_size: 640                          # Window size (px) for native_crops.
+      native_crop_max: 6                             # Most windows examined per frame.
       iou_threshold: 0                               # NMS IoU threshold. Ultralytics only - RF-DETR does its
                                                       # own set prediction and ignores this.
       image_size:

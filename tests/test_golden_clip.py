@@ -112,3 +112,56 @@ def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
            list(again[["nframe", "x", "y"]].itertuples(index=False))
     summary = json.loads((replayed / "run_summary.json").read_text())
     assert summary["stats"]["cache_mode"] == "replay" and summary["stats"]["cache_misses"] == 0
+
+
+def _make_half_clip(path: Path) -> None:
+    """The golden clip rendered at half size (240x135) with a smaller insect
+    (a radius-4 disc, 8 px across): small enough that the unscaled
+    21 px majority window erases it, as it would a real insect in a
+    low-resolution video."""
+    rng = np.random.default_rng(0)
+    bg = cv2.GaussianBlur(rng.normal(120, 6, (270, 480)).clip(0, 255).astype(np.uint8), (0, 0), 2)
+    bg = cv2.resize(bg, (240, 135), interpolation=cv2.INTER_AREA)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 30, (240, 135), True)
+    for i in range(N_FRAMES):
+        frame = bg.copy()
+        if i >= FIRST_MOVING_FRAME:
+            x, y = _truth(i)
+            cv2.circle(frame, (x // 2, y // 2), 4, 30, -1)
+        writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+    writer.release()
+
+
+def _run_half(tmp_path, name, reference_width):
+    clip = tmp_path / name / "clip.mp4"
+    clip.parent.mkdir()
+    _make_half_clip(clip)
+    base = yaml.safe_load((tmp_path.parent / "cfg_base.yaml").read_text())
+    base["directories"] = {"source": str(clip), "output": str(tmp_path / name / "out")}
+    if reference_width:
+        base["insect_tracking"]["reference_width"] = reference_width
+    base["output"]["resolution"] = [240, 135]
+    cfg = tmp_path / name / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump(base))
+    result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg)],
+                            capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stderr[-2000:]
+    return tmp_path / name / "out" / "Polytrack" / "clip"
+
+
+def test_half_resolution_clip_tracks_agree_when_reference_width_is_set(golden_run, tmp_path):
+    """Phase 3 gate: same config, half the resolution, small insect -> the
+    same path (in full-resolution pixels) once reference_width tells
+    Polytrack the scale; without it the insect is lost."""
+    (tmp_path.parent / "cfg_base.yaml").write_text((golden_run.parents[2] / "cfg.yaml").read_text())
+
+    unscaled = _run_half(tmp_path, "unscaled", None)
+    assert not list(unscaled.rglob("clip_insect_*.csv")), "premise: the unscaled run loses this insect"
+
+    scaled = _run_half(tmp_path, "scaled", 480)
+    assert (tmp_path / "scaled" / "out" / "Polytrack" / "config_scaled.yaml").exists()
+    df = _track_rows(scaled)
+    assert len(df) >= 100
+    errors = [np.hypot(2 * r.x - _truth(int(r.nframe) - 1)[0], 2 * r.y - _truth(int(r.nframe) - 1)[1])
+              for r in df.itertuples()]
+    assert np.mean(errors) < 8.0     # half-res pixels are 2 full-res pixels wide
