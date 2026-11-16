@@ -224,3 +224,36 @@ def test_wind_hold_zero_is_the_old_behaviour():
     t = InsectTracker.__new__(InsectTracker)
     t.wind_hold_frames = 0
     assert [t._apply_wind_hold(w) for w in (True, False)] == [True, False]
+
+
+def _wind_tracker(**kw):
+    import numpy as np
+    from polytrack.insect_tracker import InsectTracker
+    t = InsectTracker.__new__(InsectTracker)
+    t.wind_yolo_only, t.wind_excess_blob_margin = True, 5
+    t.wind_dispersion_grid, t.wind_min_cell_fraction, t.wind_cluster_blob_threshold = 4, 0.01, 1
+    t.wind_baseline_frames = 300
+    for k, v in kw.items():
+        setattr(t, k, v)
+    return t
+
+
+def test_chronic_shimmer_is_not_wind_once_the_baseline_is_learned():
+    import numpy as np
+    t = _wind_tracker()
+    blobs = np.array([[10.0 * i + 5, 10.0 * i + 5, 50.0] for i in range(14)])    # 14 blobs, 0 tracks
+    verdicts = [t._detect_wind_mode(blobs, np.zeros((0, 3)), (100, 200, 3)) for _ in range(60)]
+    assert verdicts[0] is True                       # before it has learned, 14 > margin
+    assert verdicts[-1] is False                     # calm level is 14 here
+    surge = np.vstack([blobs, [[100.0 + i, 20.0, 50.0] for i in range(12)]])
+    assert t._detect_wind_mode(surge, np.zeros((0, 3)), (100, 200, 3)) is True
+
+
+def test_wind_size_filter_drops_leaf_sized_candidates_only_after_enough_history():
+    import numpy as np
+    t = _wind_tracker(wind_size_check=True)
+    cands = np.array([[1, 1, 20.0], [2, 2, 400.0], [3, 3, 9000.0]])
+    assert len(t._wind_size_filter(cands)) == 3                     # no history yet
+    t._note_dl_areas(np.array([[0, 0, 400.0]] * 40))
+    kept = t._wind_size_filter(cands)
+    assert kept.tolist() == [[2, 2, 400.0]]

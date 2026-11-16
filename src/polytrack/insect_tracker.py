@@ -916,6 +916,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             self.wind_yolo_only = getattr(wind_props, "wind_yolo_only", False)
             self.wind_excess_blob_margin = getattr(wind_props, "wind_excess_blob_margin", 5)
             self.wind_hold_frames = int(getattr(wind_props, "wind_hold_frames", 10))
+            self.wind_baseline_frames = int(getattr(wind_props, "wind_baseline_frames", 300))
+            self.wind_size_check = bool(getattr(wind_props, "wind_size_check", True))
             self.wind_dispersion_grid = getattr(wind_props, "wind_dispersion_grid", 8)
             self.wind_min_cell_fraction = getattr(wind_props, "wind_min_cell_fraction", 0.2)
             self.wind_cluster_blob_threshold = getattr(wind_props, "wind_cluster_blob_threshold", 6)
@@ -1087,6 +1089,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             fgbg_missing_insects = [i[0] for i in self.predictions]
 
         new_insects_fgbg = fgbg_unassociated_detections if self.fgbg_detector else []
+        if wind_mode:
+            new_insects_fgbg = self._wind_size_filter(new_insects_fgbg)
 
         if self.dl_detector is True:
 
@@ -1103,6 +1107,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
 
                 
                 dl_detections = self._dl_cached(frame, fg_detections, nframe)
+                self._note_dl_areas(dl_detections)
                 low_conf_detections = getattr(self, "last_low_confidence_detections", np.zeros((0, 7)))
 
                 # if len(fgbg_associated_detections) > 0: 
@@ -1233,6 +1238,29 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             self.activity_scale,
         )
 
+    def _note_dl_areas(self, dl_detections) -> None:
+        """Remember the areas of recent DL detections: what a real insect
+        looks like at this site, for the wind-mode size check."""
+        if dl_detections is None or len(dl_detections) == 0:
+            return
+        history = self.__dict__.setdefault("_dl_area_history", [])
+        history.extend(float(a) for a in np.asarray(dl_detections)[:, 2])
+        if len(history) > 500:
+            del history[:-500]
+
+    def _wind_size_filter(self, candidates):
+        """In wind mode, motion candidates whose area is far from the
+        typical DL-confirmed insect (outside 0.25x-4x the median) are leaves
+        and shadows, not insects, and are not allowed to start tracks.
+        Needs 30 DL sightings to judge, and does nothing before that."""
+        history = getattr(self, "_dl_area_history", [])
+        if not getattr(self, "wind_size_check", False) or len(history) < 30 or len(candidates) == 0:
+            return candidates
+        median = float(np.median(history))
+        arr = np.asarray(candidates)
+        keep = (arr[:, 2] >= 0.25 * median) & (arr[:, 2] <= 4.0 * median)
+        return arr[keep]
+
     def _apply_wind_hold(self, windy_now: bool) -> bool:
         """Hysteresis: after a windy frame, stay in wind mode for
         wind_hold_frames more frames (report item 12). Gusts flicker; a mode
@@ -1260,7 +1288,21 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         if not self.wind_yolo_only:
             return False
 
-        if len(fg_detections) <= len(predictions) + self.wind_excess_blob_margin:
+        excess = len(fg_detections) - len(predictions)
+        # Rolling quiet baseline (report item 12): at a site that always has a
+        # few blobs of background shimmer, a fixed margin calls wind all day.
+        # The 20th percentile of recent excess counts is what "calm" looks
+        # like here; the margin applies on top of it.
+        window = int(getattr(self, "wind_baseline_frames", 0) or 0)
+        baseline = 0.0
+        if window > 0:
+            history = self.__dict__.setdefault("_wind_excess_history", [])
+            if len(history) >= max(30, window // 10):
+                baseline = float(np.percentile(history, 20))
+            history.append(excess)
+            if len(history) > window:
+                del history[0]
+        if excess <= self.wind_excess_blob_margin + max(0.0, baseline):
             return False
 
         frame_h, frame_w = frame_shape[0], frame_shape[1]

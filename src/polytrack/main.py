@@ -215,7 +215,13 @@ class TracknRecord():
                         self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
                         fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
                         for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale, dl_ran=getattr(self.TrackInsects, "dl_ran_this_frame", False))
-                        predicted_position = self.TrackInsects.predict_next(for_predictions)
+                        # Real frames between this and the previous processed frame:
+                        # 1 normally, more on compressed video where frames are
+                        # skipped (report item 13).
+                        _prev_mapped = getattr(self, "_prev_mapped_frame", None)
+                        _dt = float(max(1, mapped_frame_num - _prev_mapped)) if _prev_mapped is not None else 1.0
+                        self._prev_mapped_frame = mapped_frame_num
+                        predicted_position = self.TrackInsects.predict_next(for_predictions, dt=_dt)
 
 
                         if self.TrackFlowers is not None and (

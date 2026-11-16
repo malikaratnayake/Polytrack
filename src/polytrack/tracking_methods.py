@@ -440,7 +440,18 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         return video_frame_number_list, actual_frame_number_list, full_frame_number_list
     
 
-    def _predict_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool) -> tuple[float, float]:
+    def _kalman_F_for(self, dt: float) -> np.ndarray:
+        """Constant-velocity transition for a step of dt frames (report item
+        13): position advances by velocity x dt. dt == 1 is the matrix used
+        before. Process noise is not rescaled; the filter's own covariance
+        growth over a longer step comes from F."""
+        if dt == 1.0:
+            return self._kalman_F
+        F = self._kalman_F.copy()
+        F[0, 2] = F[1, 3] = float(dt)
+        return F
+
+    def _predict_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool, dt: float = 1.0) -> tuple[float, float]:
         kf = self.track_filters.get(insect_num)
         if kf is None:
             kf = KalmanFilter(
@@ -457,10 +468,10 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             # alone and its covariance grows, reflecting genuine uncertainty.
             kf.update(np.array([x0, y0], dtype=float), self._kalman_H)
 
-        kf.predict(self._kalman_F)
+        kf.predict(self._kalman_F_for(dt))
         return float(kf.state[0]), float(kf.state[1])
 
-    def _predict_extended_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool) -> tuple[float, float]:
+    def _predict_extended_kalman(self, insect_num: int, x0: float, y0: float, vx: float, vy: float, is_missing: bool, dt: float = 1.0) -> tuple[float, float]:
         ekf = self.track_filters.get(insect_num)
         if ekf is None:
             ekf = ExtendedKalmanFilter(
@@ -473,7 +484,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         elif not is_missing:
             ekf.update(np.array([x0, y0], dtype=float))
 
-        ekf.predict(dt=1.0)
+        ekf.predict(dt=float(dt))
         return float(ekf.state[0]), float(ekf.state[1])
 
     def _prune_stale_tracks(self, current_ids: set) -> None:
@@ -487,7 +498,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             for stale_id in [tid for tid in store if tid not in current_ids]:
                 del store[stale_id]
 
-    def predict_next(self, for_predictions):
+    def predict_next(self, for_predictions, dt: float = 1.0):
         """
         Predict each track's next position from its current/previous
         position(s) in for_predictions: rows of
@@ -520,9 +531,9 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             vx, vy = self.track_velocities.get(insect_num, (0.0, 0.0))
 
             if self.prediction_method == 'Kalman':
-                predicted_x, predicted_y = self._predict_kalman(insect_num, x0, y0, vx, vy, is_missing)
+                predicted_x, predicted_y = self._predict_kalman(insect_num, x0, y0, vx, vy, is_missing, dt)
             elif self.prediction_method == 'ExtendedKalman':
-                predicted_x, predicted_y = self._predict_extended_kalman(insect_num, x0, y0, vx, vy, is_missing)
+                predicted_x, predicted_y = self._predict_extended_kalman(insect_num, x0, y0, vx, vy, is_missing, dt)
             else:
                 if is_missing:
                     # x0/y0 is frozen at the last detection, so keep moving
@@ -533,7 +544,8 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
                     predicted_x, predicted_y = x0 + vx * travel, y0 + vy * travel
                 else:
                     # Constant-velocity extrapolation: x0 + (x0 - x1).
-                    predicted_x, predicted_y = 2 * x0 - x1, 2 * y0 - y1
+                    # dt > 1 on compressed video: the next frame is dt real frames away.
+                    predicted_x, predicted_y = x0 + (x0 - x1) * dt, y0 + (y0 - y1) * dt
 
             predicted.append([insect_num, predicted_x, predicted_y])
 

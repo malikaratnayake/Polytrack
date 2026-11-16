@@ -1024,6 +1024,20 @@ SCHEMA: tuple[Field, ...] = (
           SEC_MODELS, "Windy footage - strict mode",
           value_range=(0, None), widget="num", widget_opts={"unit": "frames"}, tier="expert"),
 
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_baseline_frames"),
+          int, 300, "Wind baseline window",
+          "How many recent frames are used to learn what a calm frame looks like at this "
+          "site. Wind is only called when the excess movement is above that calm level plus "
+          "the margin, so a site with constant background shimmer is not stuck in wind mode. "
+          "0 = use the margin alone.",
+          SEC_MODELS, "Windy footage - strict mode",
+          value_range=(0, None), widget="num", widget_opts={"unit": "frames"}, tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_size_check"), bool, True,
+          "Wind size check",
+          "In wind mode, do not let a patch of movement start a new track if its size is far "
+          "from that of insects the AI detector has confirmed here (under a quarter or over "
+          "four times the typical size). Takes effect once 30 insects have been confirmed.",
+          SEC_MODELS, "Windy footage - strict mode", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "stabilise"), bool, False,
           "Steady a shaking camera",
           "Measures how far the whole picture has shifted since the first frame and shifts "

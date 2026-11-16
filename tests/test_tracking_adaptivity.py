@@ -143,3 +143,17 @@ def test_hungarian_gating_never_loses_matches_and_sometimes_gains_them():
         assert len(pairs) >= old
         gained += len(pairs) > old
     assert gained > 0
+
+
+def test_prediction_steps_by_the_real_frame_gap():
+    """Report item 13: on compressed video the next processed frame is dt
+    real frames away, and every predictor must advance by dt."""
+    for method in ("ConstantVelocity", "Kalman", "ExtendedKalman"):
+        tm = _tm(method)
+        row = [[1, 20.0, 0.0, 10.0, 0.0, 0]]
+        one = tm.predict_next(row, dt=1.0)[0][1]
+        tm2 = _tm(method)
+        three = tm2.predict_next(row, dt=3.0)[0][1]
+        assert three > one, method                       # moves further when more frames elapse
+    cv = _tm("ConstantVelocity").predict_next([[1, 20.0, 0.0, 10.0, 0.0, 0]], dt=3.0)[0][1]
+    assert cv == pytest.approx(50.0)

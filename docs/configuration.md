@@ -305,6 +305,10 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `float`; default: `0.5`; range: (0.0, None))
 - **`insect_tracking.detector_properties.fgbg_detection.wind_hold_frames`** _(expert)_ — Once a frame is called windy, keep treating the next frames as windy for this many frames. Gusts flicker on and off; without a hold, tracking flips between strict and normal mode every few frames and lets blowing foliage in during the gaps. 0 = no hold.
   (type: `int`; default: `10`; range: (0, None))
+- **`insect_tracking.detector_properties.fgbg_detection.wind_baseline_frames`** _(expert)_ — How many recent frames are used to learn what a calm frame looks like at this site. Wind is only called when the excess movement is above that calm level plus the margin, so a site with constant background shimmer is not stuck in wind mode. 0 = use the margin alone.
+  (type: `int`; default: `300`; range: (0, None))
+- **`insect_tracking.detector_properties.fgbg_detection.wind_size_check`** _(expert)_ — In wind mode, do not let a patch of movement start a new track if its size is far from that of insects the AI detector has confirmed here (under a quarter or over four times the typical size). Takes effect once 30 insects have been confirmed.
+  (type: `bool`; default: `True`)
 
 ### Motion detection
 

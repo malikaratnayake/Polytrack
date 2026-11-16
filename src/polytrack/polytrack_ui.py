@@ -1388,6 +1388,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Slider(0.5, 0.1, 1.0, is_float=True, decimals=2,
                          display_fn=lambda v: f"{int(round(v * 100))}%"),
                   fgp + ["wind_fallback_gate_scale"], "num")
+        self._add(v, "Wind baseline window",
+                  Stepper(300, 0, 100000, 50, unit="frames"), fgp + ["wind_baseline_frames"], "num")
+        self._add(v, "Wind size check",
+                  ToggleSwitch(), fgp + ["wind_size_check"], "bool")
         self._add(v, "Wind hold",
                   Stepper(10, 0, 1000, 1, unit="frames"), fgp + ["wind_hold_frames"], "num")
         self._add(v, "Excess blob margin",

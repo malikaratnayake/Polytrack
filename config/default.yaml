@@ -261,6 +261,8 @@ insect_tracking:
       wind_dispersion_grid: 8           # Frame split into an NxN grid for both metrics below.
       wind_min_cell_fraction: 0.2       # Scene-wide: blobs must occupy >= this fraction of grid cells.
       wind_cluster_blob_threshold: 6    # Localized: blobs packed into any single grid cell >= this count.
+      wind_baseline_frames: 300         # Learn the calm blob level over this many frames (0 = margin alone).
+      wind_size_check: True             # In wind mode, ignore new-track candidates far from the typical confirmed insect size.
       wind_hold_frames: 10              # Stay in wind mode this many frames after the last windy frame (0 = off).
       wind_fallback_gate_scale: 0.5     # FGBG may rescue a YOLO-missed track only within this x the
                                         # normal FGBG jump gate of its predicted position (tighter = stricter).

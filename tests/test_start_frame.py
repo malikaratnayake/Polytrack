@@ -38,7 +38,7 @@ class _StubTrackInsects:
     def run_tracker(self, frame, nframe, predicted_position, unverified_track_ids):
         return [], [], [], [], [], [], 0
 
-    def predict_next(self, for_predictions):
+    def predict_next(self, for_predictions, dt=1.0):
         return []
 
 
