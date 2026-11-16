@@ -1043,6 +1043,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Min track length",
                   Stepper(10, 1, 9999, 1, unit="frames"),
                   ["insect_tracking", "min_track_length"], "num")
+        self._add(v, "Rejoin window",
+                  Stepper(0, 0, 100000, 5, unit="frames"), ["insect_tracking", "online_relink_frames"], "num")
         self._add(v, "Max occlusions",
                   Stepper(60, 0, 9999, 1, unit="frames"),
                   ["insect_tracking", "max_occlusions"], "num")

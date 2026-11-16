@@ -629,6 +629,11 @@ class Recorder(VideoWriter):
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
         self.new_track_reversal_max = float(getattr(insect_config, "new_track_reversal_max", 0.0) or 0.0)
+        # Report item 19 (online half): hold a finished track for this many
+        # frames before writing it, so a track that restarts nearby can be
+        # rejoined to it instead of becoming a second fragment. 0 = off.
+        self.online_relink_frames = int(getattr(insect_config, "online_relink_frames", 0) or 0)
+        self.deferred_saves: dict[int, int] = {}      # track id -> frame it ended
         self.new_track_pending_expiry_frames = getattr(insect_config, "new_track_pending_expiry_frames", 5)
         self.new_track_pending_max_age_frames = getattr(insect_config, "new_track_pending_max_age_frames", 60)
         # Base gate for matching a new detection to a pending candidate
@@ -848,6 +853,7 @@ class Recorder(VideoWriter):
             self.process_video_output(frame, nframe, mapped_frame_num, new_insect_detections, detections_for_predictions, dl_associated_detections)
 
         self.last_recorded_frame_number = mapped_frame_num
+        self.flush_deferred_saves(mapped_frame_num)
 
         return detections_for_predictions, current_insect_positions
     
@@ -1364,6 +1370,14 @@ class Recorder(VideoWriter):
         if self.active_tracks and self._is_near_existing_track(_x, _y):
             return None
 
+        if self.online_relink_frames > 0 and self.deferred_saves:
+            _hist = candidate.get("history") or []
+            _rows = sorted((self._track_record_from_candidate_hit(h) for h in _hist), key=lambda r: r[0])
+            if _rows:
+                resumed = self._try_relink_to_deferred(mapped_frame_num, candidate, _rows)
+                if resumed is not None:
+                    return resumed
+
         self.insect_count += 1
         _species = candidate["species"]
         _species_name = self.tracking_insects[_species]
@@ -1401,6 +1415,62 @@ class Recorder(VideoWriter):
         self.missing_counts[_insect_num] = 0
 
         return [_insect_num, _species, _x, _y]
+
+    def flush_deferred_saves(self, current_frame: int | None, everything: bool = False) -> None:
+        """Write held tracks whose relink window has passed (or all of them,
+        at the end of a video)."""
+        for track_id, ended in list(self.deferred_saves.items()):
+            if everything or current_frame - ended > self.online_relink_frames:
+                del self.deferred_saves[track_id]
+                position = self._find_track_position(track_id)
+                if position is not None and track_id not in self.saved_track_ids:
+                    self.save_track(position, _force=True)
+
+    def _try_relink_to_deferred(self, mapped_frame_num: int, candidate: dict, history_rows: list) -> list | None:
+        """Report item 19 (online half): if a track that just ended is close
+        enough to where this new candidate starts (same species, within the
+        window, within roughly one and a half jump distances), carry on that
+        track instead of starting a new one. The gap becomes missing rows,
+        exactly as if it had been a long occlusion. Returns the same info
+        row a new track would, or None for no match."""
+        if not self.deferred_saves:
+            return None
+        first = history_rows[0]
+        best = None
+        for track_id in self.deferred_saves:
+            position = self._find_track_position(track_id)
+            if position is None:
+                continue
+            rows = self.insect_tracks[position][3]
+            last_idx = self.find_last_detected_frame(rows)
+            last = rows[last_idx]
+            if last[1] is None:
+                continue
+            gap = first[0] - last[0]
+            if gap <= 0 or gap > self.online_relink_frames + self.max_occlusions:
+                continue
+            if self.track_species.get(track_id) != candidate["species"]:
+                continue
+            distance = float(np.hypot(first[1] - last[1], first[2] - last[2]))
+            if distance <= self.new_track_pending_match_distance * 1.5 and (best is None or distance < best[0]):
+                best = (distance, track_id, position, last[0])
+        if best is None:
+            return None
+        _, track_id, position, last_frame = best
+        rows = self.insect_tracks[position][3]
+        existing_last_row_frame = rows[-1][0]
+        width = len(rows[-1])
+        for frame_no in range(int(existing_last_row_frame) + 1, int(first[0])):
+            if first[0] - existing_last_row_frame > 5000:
+                break
+            rows.append([frame_no] + [None] * (width - 1))
+        rows.extend(history_rows)
+        del self.deferred_saves[track_id]
+        self.active_tracks.append(track_id)
+        self.missing_counts[track_id] = 0
+        self.rebuild_trajectory = True
+        LOGGER.info(f"Track {track_id} resumed after {int(first[0] - last_frame)} frames (online relink)")
+        return [track_id, int(candidate["species"]), int(round(candidate["x"])), int(round(candidate["y"]))]
 
     def _track_record_from_candidate_hit(self, hit: dict) -> list:
         _x, _y = int(round(hit["x"])), int(round(hit["y"]))
@@ -1480,7 +1550,8 @@ class Recorder(VideoWriter):
     
 
     def save_track(self,
-                   insect_position: int) -> None:
+                   insect_position: int,
+                   _force: bool = False) -> None:
 
         insect_record = self.insect_tracks[insect_position]
         insect_num = str(insect_record[0])
@@ -1497,6 +1568,12 @@ class Recorder(VideoWriter):
             # this guard the second call re-writes the CSV and appends a
             # second row to verification_Info.csv for the same track.
             LOGGER.debug(f'Track {insect_species}_{insect_num} already saved; skipping duplicate save.')
+            return None
+
+        if self.online_relink_frames > 0 and not _force:
+            # Hold the finished track; flush_deferred_saves() writes it once
+            # the window has passed with no track restarting beside it.
+            self.deferred_saves.setdefault(track_id, self.last_recorded_frame_number)
             return None
 
         LOGGER.info(f'Saving insect track: {insect_species}_{insect_num}')
@@ -1996,6 +2073,7 @@ class Recorder(VideoWriter):
     def save_inprogress_tracks(self, 
                                predicted_position: np.ndarray):
         
+        self.flush_deferred_saves(None, everything=True)
         if predicted_position is None or len(predicted_position) == 0:
             _tracking_insects = [int(record[0]) for record in self.insect_tracks]
         else:
@@ -2007,7 +2085,7 @@ class Recorder(VideoWriter):
             insect_position = self._find_track_position(_insect)
             if insect_position is None:
                 continue
-            self.save_track(insect_position)
+            self.save_track(insect_position, _force=True)
             LOGGER.info(f'Insect track saved: {_insect}')
 
     def write_appearance(self) -> None:
@@ -2024,7 +2102,8 @@ class Recorder(VideoWriter):
         return [track_id for track_id, source in self.track_sources.items()
                 if source == "fgbg"
                 and track_id not in self.dl_confirmed_tracks
-                and track_id not in self.saved_track_ids]
+                and track_id not in self.saved_track_ids
+                and track_id not in self.deferred_saves]
 
     def get_tracking_stats(self) -> tuple[int, int, int, int]:
         # Tracks still being followed, not every track ever created: the

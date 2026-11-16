@@ -83,6 +83,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `bool`; default: `False`)
 - **`insect_tracking.min_track_length`** _(tuning)_ — Throw away any track shorter than this. Raise it to clear out brief flickers of noise; lower it if you need to record very short visits.
   (type: `int`; default: `10`; range: (1, None))
+- **`insect_tracking.online_relink_frames`** _(expert)_ — Hold each finished track for this many frames before saving it. If a new track starts close to where it ended (same species), the two are joined into one path instead of being saved as separate fragments. 0 saves tracks immediately, as before. Costs a short delay before tracks are written; an insect that really left and another that arrived nearby could be wrongly joined, so start small (30 frames).
+  (type: `int`; default: `0`; range: (0, None))
 - **`insect_tracking.max_occlusions`** _(tuning)_ — How long an insect may vanish - behind a leaf, or simply undetected - before Polytrack gives up and ends the track. Higher = follows insects through longer hidden stretches, at the risk of joining two different insects into one track.
   (type: `int`; default: `60`; range: (0, None))
 - **`insect_tracking.max_occlusions_on_flower`** _(expert)_ — The same allowance, but for an insect last seen on a flower, where it is probably feeding and partly hidden. Usually set higher than the general allowance.

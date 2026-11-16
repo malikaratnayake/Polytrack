@@ -191,3 +191,42 @@ def test_verifier_model_adds_probability_and_band_columns(golden_run, tmp_path):
     assert 0.0 <= float(info["verifier_probability"].iloc[0]) <= 1.0
     assert info["verifier_band"].iloc[0] in ("accept", "review", "reject")
     assert str(info["verification"].iloc[0]) == "False"           # the verified flag is untouched
+
+
+def test_online_relink_joins_a_track_that_restarts_after_a_long_gap(golden_run, tmp_path):
+    """Item 19: the insect vanishes for 15 frames (longer than max_occlusions),
+    so it is saved as two fragments; with online_relink_frames it is one."""
+    clip = tmp_path / "gap.mp4"
+    rng = np.random.default_rng(0)
+    bg = cv2.GaussianBlur(rng.normal(120, 6, (270, 480)).clip(0, 255).astype(np.uint8), (0, 0), 2)
+    writer = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 30, (480, 270), True)
+    for i in range(170):
+        frame = bg.copy()
+        if i >= FIRST_MOVING_FRAME and not (80 <= i < 95):          # hidden for 15 frames
+            cv2.circle(frame, _truth(i), 9, 30, -1)
+        writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+    writer.release()
+
+    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text())
+
+    def run(name, relink):
+        conf = yaml.safe_load(yaml.safe_dump(base))
+        conf["directories"] = {"source": str(clip), "output": str(tmp_path / name)}
+        conf["insect_tracking"]["max_occlusions"] = 5
+        conf["insect_tracking"]["online_relink_frames"] = relink
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump(conf))
+        result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(path)],
+                                capture_output=True, text=True, timeout=300)
+        assert result.returncode == 0, result.stderr[-2000:]
+        return tmp_path / name / "Polytrack" / "gap"
+
+    apart = list(run("off", 0).rglob("gap_insect_*.csv"))
+    joined = list(run("on", 40).rglob("gap_insect_*.csv"))
+    assert len(apart) == 2
+    assert len(joined) == 1
+    import pandas as pd
+    df = pd.read_csv(joined[0], skipinitialspace=True)
+    frames = df["nframe"].to_numpy()
+    assert frames.min() <= 32 and frames.max() >= 168             # one path from start to end
+    assert df["x"].isna().sum() >= 10                              # the gap is kept as missing rows

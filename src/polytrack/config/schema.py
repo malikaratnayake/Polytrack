@@ -464,6 +464,15 @@ SCHEMA: tuple[Field, ...] = (
           "Throw away any track shorter than this. Raise it to clear out brief flickers of "
           "noise; lower it if you need to record very short visits.", SEC_INSECT, "Detection & tracking",
           value_range=(1, None), widget="num", widget_opts={"unit": "frames"}),
+    Field(("insect_tracking", "online_relink_frames"), int, 0, "Rejoin window",
+          "Hold each finished track for this many frames before saving it. If a new track "
+          "starts close to where it ended (same species), the two are joined into one path "
+          "instead of being saved as separate fragments. 0 saves tracks immediately, as "
+          "before. Costs a short delay before tracks are written; an insect that really "
+          "left and another that arrived nearby could be wrongly joined, so start small "
+          "(30 frames).",
+          SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "max_occlusions"), int, 60, "Max occlusions",
           "How long an insect may vanish - behind a leaf, or simply undetected - before "
           "Polytrack gives up and ends the track. Higher = follows insects through longer "
