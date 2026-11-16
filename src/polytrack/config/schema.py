@@ -1397,7 +1397,9 @@ COMPOSITE_HELP: dict[tuple, str] = {
         "how big your insects actually look on screen.",
     ("insect_tracking", "detector_properties", "dl_detection", "image_size"):
         "Size each frame is resized to before the AI detector sees it. Should match "
-        "what the model was trained at, or detections will be poor.",
+        "what the model was trained at, or detections will be poor. Give two numbers "
+        "(width, height) to fix both, or write a single number in the config file "
+        "(image_size: 1280) to set only the longer side and keep the picture's shape.",
     ("insect_tracking", "detector_properties", "secondary_verification", "image_size"):
         "Size each cutout is resized to before the second-opinion detector sees "
         "it. Should match what that model was trained at.",

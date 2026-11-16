@@ -208,3 +208,65 @@ def test_decode_rfdetr_detections_empty():
     dets = _FakeDetections(xyxy=[], class_id=None, confidence=None)
     decoded = _decode_rfdetr_detections(dets, classes=None)
     assert decoded.shape == (0, 6)
+
+
+# --- image_size: one number or both (v6.0) ---------------------------------
+
+import pytest
+
+from polytrack.detection_backends import RFDETRBackend, UltralyticsBackend, parse_image_size
+
+
+@pytest.mark.parametrize("value,expected", [
+    (None, None), ([], None), (1280, (1280, None)), ("1280", (1280, None)), ([1280], (1280, None)),
+    ([1280, 736], (1280, 736)), ((640, 640), (640, 640)), ([1280, None], (1280, None)),
+])
+def test_parse_image_size_accepts_one_number_or_both(value, expected):
+    assert parse_image_size(value) == expected
+
+
+@pytest.mark.parametrize("bad", [[8], "wide", [1280, "x"], [16, 16]])
+def test_parse_image_size_rejects_nonsense_loudly(bad):
+    with pytest.raises(ValueError):
+        parse_image_size(bad)
+
+
+class _FakeYolo:
+    def __init__(self):
+        self.kwargs = None
+
+    def predict(self, **kwargs):
+        self.kwargs = kwargs
+        return []
+
+
+def _yolo_backend():
+    backend = UltralyticsBackend.__new__(UltralyticsBackend)
+    backend.model, backend.device, backend.use_fp16 = _FakeYolo(), "cpu", False
+    return backend
+
+
+@pytest.mark.parametrize("image_size,imgsz", [
+    ([1280, 736], (736, 1280)),       # both: width, height -> Ultralytics (height, width)
+    (1280, 1280),                     # one number: long side
+    ([1280], 1280),
+])
+def test_yolo_receives_the_requested_size(image_size, imgsz):
+    backend = _yolo_backend()
+    backend.predict(np.zeros((100, 200, 3), np.uint8), 0.3, image_size=image_size)
+    assert backend.model.kwargs["imgsz"] == imgsz
+
+
+def test_yolo_without_a_size_leaves_the_model_default():
+    backend = _yolo_backend()
+    backend.predict(np.zeros((100, 200, 3), np.uint8), 0.3, image_size=None)
+    assert "imgsz" not in backend.model.kwargs
+
+
+def test_rfdetr_one_number_means_a_square_of_that_side():
+    backend = RFDETRBackend.__new__(RFDETRBackend)
+    backend._resolution_divisor, backend._warned_shapes = 1, set()
+    backend._snap = lambda v: v
+    assert backend._resolve_shape([640]) == (640, 640)
+    assert backend._resolve_shape([1280, 736]) == (736, 1280)
+    assert backend._resolve_shape(None) is None

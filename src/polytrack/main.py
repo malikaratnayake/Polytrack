@@ -640,6 +640,23 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
                         "insect_tracking.detector_properties.secondary_verification", errors,
                     )
 
+    # image_size is one number (long side) or [width, height]; anything else
+    # used to be silently ignored.
+    from polytrack.detection_backends import parse_image_size
+    for label, section in (("dl_detection", getattr(detector_props, "dl_detection", None)),
+                           ("secondary_verification", getattr(detector_props, "secondary_verification", None))):
+        if section is not None and hasattr(section, "image_size"):
+            try:
+                parse_image_size(section.image_size)
+            except ValueError as exc:
+                errors.append(f"insect_tracking.detector_properties.{label}.image_size: {exc}")
+    flower_props = getattr(flower_config, "detector_properties", None)
+    if flower_props is not None and hasattr(flower_props, "image_size"):
+        try:
+            parse_image_size(flower_props.image_size)
+        except ValueError as exc:
+            errors.append(f"flower_tracking.detector_properties.image_size: {exc}")
+
     if "fgbg_detection" in detectors:
         fgbg_props = getattr(detector_props, "fgbg_detection", None) if detector_props is not None else None
         fgbg_model = getattr(fgbg_props, "model", None) if fgbg_props is not None else None

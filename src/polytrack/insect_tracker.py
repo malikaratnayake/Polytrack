@@ -103,9 +103,19 @@ class DL_Detector():
                 role="secondary verification detector",
             )
         self.black_pixel_threshold = black_pixel_threshold
-        self.dl_image_size = dl_image_size
+        self.dl_image_size = self._image_size_list(dl_image_size)
 
         return None
+
+    @staticmethod
+    def _image_size_list(value):
+        """Config image_size as the list the backends and the native-crop
+        check expect: [n] for one number, [w, h] for two, None if unset."""
+        from polytrack.detection_backends import parse_image_size
+        size = parse_image_size(value)
+        if size is None:
+            return None
+        return [size[0]] if size[1] is None else [size[0], size[1]]
 
     def _normalize_conf_list(self, values, target_len: int, fallback: list) -> list[float]:
         if values is None:

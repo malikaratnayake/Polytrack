@@ -250,6 +250,33 @@ def resolve_backend(architecture: str | None, model_path: str | None) -> str:
     )
 
 
+def parse_image_size(image_size) -> tuple[int, int | None] | None:
+    """Detector input size from config: (long_side, None) for one number, or
+    (width, height) for two; None when unset.
+
+    One number - written `image_size: 1280` or `[1280]` - means "resize so the
+    longer side is this and keep the picture's shape". Two numbers - `[1280,
+    736]` - fix the width and height. Before v6.0 a single number was
+    silently ignored and the model fell back to its own default size, which
+    on a model trained at 1280 means every frame was detected at 640.
+    """
+    if image_size is None or isinstance(image_size, bool):
+        return None
+    if isinstance(image_size, (int, float, str)):
+        values = [image_size]
+    else:
+        values = [v for v in image_size if v is not None]
+    try:
+        numbers = [int(float(v)) for v in values]
+    except (TypeError, ValueError):
+        raise ValueError(f"image_size must be one number or [width, height], got {image_size!r}")
+    if not numbers:
+        return None
+    if any(n < 32 for n in numbers[:2]):
+        raise ValueError(f"image_size values must be at least 32 pixels, got {image_size!r}")
+    return (numbers[0], None) if len(numbers) == 1 else (numbers[0], numbers[1])
+
+
 class DetectionBackend:
     """
     Common interface implemented by every backend.
@@ -307,9 +334,12 @@ class UltralyticsBackend(DetectionBackend):
             kwargs["classes"] = classes
         if iou_threshold is not None:
             kwargs["iou"] = iou_threshold
-        if image_size is not None and len(image_size) >= 2:
-            # Config stores [width, height]; Ultralytics expects (height, width).
-            kwargs["imgsz"] = (image_size[1], image_size[0])
+        size = parse_image_size(image_size)
+        if size is not None:
+            # Two numbers: config stores [width, height]; Ultralytics expects
+            # (height, width). One number: Ultralytics takes it as the long
+            # side and keeps the picture's shape.
+            kwargs["imgsz"] = size[0] if size[1] is None else (size[1], size[0])
         if augment:
             kwargs["augment"] = True
 
@@ -424,9 +454,13 @@ class RFDETRBackend(DetectionBackend):
         width)`` tuple RF-DETR's predict() expects, or None to use the
         checkpoint's own native resolution.
         """
-        if image_size is None or len(image_size) < 2:
+        size = parse_image_size(image_size)
+        if size is None:
             return None
-        width, height = int(image_size[0]), int(image_size[1])
+        # RF-DETR wants a fixed shape. One number gives a square of that
+        # side: the long side is what was asked for, and letterboxing is
+        # not something this backend does for you.
+        width, height = size[0], (size[1] if size[1] is not None else size[0])
         shape = (self._snap(height), self._snap(width))
         if shape != (height, width) and (width, height) not in self._warned_shapes:
             self._warned_shapes.add((width, height))
