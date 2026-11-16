@@ -164,6 +164,11 @@ class TracknRecord():
                 "dl_enabled": bool(getattr(self.TrackInsects, "dl_detector", False)),
                 "duration_seconds": round(duration_seconds, 2),
             })
+            log = getattr(self.TrackInsects, "scene_log", None)
+            if log is not None:
+                from polytrack.scene_log import health_flags as camera_flags
+                log.write_csv(Path(self.RecordTracks.output_directory) / "scene_index.csv")
+                stats["camera_flags"] = camera_flags(log.rows)
             write_run_summary(video_source=self.video_source,
                               output_directory=self.RecordTracks.output_directory,
                               stats=stats,

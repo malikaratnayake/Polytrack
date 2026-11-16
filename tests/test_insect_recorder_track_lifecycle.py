@@ -534,3 +534,16 @@ def test_dl_attempt_and_hit_counters(tmp_path):
     recorder.record_track(None, 2, 2, empty, empty, [], [], [], empty, dl_ran=False)
     assert recorder.dl_attempts == {7: 1, 8: 1}
     assert recorder.dl_hits == {7: 1}
+
+
+def test_species_is_decided_by_weighted_vote_not_the_first_hit(tmp_path):
+    """Feature N9."""
+    recorder = _make_recorder(tmp_path)
+    recorder.tracking_insects = ["bee", "fly"]
+    recorder.insect_tracks = [[5, 0, "bee", []]]
+    recorder.track_species[5] = 0
+    recorder._vote_species(5, 0, 1, 0.5)      # one early "fly"
+    assert recorder.insect_tracks[0][2] == "fly"
+    for _ in range(3):
+        recorder._vote_species(5, 0, 0, 0.8)  # then three confident "bee"
+    assert recorder.insect_tracks[0][2] == "bee" and recorder.track_species[5] == 0

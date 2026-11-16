@@ -27,6 +27,7 @@ import numpy as np
 import logging
 from polytrack.detection_cache import DetectionCache
 from polytrack import roi_detection
+from polytrack.scene_log import SceneLog
 from polytrack.scene_compensation import IlluminationNormaliser, StabiliseGlobalMotion
 from polytrack.detection_backends import load_detector
 from polytrack.tracking_methods import TrackingMethods
@@ -868,6 +869,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.native_crops = bool(getattr(_dl, "native_crops", False))
         self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
         self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
+        self.scene_log = SceneLog()
         self.det_cache = DetectionCache.from_env(getattr(directory_config, "source", None))
         self.run_stats = {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0}
         self.model_paths = [m for m in (
@@ -1228,6 +1230,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         for stale_id in [tid for tid in self.consecutive_missing if tid not in current_prediction_ids]:
             del self.consecutive_missing[stale_id]
 
+        self._observe_scene(frame, nframe, fg_detections, wind_mode)
+
         return (
             fgbg_associated_detections,
             dl_associated_detections,
@@ -1237,6 +1241,17 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             low_conf_associated_detections,
             self.activity_scale,
         )
+
+    def _observe_scene(self, frame, nframe, fg_detections, wind_mode) -> None:
+        log = getattr(self, "scene_log", None)
+        if log is None:
+            return
+        stab = getattr(self, "stabiliser", None)
+        illum = getattr(self, "illumination", None)
+        shift = float(np.hypot(*stab.last_shift)) if stab is not None else 0.0
+        log.observe(nframe, frame, len(fg_detections), float(self.activity_scale), bool(wind_mode),
+                    illum.last_gain if illum is not None else 1.0, shift,
+                    bool(getattr(self, "dl_ran_this_frame", False)))
 
     def _note_dl_areas(self, dl_detections) -> None:
         """Remember the areas of recent DL detections: what a real insect

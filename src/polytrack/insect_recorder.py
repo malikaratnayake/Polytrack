@@ -583,6 +583,7 @@ class Recorder(VideoWriter):
         # the id's first digit, which breaks for 10+ classes and for tracks
         # whose species changed on DL confirmation (report B2).
         self.track_species: dict[int, int] = {}
+        self.species_votes: dict[int, dict[int, float]] = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
         self.saved_verified_track_ids = set()
@@ -937,6 +938,8 @@ class Recorder(VideoWriter):
                 self.rebuild_trajectory = True
                 LOGGER.info(f'{_insect_num} track verified')
 
+            self._vote_species(_insect_num, insect_position, _species, float(detection[5]))
+
             if self.compressed_video:
                 if self.continious_edge_analysis and self.check_compressed_video_jump(mapped_frame_num, _insect_num):
                     continue
@@ -959,6 +962,19 @@ class Recorder(VideoWriter):
             self.missing_counts[_insect_num] = 0
 
         return None
+
+    def _vote_species(self, insect_num: int, insect_position: int, species: int, confidence: float) -> None:
+        """Track-level species by confidence-weighted vote over every DL hit
+        (feature N9). One early misclassification no longer fixes a track's
+        species for life: the class with the most accumulated confidence
+        wins, and the tracker's species map follows it. The id encoded in
+        the filename keeps the species it was born with."""
+        votes = self.species_votes.setdefault(insect_num, {})
+        votes[species] = votes.get(species, 0.0) + max(0.0, confidence)
+        winner = max(votes, key=votes.get)
+        if self.track_species.get(insect_num) != winner and 0 <= winner < len(self.tracking_insects):
+            self.track_species[insect_num] = winner
+            self.insect_tracks[insect_position][2] = self.tracking_insects[winner]
 
     def record_low_confidence_detections(self, 
                                          low_conf_associated_detections: np.ndarray) -> None:
