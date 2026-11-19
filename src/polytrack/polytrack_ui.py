@@ -1036,6 +1036,15 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["insect_tracking", "reference_fps"], "num", optional=True)
         self._add(v, "Follow through missed detections",
                   ToggleSwitch(), ["insect_tracking", "patch_flow"], "bool")
+        self._add(v, "Use weak detections to fill gaps",
+                  ToggleSwitch(), ["insect_tracking", "lowconf_fill"], "bool")
+        self._add(v, "Weak-detection distance",
+                  Stepper(0.6, 0.1, 3.0, 0.1, is_float=True, decimals=2),
+                  ["insect_tracking", "lowconf_fill_gate_scale"], "num")
+        self._add(v, "Weak-detection limit",
+                  Stepper(15, 1, 1000, 1, unit="frames"), ["insect_tracking", "lowconf_fill_max_frames"], "num")
+        self._add(v, "Trim empty rows at a track's end",
+                  ToggleSwitch(), ["insect_tracking", "trim_trailing_missing"], "bool")
         self._add(v, "Follow limit",
                   Stepper(5, 1, 100, 1, unit="frames"), ["insect_tracking", "patch_flow_max_frames"], "num")
         self._add(v, "Record track appearance",

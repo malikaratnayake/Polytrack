@@ -960,6 +960,13 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
         self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
         self.scene_log = SceneLog()
+        # v6.1 item 4: while a track is missed by both detectors, accept a
+        # low-confidence detector box (between detection_confidence_floor
+        # and detection_confidence) right beside where it should be as that
+        # frame's position, written as "dl_low".
+        self.lowconf_fill = bool(getattr(config, "lowconf_fill", False))
+        self.lowconf_fill_gate_scale = float(getattr(config, "lowconf_fill_gate_scale", 0.6))
+        self.lowconf_fill_max_frames = int(getattr(config, "lowconf_fill_max_frames", 15))
         self.patch_flow = bool(getattr(config, "patch_flow", False))
         self.patch_flow_max_frames = int(getattr(config, "patch_flow_max_frames", 5))
         self.det_cache = DetectionCache.from_env(getattr(directory_config, "source", None))
@@ -1123,6 +1130,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 
         
         self.predictions = predictions
+        self._frame_low_conf = np.zeros((0, 7))
         self._frame_hw = frame.shape[:2]
         self._bump_stat("frames_processed")
         self.dl_ran_this_frame = False
@@ -1209,6 +1217,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 dl_detections = self._dl_cached(frame, fg_detections, nframe)
                 self._note_dl_areas(dl_detections)
                 low_conf_detections = getattr(self, "last_low_confidence_detections", np.zeros((0, 7)))
+                self._frame_low_conf = low_conf_detections
 
                 # if len(fgbg_associated_detections) > 0: 
                 #     fgbg_associated_positions = fgbg_associated_detections[:, 1:4]
@@ -1331,6 +1340,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             del self.consecutive_missing[stale_id]
 
         self._observe_scene(frame, nframe, fg_detections, wind_mode)
+        missing_insects_out, fgbg_associated_detections = self._apply_lowconf_fill(
+            missing_insects_out, fgbg_associated_detections, dl_associated_detections)
         missing_insects_out, fgbg_associated_detections = self._apply_patch_flow(
             frame, missing_insects_out, fgbg_associated_detections, dl_associated_detections)
 
@@ -1343,6 +1354,57 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             low_conf_associated_detections,
             self.activity_scale,
         )
+
+    def _apply_lowconf_fill(self, missing_ids, fgbg_associated, dl_associated):
+        """Item 4: for a track both detectors missed, take the nearest
+        low-confidence detector box within a tight gate as its position this
+        frame. Such boxes never become tracks or count as confirmed hits;
+        the recorder writes them as "dl_low" (listed in self.lowconf_ids).
+        Skipped for boxes that sit on an insect already associated this
+        frame, and at most lowconf_fill_max_frames in a row per track."""
+        self.lowconf_ids = set()
+        runs = self.__dict__.setdefault("_lowconf_runs", {})
+        for rows in (fgbg_associated, dl_associated):
+            for det in (rows if rows is not None else []):
+                runs[int(det[0])] = 0
+        low = self._frame_low_conf
+        if not self.lowconf_fill or len(low) == 0 or len(missing_ids) == 0 or len(self.predictions) == 0:
+            return missing_ids, fgbg_associated
+
+        taken = [np.asarray(r, dtype=float) for rows in (fgbg_associated, dl_associated)
+                 for r in (rows if rows is not None else [])]
+        keep = []
+        for box in low:
+            radius = 0.75 * np.sqrt(max(float(box[2]), 1.0))
+            if any(np.hypot(box[0] - t[1], box[1] - t[2]) <= max(radius, 0.75 * np.sqrt(max(t[3], 1.0))) for t in taken):
+                continue
+            keep.append(box)
+        eligible = {int(m) for m in missing_ids if runs.get(int(m), 0) < self.lowconf_fill_max_frames}
+        self._bump_stat("lowconf_fill_capped", len(missing_ids) - len(eligible))
+        preds = np.array([p for p in self.predictions if int(p[0]) in eligible])
+        if not keep or preds.size == 0:
+            return missing_ids, fgbg_associated
+        keep = np.array(keep, dtype=float)
+        gates = self._build_gate_vector(preds, self.max_interframe_travel[0] * self.lowconf_fill_gate_scale)
+        self._bump_stat("lowconf_fill_attempts", len(preds))
+        pairs = self.hungarian_assignment(detections=keep, predictions=preds, cost_threshold=gates)
+        if not pairs:
+            return missing_ids, fgbg_associated
+        new_rows, filled = [], set()
+        for det_idx, pred_idx in pairs:
+            x, y, area, species, conf = self.decode_detections(keep, det_idx)
+            row = np.zeros(self.associated_columns)
+            row[:6] = [int(preds[pred_idx, 0]), x, y, area, species, conf]
+            bw, bh = self.decode_bbox_dims(keep, det_idx)
+            if bw is not None and bh is not None:
+                row[6:8] = [bw, bh]
+            new_rows.append(row)
+            filled.add(int(preds[pred_idx, 0]))
+            runs[int(preds[pred_idx, 0])] = runs.get(int(preds[pred_idx, 0]), 0) + 1
+        self.lowconf_ids = filled
+        self._bump_stat("lowconf_fills", len(filled))
+        fgbg_associated = np.vstack([fgbg_associated, new_rows]) if len(fgbg_associated) else np.array(new_rows)
+        return [m for m in missing_ids if int(m) not in filled], fgbg_associated
 
     def _apply_patch_flow(self, frame, missing_ids, fgbg_associated, dl_associated):
         """Feature N5: for tracks both detectors missed this frame, follow the

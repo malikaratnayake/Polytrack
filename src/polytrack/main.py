@@ -163,6 +163,9 @@ class TracknRecord():
                 stats["tracking_settings"] = self.RecordTracks.settings_snapshot()
                 stats["tracking_settings"].update({
                     "wind_local": bool(getattr(self.TrackInsects, "wind_local", False)),
+                    "lowconf_fill": bool(getattr(self.TrackInsects, "lowconf_fill", False)),
+                    "lowconf_fill_gate_scale": getattr(self.TrackInsects, "lowconf_fill_gate_scale", None),
+                    "lowconf_fill_max_frames": getattr(self.TrackInsects, "lowconf_fill_max_frames", None),
                     "wind_local_cell_blobs": getattr(self.TrackInsects, "wind_local_cell_blobs", None),
                 })
             stats.update({
@@ -227,6 +230,7 @@ class TracknRecord():
                         self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
                         fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
                         self.RecordTracks.flow_track_ids = getattr(self.TrackInsects, "flow_ids", set())
+                        self.RecordTracks.lowconf_track_ids = getattr(self.TrackInsects, "lowconf_ids", set())
                         self.RecordTracks.activity_lookup = (self.TrackInsects.activity_scale_at
                                                              if getattr(self.TrackInsects, "local_activity", False) else None)
                         for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale, dl_ran=getattr(self.TrackInsects, "dl_ran_this_frame", False))

@@ -75,6 +75,14 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `None`; range: (16, None))
 - **`insect_tracking.reference_fps`** _(tuning, optional)_ — The frame rate your frame-count settings (occlusion budgets, expiry times) and per-frame speeds were tuned at. Leave unset to use them as written. Set it and they are converted to each video's own frame rate.
   (type: `float`; default: `None`; range: (0.1, None))
+- **`insect_tracking.lowconf_fill`** _(expert)_ — When neither detector confidently sees a tracked insect for a frame, accept a weak AI-detector box (between the confidence floor and the detection confidence) right beside where the insect should be as its position that frame. Rows made this way are recorded as 'dl_low'; they never start tracks and never count as confirmed detections.
+  (type: `bool`; default: `False`)
+- **`insect_tracking.lowconf_fill_gate_scale`** _(expert)_ — How close a weak box must be to the expected position, as a fraction of the normal detector search distance (which still widens with the insect's speed). Lower = safer, fills fewer gaps.
+  (type: `float`; default: `0.6`; range: (0.1, 3.0))
+- **`insect_tracking.lowconf_fill_max_frames`** _(expert)_ — The most consecutive frames a track may be carried by weak detections alone, so a string of false boxes cannot keep a lost track alive.
+  (type: `int`; default: `15`; range: (1, None))
+- **`insect_tracking.trim_trailing_missing`** _(expert)_ — Drops the empty rows a saved track carries after its last detection (the occlusion allowance, about a third of all rows in a typical run). Track length, distance and verification are unchanged.
+  (type: `bool`; default: `False`)
 - **`insect_tracking.patch_flow`** _(expert)_ — When neither detector sees a tracked insect for a frame, follow the pixels inside its last box to the next frame and keep the track alive from them. Rows made this way are recorded as 'flow' and never count towards verifying a track.
   (type: `bool`; default: `False`)
 - **`insect_tracking.patch_flow_max_frames`** _(expert)_ — The most consecutive frames a track may be kept alive by following pixels alone.

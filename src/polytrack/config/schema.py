@@ -446,6 +446,27 @@ SCHEMA: tuple[Field, ...] = (
           "and they are converted to each video's own frame rate.",
           SEC_INSECT, "Detection & tracking", optional=True, value_range=(0.1, None),
           widget="num", widget_opts={"unit": "fps"}, tier="tuning"),
+    Field(("insect_tracking", "lowconf_fill"), bool, False, "Use weak detections to fill gaps",
+          "When neither detector confidently sees a tracked insect for a frame, accept a weak "
+          "AI-detector box (between the confidence floor and the detection confidence) right "
+          "beside where the insect should be as its position that frame. Rows made this way are "
+          "recorded as 'dl_low'; they never start tracks and never count as confirmed detections.",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
+    Field(("insect_tracking", "lowconf_fill_gate_scale"), float, 0.6, "Weak-detection distance",
+          "How close a weak box must be to the expected position, as a fraction of the normal "
+          "detector search distance (which still widens with the insect's speed). Lower = safer, "
+          "fills fewer gaps.",
+          SEC_INSECT, "Detection & tracking", value_range=(0.1, 3.0), widget="num", tier="expert"),
+    Field(("insect_tracking", "lowconf_fill_max_frames"), int, 15, "Weak-detection limit",
+          "The most consecutive frames a track may be carried by weak detections alone, so a "
+          "string of false boxes cannot keep a lost track alive.",
+          SEC_INSECT, "Detection & tracking", value_range=(1, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
+    Field(("insect_tracking", "trim_trailing_missing"), bool, False, "Trim empty rows at a track's end",
+          "Drops the empty rows a saved track carries after its last detection (the occlusion "
+          "allowance, about a third of all rows in a typical run). Track length, distance and "
+          "verification are unchanged.",
+          SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
     Field(("insect_tracking", "patch_flow"), bool, False, "Follow through missed detections",
           "When neither detector sees a tracked insect for a frame, follow the pixels inside "
           "its last box to the next frame and keep the track alive from them. Rows made this "

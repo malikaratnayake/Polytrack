@@ -24,6 +24,7 @@ RATES = (
     ("detector candidates lost to the activity bar (share of expired)", "cand_lost_to_activity_bar_dl", "cand_expired_dl"),
     ("candidates suppressed by the v6.1 radius (share of suppressed, motion)", "cand_suppressed_fgbg_by_v61_rule", "cand_suppressed_fgbg"),
     ("tracks born after extra hits (share, motion)", "tracks_born_fgbg_after_extra_hits", "tracks_born_fgbg"),
+    ("weak-box fills per track-frame attempt", "lowconf_fills", "lowconf_fill_attempts"),
     ("wind fallback rescue rate", "wind_fallback_rescues", "wind_fallback_attempts"),
     ("blobs released by calm-cell wind rule (share of wind blobs)", "wind_local_blobs_released", ("wind_local_blobs_released", "wind_local_blobs_held")),
 )

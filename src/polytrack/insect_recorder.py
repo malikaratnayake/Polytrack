@@ -639,6 +639,9 @@ class Recorder(VideoWriter):
         # v6.1 item 3: with False, a confident detector box starts a track on
         # its own sighting count regardless of how busy the scene is; only
         # motion-only candidates face the activity-raised bar.
+        # v6.1 item 4: drop the empty rows a track carries after its last
+        # detection (the occlusion allowance) when it is saved.
+        self.trim_trailing_missing = bool(getattr(insect_config, "trim_trailing_missing", False))
         self.new_track_activity_applies_to_dl = bool(getattr(insect_config, "new_track_activity_applies_to_dl", True))
         # Optional (x, y) -> activity scale for the cell around a candidate
         # (set by main when fgbg_detection.local_activity is on); None = use
@@ -916,7 +919,10 @@ class Recorder(VideoWriter):
             recorded_info.append([_insect_num, _x, _y,])
             yolo_x, yolo_y, yolo_w, yolo_h = self._yolo_bbox_from_detection(_x, _y, box_w, box_h)
             method = "flow" if _insect_num in getattr(self, "flow_track_ids", ()) else "fgbg"
-            insect_record = [mapped_frame_num, _x, _y, _flower, _area, method, None]
+            confidence = None
+            if _insect_num in getattr(self, "lowconf_track_ids", ()):
+                method, confidence = "dl_low", float(detection[5])
+            insect_record = [mapped_frame_num, _x, _y, _flower, _area, method, confidence]
             if self.record_yolo_bbox:
                 insect_record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
             self.insect_tracks[insect_position][3].append(insect_record)
@@ -1024,6 +1030,8 @@ class Recorder(VideoWriter):
             _insect_num = int(detection[0])
             if _insect_num in self.dl_confirmed_tracks:
                 continue
+            if _insect_num in getattr(self, "lowconf_track_ids", ()):
+                continue   # already written as a "dl_low" row this frame; do not count it twice
             conf = float(detection[5]) if len(detection) > 5 and detection[5] is not None else None
             if conf is None:
                 continue
@@ -1502,6 +1510,7 @@ class Recorder(VideoWriter):
         return {
             "new_track_suppress_scale": self.new_track_suppress_scale,
             "new_track_activity_applies_to_dl": self.new_track_activity_applies_to_dl,
+            "trim_trailing_missing": self.trim_trailing_missing,
             "local_activity": self.activity_lookup is not None,
             "new_track_min_hits_dl": self.new_track_min_hits_dl,
             "new_track_min_hits_fgbg": self.new_track_min_hits_fgbg,
@@ -1715,6 +1724,10 @@ class Recorder(VideoWriter):
         LOGGER.info(f'Saving insect track: {insect_species}_{insect_num}')
 
         detected_positions = len([record[1] for record in insect_track if record[1] is not None])
+        if self.trim_trailing_missing and detected_positions:
+            last_valid = max(i for i, record in enumerate(insect_track) if record[1] is not None)
+            self.track_stats["trailing_rows_trimmed"] += len(insect_track) - 1 - last_valid
+            insect_track = insect_track[:last_valid + 1]
         if detected_positions >= self.min_track_length:
             filename = str(insect_species)+'_'+str(insect_num)
 
@@ -1802,6 +1815,7 @@ class Recorder(VideoWriter):
             # associated with this track", on every path.
             conf_values = self._dl_confidence_values(insect_track)
             conf_values += self.low_confidence_hits.pop(track_id, None) or []
+            conf_values += [float(r[6]) for r in insect_track if len(r) > 6 and r[5] == "dl_low" and r[6] is not None]
             if conf_values:
                 max_conf = max(conf_values)
                 confidence_mean = statistics.fmean(conf_values)
@@ -1999,7 +2013,7 @@ class Recorder(VideoWriter):
         secondary_verification or TRAIT are enabled.
         """
         detected = [r for r in insect_track if len(r) > 5 and r[1] is not None and r[5] is not None]
-        dl_hits = sum(1 for r in detected if r[5] == "dl")
+        dl_hits = sum(1 for r in detected if r[5] in ("dl", "dl_low"))
         low_conf_count = len(self.low_confidence_hits.get(track_id, [])) if track_id is not None else 0
         total = len(detected) + low_conf_count
         if total == 0:

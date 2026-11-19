@@ -126,6 +126,10 @@ insect_tracking:
   # reference_width: 1920                # Optional: the video width (px) that the pixel/area settings below were tuned at.
                                         # Set it and every pixel distance, blob area and kernel is rescaled to each video's width.
   # reference_fps: 30                     # Optional: the frame rate the frame-count settings were tuned at; same idea for frame counts.
+  lowconf_fill: False                  # Fill a missed frame with a weak detector box right beside the expected position (recorded as dl_low).
+  lowconf_fill_gate_scale: 0.6         # How close, as a fraction of the normal detector gate.
+  lowconf_fill_max_frames: 15          # At most this many consecutive frames carried by weak boxes alone.
+  trim_trailing_missing: False         # Drop the empty rows after a track's last detection when saving.
   patch_flow: False                    # Keep a track alive through missed detections by following its pixels.
   patch_flow_max_frames: 5             # At most this many consecutive frames kept alive that way.
   track_appearance: False              # Save a colour signature per track (appearance.npz) for the stitcher.
