@@ -1,0 +1,107 @@
+"""
+summary_compare.py
+==================
+Compare whole runs (a folder of per-video outputs each) through the
+run_summary.json every video writes: summed counters, derived rates and the
+tracking settings each run used. Answers "did this setting change how tracks
+are born, lost or suppressed" without any labels; accuracy still needs
+tools/transfer-style label matching or tools/evaluate_annotations.py.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+# (label, numerator key, denominator key) - rates are sums over all videos.
+RATES = (
+    ("wind mode share of frames", "wind_mode_frames", "frames_processed"),
+    ("detector calls per frame", "dl_calls", "frames_processed"),
+    ("wind episodes per 10k frames", "wind_episodes", "frames_processed", 10000),
+    ("tracks saved per 10k frames", "tracks_saved", "frames_processed", 10000),
+    ("verified share of saved tracks", "tracks_saved_verified", "tracks_saved"),
+    ("motion candidates lost to the activity bar (share of expired)", "cand_lost_to_activity_bar_fgbg", "cand_expired_fgbg"),
+    ("detector candidates lost to the activity bar (share of expired)", "cand_lost_to_activity_bar_dl", "cand_expired_dl"),
+    ("candidates suppressed by the v6.1 radius (share of suppressed, motion)", "cand_suppressed_fgbg_by_v61_rule", "cand_suppressed_fgbg"),
+    ("tracks born after extra hits (share, motion)", "tracks_born_fgbg_after_extra_hits", "tracks_born_fgbg"),
+    ("wind fallback rescue rate", "wind_fallback_rescues", "wind_fallback_attempts"),
+    ("blobs released by calm-cell wind rule (share of wind blobs)", "wind_local_blobs_released", ("wind_local_blobs_released", "wind_local_blobs_held")),
+)
+
+
+def load_summaries(root: str | Path) -> list[dict]:
+    return [json.loads(p.read_text()) for p in sorted(Path(root).glob("*/run_summary.json"))]
+
+
+def aggregate(summaries: list[dict]) -> dict:
+    """Sum every numeric counter across videos; keep the settings of the
+    first video that has them and a count of videos whose settings differ."""
+    totals: dict[str, float] = {}
+    settings = None
+    mixed = 0
+    flags = 0
+    for s in summaries:
+        stats = s.get("stats", {})
+        for key, value in stats.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            totals[key] = totals.get(key, 0) + value
+        mine = stats.get("tracking_settings")
+        if mine is not None:
+            if settings is None:
+                settings = mine
+            elif mine != settings:
+                mixed += 1
+        flags += len(s.get("flags", []))
+    return {"videos": len(summaries), "totals": totals, "settings": settings or {},
+            "videos_with_other_settings": mixed, "flag_count": flags}
+
+
+def _rate(totals: dict, spec: tuple):
+    num_key, den_key = spec[1], spec[2]
+    scale = spec[3] if len(spec) > 3 else 1
+    num = totals.get(num_key)
+    den = sum(totals.get(k, 0) for k in den_key) if isinstance(den_key, tuple) else totals.get(den_key)
+    if num is None or not den:
+        return None
+    return scale * num / den
+
+
+def format_report(aggs: list[dict], names: list[str]) -> str:
+    width = max(14, *(len(n) for n in names)) + 2
+    out = []
+
+    def row(label, values):
+        out.append(f"{label:<68}" + "".join(f"{v:>{width}}" for v in values))
+
+    row("", names)
+    row("videos", [a["videos"] for a in aggs])
+    row("health flags raised (all videos)", [a["flag_count"] for a in aggs])
+    out.append("\n-- counters (summed over videos)")
+    keys = sorted({k for a in aggs for k in a["totals"]})
+    for key in keys:
+        vals = [a["totals"].get(key) for a in aggs]
+        row(key, ["-" if v is None else (f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}") for v in vals])
+    out.append("\n-- rates")
+    for spec in RATES:
+        vals = [_rate(a["totals"], spec) for a in aggs]
+        if all(v is None for v in vals):
+            continue
+        row(spec[0], ["-" if v is None else f"{v:.3f}" for v in vals])
+    out.append("\n-- tracking settings (first video of each run)")
+    setting_keys = sorted({k for a in aggs for k in a["settings"]})
+    for key in setting_keys:
+        vals = [a["settings"].get(key, "-") for a in aggs]
+        marker = "" if len({str(v) for v in vals}) == 1 else "   <- differs"
+        row(key, [str(v) for v in vals])
+        if marker:
+            out[-1] += marker
+    for n, a in zip(names, aggs):
+        if a["videos_with_other_settings"]:
+            out.append(f"WARNING: {a['videos_with_other_settings']} video(s) in '{n}' used different tracking settings than its first video")
+    return "\n".join(out)
+
+
+def compare_roots(roots: list[str], names: list[str] | None = None) -> str:
+    names = names or [Path(r).name for r in roots]
+    return format_report([aggregate(load_summaries(r)) for r in roots], names)

@@ -85,6 +85,18 @@ def test_run_summary_is_written_and_healthy(golden_run):
     assert summary["flags"] == []
 
 
+def test_run_summary_records_tracking_settings_and_how_tracks_were_born(golden_run):
+    """v6.1: a run must say which tracking options it used and how its tracks
+    started, so runs with different settings can be compared afterwards."""
+    summary = json.loads((golden_run / "run_summary.json").read_text())
+    settings = summary["stats"]["tracking_settings"]
+    assert {"new_track_suppress_scale", "new_track_activity_applies_to_dl", "wind_local"} <= set(settings)
+    assert summary["stats"]["cand_started_fgbg"] >= 1
+    assert summary["stats"]["tracks_born_fgbg"] >= 1
+    births = list(golden_run.glob("*_track_birth.csv"))
+    assert len(births) == 1 and len(births[0].read_text().splitlines()) >= 2
+
+
 def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
     """Report item 9: a run replayed from recorded detections must write the
     same track as the live run, with no detection work."""

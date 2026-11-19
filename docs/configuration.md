@@ -144,6 +144,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `2`; range: (1, None))
 - **`insect_tracking.new_track_activity_hit_growth`** _(expert)_ — Demands extra sightings when the scene is busier than usual, so a gust of wind has to work harder to start a track. Higher = stricter in wind, more likely to miss brief real visits.
   (type: `float`; default: `3.0`; range: (0.0, None))
+- **`insect_tracking.new_track_activity_applies_to_dl`** _(expert)_ — When on, a busy scene raises the sightings needed to start a track even for a confident AI-detector box. Off lets a detector box start a track on its normal sightings count, so only motion-only candidates face the busy-scene bar.
+  (type: `bool`; default: `True`)
 - **`insect_tracking.new_track_reversal_max`** _(expert)_ — Refuses to start a track from motion that keeps doubling back on itself, as a swaying leaf does and a travelling insect does not. This is the largest share of its steps that may reverse direction; 0.5 is a reasonable start for windy sites. 0 switches the check off. Only judged once the candidate has been seen at least four times.
   (type: `float`; default: `0.0`; range: (0.0, 1.0))
 - **`insect_tracking.new_track_suppress_scale`** _(expert)_ — Stops a second track starting beside an insect that is already tracked, even one that missed this frame. The distance is the New-track distance plus this many body lengths of the tracked insect, so it follows insect size. 0 keeps the fixed distance only. Try 1.0-1.5 if one insect is being split into several tracks; too high may stop two insects feeding side by side from being tracked separately.
@@ -325,6 +327,12 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `300`; range: (0, None))
 - **`insect_tracking.detector_properties.fgbg_detection.wind_size_check`** _(expert)_ — In wind mode, do not let a patch of movement start a new track if its size is far from that of insects the AI detector has confirmed here (under a quarter or over four times the typical size). Takes effect once 30 insects have been confirmed.
   (type: `bool`; default: `True`)
+- **`insect_tracking.detector_properties.fgbg_detection.wind_local`** _(expert)_ — In wind mode, movement in parts of the picture away from the windy patches can still start a new track (it still faces the size check and the sightings requirement). Off keeps the whole picture AI-detector-only while wind mode is on.
+  (type: `bool`; default: `False`)
+- **`insect_tracking.detector_properties.fgbg_detection.wind_local_cell_blobs`** _(expert)_ — With 'Wind: calm areas keep tracking' on, a grid cell holding this many movement blobs (or sitting beside one that does) counts as a windy patch.
+  (type: `int`; default: `3`; range: (1, None))
+- **`insect_tracking.detector_properties.fgbg_detection.local_activity`** _(expert)_ — Judges how busy the scene is separately for each part of the picture, so a gust in one corner raises the sightings needed to start a track there and nowhere else. Off uses one figure for the whole frame.
+  (type: `bool`; default: `False`)
 
 ### Motion detection
 

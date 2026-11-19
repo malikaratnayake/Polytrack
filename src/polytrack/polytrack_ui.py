@@ -1145,6 +1145,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Direction-reversal limit",
                   Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
                   ["insect_tracking", "new_track_reversal_max"], "num")
+        self._add(v, "Busy scene delays AI detections",
+                  ToggleSwitch(), ["insect_tracking", "new_track_activity_applies_to_dl"], "bool")
         self._add(v, "Duplicate-track radius",
                   Stepper(0.0, 0.0, 5.0, 0.25, is_float=True, decimals=2),
                   ["insect_tracking", "new_track_suppress_scale"], "num")
@@ -1415,6 +1417,12 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(300, 0, 100000, 50, unit="frames"), fgp + ["wind_baseline_frames"], "num")
         self._add(v, "Wind size check",
                   ToggleSwitch(), fgp + ["wind_size_check"], "bool")
+        self._add(v, "Wind: calm areas keep tracking",
+                  ToggleSwitch(), fgp + ["wind_local"], "bool")
+        self._add(v, "Wind: blobs that make an area windy",
+                  Stepper(3, 1, 100, 1, unit="blobs"), fgp + ["wind_local_cell_blobs"], "num")
+        self._add(v, "Measure activity per area",
+                  ToggleSwitch(), fgp + ["local_activity"], "bool")
         self._add(v, "Wind hold",
                   Stepper(10, 0, 1000, 1, unit="frames"), fgp + ["wind_hold_frames"], "num")
         self._add(v, "Excess blob margin",

@@ -620,6 +620,11 @@ SCHEMA: tuple[Field, ...] = (
           "has to work harder to start a track. Higher = stricter in wind, more likely to "
           "miss brief real visits.",
           SEC_INSECT, "Starting a new track", value_range=(0.0, None), widget="num", tier="expert"),
+    Field(("insect_tracking", "new_track_activity_applies_to_dl"), bool, True, "Busy scene delays AI detections",
+          "When on, a busy scene raises the sightings needed to start a track even for a confident "
+          "AI-detector box. Off lets a detector box start a track on its normal sightings count, so "
+          "only motion-only candidates face the busy-scene bar.",
+          SEC_INSECT, "Starting a new track", widget="bool", tier="expert"),
     Field(("insect_tracking", "new_track_reversal_max"), float, 0.0, "Direction-reversal limit",
           "Refuses to start a track from motion that keeps doubling back on itself, as a "
           "swaying leaf does and a travelling insect does not. This is the largest share of "
@@ -1091,6 +1096,24 @@ SCHEMA: tuple[Field, ...] = (
           "In wind mode, do not let a patch of movement start a new track if its size is far "
           "from that of insects the AI detector has confirmed here (under a quarter or over "
           "four times the typical size). Takes effect once 30 insects have been confirmed.",
+          SEC_MODELS, "Windy footage - strict mode", widget="bool", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_local"), bool, False,
+          "Wind: calm areas keep tracking",
+          "In wind mode, movement in parts of the picture away from the windy patches can still "
+          "start a new track (it still faces the size check and the sightings requirement). "
+          "Off keeps the whole picture AI-detector-only while wind mode is on.",
+          SEC_MODELS, "Windy footage - strict mode", widget="bool", tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_local_cell_blobs"), int, 3,
+          "Wind: blobs that make an area windy",
+          "With 'Wind: calm areas keep tracking' on, a grid cell holding this many movement "
+          "blobs (or sitting beside one that does) counts as a windy patch.",
+          SEC_MODELS, "Windy footage - strict mode", value_range=(1, None), widget="num",
+          widget_opts={"unit": "blobs"}, tier="expert"),
+    Field(("insect_tracking", "detector_properties", "fgbg_detection", "local_activity"), bool, False,
+          "Measure activity per area",
+          "Judges how busy the scene is separately for each part of the picture, so a gust in "
+          "one corner raises the sightings needed to start a track there and nowhere else. "
+          "Off uses one figure for the whole frame.",
           SEC_MODELS, "Windy footage - strict mode", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "stabilise"), bool, False,
           "Steady a shaking camera",

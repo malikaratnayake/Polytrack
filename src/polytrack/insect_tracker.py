@@ -156,9 +156,28 @@ class DL_Detector():
         return _insect_detection, _low_conf_detection
         
 
-    def _bump_stat(self, key: str) -> None:
+    def _bump_stat(self, key: str, amount: int = 1) -> None:
         stats = self.__dict__.setdefault("run_stats", {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0})
-        stats[key] = stats.get(key, 0) + 1
+        stats[key] = stats.get(key, 0) + amount
+
+    def _log_wind_transition(self, nframe: int, windy: bool, blobs: int, tracks: int) -> None:
+        """One INFO line when wind mode switches on or off (with how long it
+        lasted) instead of one per windy frame; per-frame detail is DEBUG.
+        Episode count and length go to run_summary.json."""
+        since = getattr(self, "_wind_since", None)
+        if windy and since is None:
+            self._wind_since = nframe
+            self._bump_stat("wind_episodes")
+            LOGGER.info(f"Wind mode ON at frame {nframe}: {blobs} FGBG blobs vs {tracks} tracked insects "
+                        f"-> YOLO-first, confident-FGBG-fallback")
+        elif not windy and since is not None:
+            length = nframe - since
+            self._wind_since = None
+            stats = self.__dict__.setdefault("run_stats", {})
+            stats["wind_longest_episode_frames"] = max(stats.get("wind_longest_episode_frames", 0), length)
+            LOGGER.info(f"Wind mode OFF at frame {nframe} after {length} frames")
+        if windy and LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug(f"Wind mode (frame {nframe}): {blobs} FGBG blobs vs {tracks} tracked insects")
 
     def _add_native_crop_detections(self, frame: np.ndarray, detections, fg_detections) -> np.ndarray:
         """Report item 11: re-run the detector at native resolution on
@@ -332,6 +351,14 @@ class DL_Detector():
 
 
 class FGBG_Detector(TrackingMethods):
+
+    # v6.1 item 3 (off by default = v6.0 behaviour); set from the config in
+    # InsectTracker.__init__.
+    local_activity = False          # per-grid-cell activity scale for motion candidates
+    wind_local = False              # in wind mode, motion blobs in calm cells may still start tracks
+    wind_local_cell_blobs = 3       # blobs in a cell (or beside it) that make it "windy"
+    activity_cell_ema = None
+    activity_cell_scale = None
 
     
     last_full_frame = None
@@ -588,13 +615,60 @@ class FGBG_Detector(TrackingMethods):
 
         if self.activity_ema is None:
             self.activity_ema = activity_ratio
+            if self.local_activity:
+                self._update_cell_activity(frame_mask)      # seeds the per-cell baseline too
             return 1.0
 
         excess = max(0.0, activity_ratio - self.activity_ema)
         self.activity_ema = (
             self.activity_ema_alpha * activity_ratio + (1.0 - self.activity_ema_alpha) * self.activity_ema
         )
+        if self.local_activity:
+            self._update_cell_activity(frame_mask)
         return 1.0 + min(excess * self.activity_gain, self.activity_scale_cap - 1.0)
+
+    def _update_cell_activity(self, frame_mask: np.ndarray) -> None:
+        """Same estimate as the frame-wide one, per cell of the wind grid, so
+        a gust in one corner raises the bar there and nowhere else."""
+        g = int(self.wind_dispersion_grid)
+        cells = cv2.resize(frame_mask, (g, g), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+        if self.activity_cell_ema is None or self.activity_cell_ema.shape != cells.shape:
+            self.activity_cell_ema = cells.copy()
+            self.activity_cell_scale = np.ones_like(cells)
+            return
+        excess = np.maximum(0.0, cells - self.activity_cell_ema)
+        self.activity_cell_ema = self.activity_ema_alpha * cells + (1.0 - self.activity_ema_alpha) * self.activity_cell_ema
+        self.activity_cell_scale = 1.0 + np.minimum(excess * self.activity_gain, self.activity_scale_cap - 1.0)
+
+    def activity_scale_at(self, x: float, y: float) -> float:
+        """Activity scale (>= 1) of the grid cell containing (x, y); the
+        frame-wide scale until per-cell estimates exist."""
+        cells = self.activity_cell_scale
+        hw = getattr(self, "_frame_hw", None)
+        if cells is None or hw is None:
+            return float(self.activity_scale)
+        g = cells.shape[0]
+        cx = int(np.clip(x / max(hw[1], 1) * g, 0, g - 1))
+        cy = int(np.clip(y / max(hw[0], 1) * g, 0, g - 1))
+        return float(cells[cy, cx])
+
+    def calm_cell_blobs(self, detections: np.ndarray, frame_h: int, frame_w: int) -> np.ndarray:
+        """Blobs whose grid cell and all eight neighbours hold fewer than
+        wind_local_cell_blobs blobs: not part of a windy patch, so they may
+        still seed a track while wind mode is on."""
+        detections = np.asarray(detections)
+        if len(detections) == 0:
+            return detections
+        g = int(self.wind_dispersion_grid)
+        xs, ys = self._grid_cell_indices(detections, frame_h, frame_w)
+        counts = np.zeros((g, g), dtype=int)
+        np.add.at(counts, (ys, xs), 1)
+        windy = np.pad(counts >= int(self.wind_local_cell_blobs), 1)
+        near = np.zeros((g, g), dtype=bool)
+        for dy in (0, 1, 2):
+            for dx in (0, 1, 2):
+                near |= windy[dy:dy + g, dx:dx + g]
+        return detections[~near[ys, xs]]
 
     def _grid_cell_indices(self, detections: np.ndarray, frame_h: int, frame_w: int):
         """Maps each blob centroid onto an NxN grid over the frame (N =
@@ -942,6 +1016,9 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             self.wind_min_cell_fraction = getattr(wind_props, "wind_min_cell_fraction", 0.2)
             self.wind_cluster_blob_threshold = getattr(wind_props, "wind_cluster_blob_threshold", 6)
             self.wind_fallback_gate_scale = getattr(wind_props, "wind_fallback_gate_scale", 0.5)
+            self.local_activity = bool(getattr(wind_props, "local_activity", False))
+            self.wind_local = bool(getattr(wind_props, "wind_local", False))
+            self.wind_local_cell_blobs = int(getattr(wind_props, "wind_local_cell_blobs", 3))
 
         self.predictions = []
         self.max_interframe_travel = config.jump_distance
@@ -1046,6 +1123,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 
         
         self.predictions = predictions
+        self._frame_hw = frame.shape[:2]
         self._bump_stat("frames_processed")
         self.dl_ran_this_frame = False
 
@@ -1098,15 +1176,17 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         )
         wind_mode = self._apply_wind_hold(bool(wind_mode))
 
+        self._log_wind_transition(nframe, bool(wind_mode), len(fg_detections), len(self.predictions))
         if wind_mode:
             self._bump_stat("wind_mode_frames")
-            LOGGER.info(
-                f"Wind mode (frame {nframe}): {len(fg_detections)} FGBG blobs vs "
-                f"{len(self.predictions)} tracked insects -> YOLO-first, "
-                f"confident-FGBG-fallback"
-            )
             fgbg_associated_detections, fgbg_unassociated_detections = [], []
             fgbg_missing_insects = [i[0] for i in self.predictions]
+            if self.wind_local and len(fg_detections) > 0:
+                # Windy patches stay YOLO-only; blobs elsewhere may still
+                # seed tracks (they face the size check and hit requirement).
+                fgbg_unassociated_detections = self.calm_cell_blobs(fg_detections, frame.shape[0], frame.shape[1])
+                self._bump_stat("wind_local_blobs_released", len(fgbg_unassociated_detections))
+                self._bump_stat("wind_local_blobs_held", len(fg_detections) - len(fgbg_unassociated_detections))
 
         new_insects_fgbg = fgbg_unassociated_detections if self.fgbg_detector else []
         if wind_mode:
@@ -1187,7 +1267,9 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                             if len(fgbg_associated_detections) > 0 else set()
                         )
                         fgbg_missing_insects = [mid for mid in dl_missing_insects if mid not in rescued_ids]
-                        LOGGER.info(
+                        self._bump_stat("wind_fallback_attempts", len(missing_set))
+                        self._bump_stat("wind_fallback_rescues", len(rescued_ids))
+                        LOGGER.debug(
                             f"Wind mode fallback (frame {nframe}): confidently rescued "
                             f"{len(rescued_ids)}/{len(missing_set)} YOLO-missed track(s) via FGBG"
                         )

@@ -18,6 +18,7 @@ Recorder
       - Optional per-insect snapshot images
 """
 
+import collections
 import csv
 import cv2
 import numpy as np
@@ -635,6 +636,18 @@ class Recorder(VideoWriter):
         # frame. 0 = off, the v6.0 behaviour (a fixed few-pixel radius, and
         # only tracks detected this very frame).
         self.new_track_suppress_scale = float(getattr(insect_config, "new_track_suppress_scale", 0.0) or 0.0)
+        # v6.1 item 3: with False, a confident detector box starts a track on
+        # its own sighting count regardless of how busy the scene is; only
+        # motion-only candidates face the activity-raised bar.
+        self.new_track_activity_applies_to_dl = bool(getattr(insect_config, "new_track_activity_applies_to_dl", True))
+        # Optional (x, y) -> activity scale for the cell around a candidate
+        # (set by main when fgbg_detection.local_activity is on); None = use
+        # the frame-wide scale passed to record_track.
+        self.activity_lookup = None
+        # Counters for run_summary.json: how new tracks are born, suppressed
+        # or lost, so two runs with different settings can be compared.
+        self.track_stats: collections.Counter = collections.Counter()
+        self._birth_header_written = False
         # Report item 19 (online half): hold a finished track for this many
         # frames before writing it, so a track that restarts nearby can be
         # rejoined to it instead of becoming a second fragment. 0 = off.
@@ -1187,7 +1200,10 @@ class Recorder(VideoWriter):
 
             if not self.is_valid_position(_x, _y):
                 continue
-            if self.active_tracks and self._is_near_existing_track(_x, _y):
+            if (self.active_tracks or self.missing_tracks) and self._is_near_existing_track(_x, _y):
+                self.track_stats[f"cand_suppressed_{source}"] += 1
+                if self.new_track_suppress_scale > 0 and not (self.active_tracks and self._is_near_existing_track(_x, _y, legacy=True)):
+                    self.track_stats[f"cand_suppressed_{source}_by_v61_rule"] += 1
                 continue
 
             hit = self._candidate_hit_from_detection(detection, nframe, mapped_frame_num, source)
@@ -1233,6 +1249,7 @@ class Recorder(VideoWriter):
                     candidate["species"] = hit["species"]
             else:
                 self._next_candidate_id += 1
+                self.track_stats[f"cand_started_{source}"] += 1
                 self.pending_candidates[self._next_candidate_id] = {
                     "x": _x, "y": _y, "species": hit["species"], "source": source,
                     "hits": 1, "last_seen_frame": nframe, "speed": 0.0,
@@ -1318,10 +1335,25 @@ class Recorder(VideoWriter):
         fraction = self.reversal_fraction([(h["x"], h["y"]) for h in history])
         return fraction is not None and fraction > limit
 
+    def _base_hits(self, source: str) -> int:
+        return self.new_track_min_hits_dl if source == "dl" else self.new_track_min_hits_fgbg
+
     def _required_hits(self, source: str, scene_activity_scale: float) -> int:
-        base = self.new_track_min_hits_dl if source == "dl" else self.new_track_min_hits_fgbg
+        base = self._base_hits(source)
+        if source == "dl" and not self.new_track_activity_applies_to_dl:
+            return max(1, base)
         extra = round(max(0.0, scene_activity_scale - 1.0) * self.new_track_activity_hit_growth)
         return max(1, base + extra)
+
+    def _candidate_activity(self, candidate: dict, scene_activity_scale: float) -> float:
+        """Activity scale used for this candidate: the cell around it when
+        local activity is on, otherwise the frame-wide figure."""
+        if self.activity_lookup is not None and candidate.get("source") == "fgbg":
+            try:
+                return float(self.activity_lookup(candidate["x"], candidate["y"]))
+            except Exception:
+                return scene_activity_scale
+        return scene_activity_scale
 
     def _graduate_pending_candidates(self,
                                      frame: np.ndarray,
@@ -1341,22 +1373,33 @@ class Recorder(VideoWriter):
         resolved_ids = []
 
         for candidate_id, candidate in self.pending_candidates.items():
-            if (nframe - candidate["last_seen_frame"]) > self.new_track_pending_expiry_frames:
+            activity = self._candidate_activity(candidate, scene_activity_scale)
+            expired = (nframe - candidate["last_seen_frame"]) > self.new_track_pending_expiry_frames
+            if not expired and self.new_track_pending_max_age_frames is not None:
+                expired = (nframe - candidate["first_nframe"]) > self.new_track_pending_max_age_frames
+            if expired:
+                src = candidate["source"]
+                hits_now = candidate.get(f"{src}_hits", candidate["hits"])
+                self.track_stats[f"cand_expired_{src}"] += 1
+                if self._base_hits(src) <= hits_now < self._required_hits(src, activity):
+                    # Seen often enough for a calm scene; the activity-raised
+                    # bar is what lost it. The cost of the busy-scene rule.
+                    self.track_stats[f"cand_lost_to_activity_bar_{src}"] += 1
                 resolved_ids.append(candidate_id)
                 continue
-            if self.new_track_pending_max_age_frames is not None:
-                if (nframe - candidate["first_nframe"]) > self.new_track_pending_max_age_frames:
-                    resolved_ids.append(candidate_id)
-                    continue
 
-            required = self._required_hits(candidate["source"], scene_activity_scale)
+            required = self._required_hits(candidate["source"], activity)
             if candidate["source"] == "fgbg" and not self.allow_fgbg_new_tracks:
                 continue
             source_hits = candidate.get(f"{candidate['source']}_hits", candidate["hits"])
             if source_hits >= required:
                 if self._reverses_too_often(candidate):
+                    self.track_stats[f"cand_rejected_reversal_{candidate['source']}"] += 1
                     resolved_ids.append(candidate_id)      # foliage-like: never becomes a track
                     continue
+                candidate["_birth"] = {"required": required, "base": self._base_hits(candidate["source"]),
+                                       "activity": activity, "frame_activity": scene_activity_scale,
+                                       "graduated_nframe": nframe}
                 info = self._create_track_from_candidate(frame, mapped_frame_num, candidate)
                 if info is not None:
                     graduated_info.append(info)
@@ -1373,7 +1416,8 @@ class Recorder(VideoWriter):
         # Re-check against active tracks at graduation time too: a real
         # track may have appeared/moved into range during the frames this
         # candidate spent pending.
-        if self.active_tracks and self._is_near_existing_track(_x, _y):
+        if (self.active_tracks or self.missing_tracks) and self._is_near_existing_track(_x, _y):
+            self.track_stats[f"cand_dropped_at_graduation_{candidate['source']}"] += 1
             return None
 
         if self.online_relink_frames > 0 and self.deferred_saves:
@@ -1382,6 +1426,7 @@ class Recorder(VideoWriter):
             if _rows:
                 resumed = self._try_relink_to_deferred(mapped_frame_num, candidate, _rows)
                 if resumed is not None:
+                    self.track_stats["tracks_relinked_online"] += 1
                     return resumed
 
         self.insect_count += 1
@@ -1413,6 +1458,7 @@ class Recorder(VideoWriter):
         records = [self._track_record_from_candidate_hit(hit) for hit in history]
         records.sort(key=lambda row: row[0])
         insect_record_new = [_insect_num, records[0][0], _species_name, records]
+        self._log_track_birth(_species_name, _insect_num, records[0][0], candidate)
         self.insect_tracks.append(insect_record_new)
         self.track_index[_insect_num] = len(self.insect_tracks) - 1
         self.active_tracks.append(_insect_num)
@@ -1421,6 +1467,49 @@ class Recorder(VideoWriter):
         self.missing_counts[_insect_num] = 0
 
         return [_insect_num, _species, _x, _y]
+
+    def _log_track_birth(self, species_name: str, insect_num: int, first_frame, candidate: dict) -> None:
+        """One row per new track in <video>_track_birth.csv, plus the run
+        counters: how the track started (source, sightings needed vs seen,
+        activity at the time). Written when the track is created, so tracks
+        later discarded for being short are included too."""
+        birth = candidate.get("_birth") or {}
+        src = candidate["source"]
+        seen = candidate.get(f"{src}_hits", candidate.get("hits"))
+        self.track_stats[f"tracks_born_{src}"] += 1
+        extra = max(0, int(birth.get("required", 0)) - int(birth.get("base", 0)))
+        if extra:
+            self.track_stats[f"tracks_born_{src}_after_extra_hits"] += 1
+        row = [f"{species_name}_{insect_num}", first_frame, birth.get("graduated_nframe", ""), src,
+               seen, birth.get("base", ""), birth.get("required", ""),
+               round(float(birth.get("activity", 1.0)), 3), round(float(birth.get("frame_activity", 1.0)), 3)]
+        try:
+            video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
+            path = os.path.join(self.output_directory, f"{video_name}_track_birth.csv")
+            new_file = not self._birth_header_written and not os.path.exists(path)
+            with open(path, "a", newline="") as f:
+                w = csv.writer(f)
+                if new_file:
+                    w.writerow(["track", "first_frame", "graduated_frame", "source", "sightings",
+                                "sightings_base", "sightings_required", "activity_local", "activity_frame"])
+                w.writerow(row)
+            self._birth_header_written = True
+        except OSError as exc:  # diagnostics only
+            LOGGER.debug(f"Could not write track birth row: {exc}")
+
+    def settings_snapshot(self) -> dict:
+        """The v6.1 tracking options in force, for run_summary.json."""
+        return {
+            "new_track_suppress_scale": self.new_track_suppress_scale,
+            "new_track_activity_applies_to_dl": self.new_track_activity_applies_to_dl,
+            "local_activity": self.activity_lookup is not None,
+            "new_track_min_hits_dl": self.new_track_min_hits_dl,
+            "new_track_min_hits_fgbg": self.new_track_min_hits_fgbg,
+            "new_track_activity_hit_growth": self.new_track_activity_hit_growth,
+            "new_track_reversal_max": self.new_track_reversal_max,
+            "new_track_pending_expiry_frames": self.new_track_pending_expiry_frames,
+            "online_relink_frames": self.online_relink_frames,
+        }
 
     def flush_deferred_saves(self, current_frame: int | None, everything: bool = False) -> None:
         """Write held tracks whose relink window has passed (or all of them,
@@ -1500,21 +1589,25 @@ class Recorder(VideoWriter):
     # tracks beside its last position (it may be a different insect by now).
     SUPPRESS_MAX_MISSING_FRAMES = 10
 
-    def _suppress_radius(self, area) -> float:
+    def _suppress_radius(self, area, scale: float | None = None) -> float:
         """Radius around a track within which a new candidate is a duplicate:
         the fixed new_track_distance_thresh, plus (when new_track_suppress_scale
         is set) that many equivalent blob diameters of the track's own insect."""
         radius = float(self.new_track_distance_thresh)
-        if self.new_track_suppress_scale > 0 and area is not None:
+        scale = self.new_track_suppress_scale if scale is None else scale
+        if scale > 0 and area is not None:
             try:
                 area = float(area)
             except (TypeError, ValueError):
                 return radius
             if area > 0:
-                radius += self.new_track_suppress_scale * 2.0 * math.sqrt(area / math.pi)
+                radius += scale * 2.0 * math.sqrt(area / math.pi)
         return radius
 
-    def _is_near_existing_track(self, x: int, y: int) -> bool:
+    def _is_near_existing_track(self, x: int, y: int, legacy: bool = False) -> bool:
+        """legacy=True applies the v6.0 rule (fixed radius, tracks detected
+        this frame only), used to count what the v6.1 widening changed."""
+        scale = 0.0 if legacy else self.new_track_suppress_scale
         for insect_id in self.active_tracks:
             insect_position = self._find_track_position(insect_id)
             if insect_position is None:
@@ -1525,11 +1618,11 @@ class Recorder(VideoWriter):
             if last_x is None or last_y is None:
                 continue
             area = last_record[4] if len(last_record) > 4 else None
-            if area is None and self.new_track_suppress_scale > 0:
+            if area is None and scale > 0:
                 area = rows[self.find_last_detected_frame(rows)][4]
-            if math.hypot(x - last_x, y - last_y) <= self._suppress_radius(area):
+            if math.hypot(x - last_x, y - last_y) <= self._suppress_radius(area, scale):
                 return True
-        if self.new_track_suppress_scale > 0:
+        if scale > 0:
             # Tracks that missed this frame still own the insect they were on.
             for insect_id in self.missing_tracks:
                 if self.missing_counts.get(insect_id, 0) > self.SUPPRESS_MAX_MISSING_FRAMES:
@@ -1542,7 +1635,7 @@ class Recorder(VideoWriter):
                 if last[1] is None or last[2] is None:
                     continue
                 area = last[4] if len(last) > 4 else None
-                if math.hypot(x - last[1], y - last[2]) <= self._suppress_radius(area):
+                if math.hypot(x - last[1], y - last[2]) <= self._suppress_radius(area, scale):
                     return True
         return False
 
