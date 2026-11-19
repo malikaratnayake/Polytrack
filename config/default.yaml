@@ -102,6 +102,7 @@ insect_tracking:
   new_track_min_hits_fgbg: 2           # Hits required for an FGBG-only candidate.
   new_track_activity_hit_growth: 3.0   # Extra hits required per unit of scene_activity_scale above calm.
   new_track_reversal_max: 0.0          # Refuse candidates whose steps reverse direction more than this share (0 = off; ~0.5 for windy sites).
+  new_track_suppress_scale: 0.0        # Duplicate-track radius: new_track_distance_thresh plus this many body lengths of the tracked insect; also counts tracks that missed this frame (0 = off; try 1.0-1.5 if one insect is split into several tracks).
   new_track_pending_expiry_frames: 5   # Drop a pending candidate not re-matched within this many frames.
   # verifier_model: verifier.json       # Optional: a verifier trained with tools/train_verifier.py; adds probability + band columns.
   # new_track_pending_match_distance: 50   # Optional: base distance (px) to match a new detection to a

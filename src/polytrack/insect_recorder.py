@@ -629,6 +629,12 @@ class Recorder(VideoWriter):
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
         self.new_track_reversal_max = float(getattr(insect_config, "new_track_reversal_max", 0.0) or 0.0)
+        # v6.1 item 1: widen "a track is already here" by the insect's own
+        # size (multiples of its blob diameter, added to
+        # new_track_distance_thresh) and also count tracks that missed this
+        # frame. 0 = off, the v6.0 behaviour (a fixed few-pixel radius, and
+        # only tracks detected this very frame).
+        self.new_track_suppress_scale = float(getattr(insect_config, "new_track_suppress_scale", 0.0) or 0.0)
         # Report item 19 (online half): hold a finished track for this many
         # frames before writing it, so a track that restarts nearby can be
         # rejoined to it instead of becoming a second fragment. 0 = off.
@@ -1490,19 +1496,56 @@ class Recorder(VideoWriter):
             record.extend([yolo_x, yolo_y, yolo_w, yolo_h])
         return record
 
+    # A track that has missed more frames than this no longer blocks new
+    # tracks beside its last position (it may be a different insect by now).
+    SUPPRESS_MAX_MISSING_FRAMES = 10
+
+    def _suppress_radius(self, area) -> float:
+        """Radius around a track within which a new candidate is a duplicate:
+        the fixed new_track_distance_thresh, plus (when new_track_suppress_scale
+        is set) that many equivalent blob diameters of the track's own insect."""
+        radius = float(self.new_track_distance_thresh)
+        if self.new_track_suppress_scale > 0 and area is not None:
+            try:
+                area = float(area)
+            except (TypeError, ValueError):
+                return radius
+            if area > 0:
+                radius += self.new_track_suppress_scale * 2.0 * math.sqrt(area / math.pi)
+        return radius
+
     def _is_near_existing_track(self, x: int, y: int) -> bool:
         for insect_id in self.active_tracks:
             insect_position = self._find_track_position(insect_id)
             if insect_position is None:
                 continue
-            last_record = self.insect_tracks[insect_position][3][-1]
+            rows = self.insect_tracks[insect_position][3]
+            last_record = rows[-1]
             last_x, last_y = last_record[1], last_record[2]
             if last_x is None or last_y is None:
                 continue
-            if math.hypot(x - last_x, y - last_y) <= self.new_track_distance_thresh:
+            area = last_record[4] if len(last_record) > 4 else None
+            if area is None and self.new_track_suppress_scale > 0:
+                area = rows[self.find_last_detected_frame(rows)][4]
+            if math.hypot(x - last_x, y - last_y) <= self._suppress_radius(area):
                 return True
+        if self.new_track_suppress_scale > 0:
+            # Tracks that missed this frame still own the insect they were on.
+            for insect_id in self.missing_tracks:
+                if self.missing_counts.get(insect_id, 0) > self.SUPPRESS_MAX_MISSING_FRAMES:
+                    continue
+                insect_position = self._find_track_position(insect_id)
+                if insect_position is None:
+                    continue
+                rows = self.insect_tracks[insect_position][3]
+                last = rows[self.find_last_detected_frame(rows)]
+                if last[1] is None or last[2] is None:
+                    continue
+                area = last[4] if len(last) > 4 else None
+                if math.hypot(x - last[1], y - last[2]) <= self._suppress_radius(area):
+                    return True
         return False
-    
+
 
     def generate_insect_num(self,
                             nframe: int,

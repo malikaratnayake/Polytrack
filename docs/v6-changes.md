@@ -53,6 +53,7 @@ solver, `tools/clean_tracks.py` (duplicate tracks, smoothed paths). Presets: `--
 ## Final pass
 - `online_relink_frames` (item 19, online half): finished tracks are held for that many frames and a track restarting beside one (same species) continues it; the gap becomes missing rows. Off by default; start at 30.
 - `new_track_reversal_max` (item 12, direction check): refuses candidates whose steps keep reversing, as swaying foliage does. Off by default; ~0.5 for windy sites.
+- **v6.1** `new_track_suppress_scale` (tracking diagnosis item 1): a new candidate is dropped when it lies within `new_track_distance_thresh` + scale x body lengths of a tracked insect, and tracks that missed this frame (up to 10 frames) now count. On site A C1 day 1, 93% of breaks on a labelled insect were a second track starting while the first was alive, about 50 px away, and the 5 px check never saw coasting tracks. Off by default.
 - `verifier_model`: adds `verifier_probability` and `verifier_band` to the verification info. Informational only.
 - `tools/compare_runs.py A B`: track counts, verified counts, DL calls per 1,000 frames and path agreement between two runs of one video.
 - `tools/register_flowers.py` + `export_run.py --flower-map`: stable flower ids across a site's videos (assumes a fixed camera).

@@ -414,3 +414,74 @@ def test_reversal_check_is_off_by_default_and_only_judges_fgbg_candidates():
     r.new_track_reversal_max = 0.5
     assert r._reverses_too_often(cand) is True
     assert r._reverses_too_often({"source": "dl", "history": hist}) is False
+
+
+# ---- v6.1 item 1: size-scaled duplicate suppression ---------------------------------
+
+def _track(recorder, track_id, x, y, area, missed=0):
+    """A track with one detection at (x, y), then `missed` empty rows."""
+    rows = [[1, x, y, None, area, "dl", 0.9]] + [[2 + i, None, None, None, None, None, None] for i in range(missed)]
+    recorder.insect_tracks.append([track_id, 1, "bee", rows])
+    recorder.track_index[track_id] = len(recorder.insect_tracks) - 1
+    recorder.missing_counts[track_id] = missed
+    (recorder.missing_tracks if missed else recorder.active_tracks).append(track_id)
+
+
+def test_suppression_is_off_by_default(tmp_path):
+    recorder = _make_recorder(tmp_path)
+    _track(recorder, 1, 100, 100, area=1000)
+    assert recorder._is_near_existing_track(130, 100) is False      # 30 px: outside the fixed 5 px
+    assert recorder._is_near_existing_track(103, 100) is True
+
+
+def test_suppress_scale_widens_the_radius_by_the_insects_size(tmp_path):
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.25)
+    _track(recorder, 1, 100, 100, area=1000)            # diameter ~35.7 px -> radius 5 + 44.6
+    assert recorder._is_near_existing_track(140, 100) is True
+    assert recorder._is_near_existing_track(160, 100) is False
+
+
+def test_larger_insects_get_a_larger_radius(tmp_path):
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.0)
+    _track(recorder, 1, 100, 100, area=200)             # diameter ~16 px -> radius ~21
+    assert recorder._is_near_existing_track(130, 100) is False
+    recorder2 = _make_recorder(tmp_path, new_track_suppress_scale=1.0)
+    _track(recorder2, 1, 100, 100, area=3000)           # diameter ~62 px -> radius ~67
+    assert recorder2._is_near_existing_track(130, 100) is True
+
+
+def test_a_track_that_missed_this_frame_still_blocks_a_duplicate(tmp_path):
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.25)
+    _track(recorder, 1, 100, 100, area=1000, missed=3)
+    assert recorder._is_near_existing_track(130, 100) is True
+
+
+def test_coasting_tracks_are_ignored_when_the_feature_is_off(tmp_path):
+    recorder = _make_recorder(tmp_path)
+    _track(recorder, 1, 100, 100, area=1000, missed=3)
+    assert recorder._is_near_existing_track(101, 100) is False      # v6.0 behaviour preserved
+
+
+def test_a_track_lost_for_a_long_time_stops_blocking(tmp_path):
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.25)
+    _track(recorder, 1, 100, 100, area=1000, missed=Recorder.SUPPRESS_MAX_MISSING_FRAMES + 1)
+    assert recorder._is_near_existing_track(110, 100) is False
+
+
+def test_a_missing_area_falls_back_to_the_fixed_radius(tmp_path):
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.25)
+    _track(recorder, 1, 100, 100, area=None)
+    assert recorder._is_near_existing_track(130, 100) is False
+    assert recorder._is_near_existing_track(103, 100) is True
+
+
+def test_a_duplicate_blob_beside_a_tracked_insect_never_becomes_a_track(tmp_path):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    recorder = _make_recorder(tmp_path, new_track_suppress_scale=1.25, new_track_min_hits_fgbg=1)
+    _track(recorder, 1, 100, 100, area=1000)
+    recorder._stage_new_candidates(_det(145, 100, area=350), nframe=2, mapped_frame_num=2, source="fgbg")
+    graduated = recorder._graduate_pending_candidates(frame, nframe=2, mapped_frame_num=2, scene_activity_scale=1.0)
+    assert graduated == [] and len(recorder.pending_candidates) == 0
+    # a blob well away from it still starts a track
+    recorder._stage_new_candidates(_det(20, 20, area=350), nframe=2, mapped_frame_num=2, source="fgbg")
+    assert len(recorder._graduate_pending_candidates(frame, nframe=2, mapped_frame_num=2, scene_activity_scale=1.0)) == 1

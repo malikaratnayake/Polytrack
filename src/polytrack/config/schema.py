@@ -627,6 +627,13 @@ SCHEMA: tuple[Field, ...] = (
           "0 switches the check off. Only judged once the candidate has been seen at least "
           "four times.",
           SEC_INSECT, "Starting a new track", value_range=(0.0, 1.0), widget="num", tier="expert"),
+    Field(("insect_tracking", "new_track_suppress_scale"), float, 0.0, "Duplicate-track radius",
+          "Stops a second track starting beside an insect that is already tracked, even "
+          "one that missed this frame. The distance is the New-track distance plus this "
+          "many body lengths of the tracked insect, so it follows insect size. 0 keeps the "
+          "fixed distance only. Try 1.0-1.5 if one insect is being split into several tracks; "
+          "too high may stop two insects feeding side by side from being tracked separately.",
+          SEC_INSECT, "Starting a new track", value_range=(0.0, 5.0), widget="num", tier="expert"),
     Field(("insect_tracking", "new_track_pending_expiry_frames"), int, 5, "Pending expiry",
           "How long a possible new insect is remembered while waiting to be seen again. If "
           "it is not re-sighted within this many frames it is forgotten.",
