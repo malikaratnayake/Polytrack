@@ -17,6 +17,7 @@ inert. Nothing here changes a config.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -90,6 +91,20 @@ def lint(cfg: dict) -> list[tuple[str, str, str]]:
         add("info", IT + ("reference_width",),
             "reference_width is not set, so pixel and area settings apply as written to every video. "
             "Set it (and run tools/calibrate.py) to reuse one config across cameras and resolutions.")
+
+    iou = _g(cfg, DL + ("iou_threshold",))
+    arch = str(_g(cfg, DL + ("architecture",), "auto")).lower()
+    if dl_on and iou is not None and float(iou) == 0 and "rfdetr" not in arch and "rf-detr" not in arch:
+        add("info", DL + ("iou_threshold",),
+            "A detector NMS IoU of 0 drops any box that touches a stronger one, so two insects side by side "
+            "(for example on one flower) can be merged into one. 0.45-0.7 is the usual range for YOLO.")
+    if _g(cfg, IT + ("lowconf_fill",), False) and not dl_on:
+        add("warn", IT + ("lowconf_fill",), "lowconf_fill uses weak AI-detector boxes, but dl_detection is not enabled.")
+    if int(_g(cfg, IT + ("dl_unverified_interval",), 1) or 1) > 1 and not dl_on:
+        add("info", IT + ("dl_unverified_interval",), "dl_unverified_interval does nothing without dl_detection.")
+    model_path = _g(cfg, DL + ("model",))
+    if dl_on and isinstance(model_path, str) and not Path(model_path).expanduser().exists():
+        add("info", DL + ("model",), f"The detector model file does not exist on this machine: {model_path}")
 
     detection_interval = _g(cfg, IT + ("detection_interval",))
     if dl_on and not fgbg_on and detection_interval:

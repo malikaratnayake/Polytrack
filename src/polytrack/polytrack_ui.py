@@ -1036,6 +1036,11 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["insect_tracking", "reference_fps"], "num", optional=True)
         self._add(v, "Follow through missed detections",
                   ToggleSwitch(), ["insect_tracking", "patch_flow"], "bool")
+        self._add(v, "Detector rate for unverified tracks",
+                  Stepper(1, 1, 1000, 1, unit="frames"), ["insect_tracking", "dl_unverified_interval"], "num")
+        self._add(v, "Slow-frame warning",
+                  Stepper(20.0, 0.0, 100000.0, 5.0, is_float=True, decimals=1, unit="s"),
+                  ["insect_tracking", "slow_frame_warn_seconds"], "num")
         self._add(v, "Use weak detections to fill gaps",
                   ToggleSwitch(), ["insect_tracking", "lowconf_fill"], "bool")
         self._add(v, "Weak-detection distance",

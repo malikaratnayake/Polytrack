@@ -16,6 +16,11 @@ from pathlib import Path
 # (label, numerator key, denominator key) - rates are sums over all videos.
 RATES = (
     ("wind mode share of frames", "wind_mode_frames", "frames_processed"),
+    ("seconds per frame, total in tracker", "seconds_track", "frames_processed"),
+    ("seconds per frame, detector", "seconds_dl", "frames_processed"),
+    ("seconds per frame, recorder", "seconds_record", "frames_processed"),
+    ("detector calls skipped for unverified-only (per frame)", "dl_skipped_unverified_only", "frames_processed"),
+    ("slow frames per 10k frames", "slow_frames", "frames_processed", 10000),
     ("detector calls per frame", "dl_calls", "frames_processed"),
     ("wind episodes per 10k frames", "wind_episodes", "frames_processed", 10000),
     ("tracks saved per 10k frames", "tracks_saved", "frames_processed", 10000),

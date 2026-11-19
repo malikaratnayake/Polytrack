@@ -71,6 +71,11 @@ def health_flags(stats: dict) -> list[str]:
         flags.append("the DL detector ran on over 90% of frames (check wind mode and unverified tracks)")
     if stats.get("wind_mode_frames", 0) / frames > 0.25:
         flags.append("wind mode was active on over 25% of frames")
+    if stats.get("slow_frames", 0) > 0:
+        flags.append(f"{stats['slow_frames']} frame(s) were very slow (slowest: frame "
+                     f"{stats.get('slowest_frame_number')}, {stats.get('slowest_frame_seconds')} s)")
+    for issue in (stats.get("video_check") or {}).get("issues", []):
+        flags.append(f"video: {issue}")
     flags.extend(f"camera: {f}" for f in stats.get("camera_flags", []))
     if stats.get("cache_misses", 0) > 0:
         flags.append(f"{stats['cache_misses']} frames were missing from the detection cache (replayed as empty)")

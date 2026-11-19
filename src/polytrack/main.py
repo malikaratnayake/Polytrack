@@ -128,6 +128,14 @@ class TracknRecord():
         # =False) print a plain line per update instead, less frequently.
         self.live_progress = live_progress
         self.progress_interval = 30 if live_progress else 300
+        try:
+            from polytrack.video_check import check_video
+            self.video_check = check_video(self.video_source)
+            for issue in self.video_check["issues"]:
+                LOGGER.warning(f"Video check: {Path(self.video_source).name}: {issue}")
+        except Exception as exc:  # pragma: no cover - diagnostics only
+            self.video_check = None
+            LOGGER.debug(f"Video check skipped: {exc}")
         self.vid = cv2.VideoCapture(self.video_source)
         self.total_frames = int(self.vid.get(cv2.CAP_PROP_FRAME_COUNT)) if self.vid is not None else 0
         LOGGER.info(f"Processing video: {self.video_source}")
@@ -158,6 +166,16 @@ class TracknRecord():
             if hasattr(self.TrackInsects, "close_detection_cache"):
                 self.TrackInsects.close_detection_cache()   # idempotent; adds cache stats
             stats = dict(getattr(self.TrackInsects, "run_stats", {}))
+            for key in [k for k in stats if k.startswith("seconds_") or k == "slowest_frame_seconds"]:
+                stats[key] = round(float(stats[key]), 2)
+            try:
+                import resource, sys as _sys
+                rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                stats["peak_rss_mb"] = round(rss / (1024 * 1024 if _sys.platform == "darwin" else 1024), 1)
+            except Exception:  # pragma: no cover - not available on every platform
+                pass
+            if getattr(self, "video_check", None):
+                stats["video_check"] = {k: self.video_check[k] for k in ("ok", "issues", "frames", "fps", "width", "height")}
             stats.update(dict(getattr(self.RecordTracks, "track_stats", {})))
             if hasattr(self.RecordTracks, "settings_snapshot"):
                 stats["tracking_settings"] = self.RecordTracks.settings_snapshot()
@@ -186,6 +204,25 @@ class TracknRecord():
         except Exception as exc:  # pragma: no cover - diagnostics only
             LOGGER.warning(f"Could not write run summary: {exc}")
 
+    def _note_frame_timing(self, nframe: int, read_s: float, track_s: float, record_s: float) -> None:
+        """Per-stage seconds into the run counters, and a WARNING with the
+        stage breakdown for any frame slower than slow_frame_warn_seconds, so
+        a stalled or crawling video is visible in its own log while it is
+        still running (the run summary is only written at the end)."""
+        stats = self.TrackInsects.__dict__.setdefault("run_stats", {})
+        stats["seconds_read"] = stats.get("seconds_read", 0.0) + read_s
+        stats["seconds_track"] = stats.get("seconds_track", 0.0) + track_s
+        stats["seconds_record"] = stats.get("seconds_record", 0.0) + record_s
+        total = read_s + track_s + record_s
+        if total > stats.get("slowest_frame_seconds", 0.0):
+            stats["slowest_frame_seconds"] = round(total, 3)
+            stats["slowest_frame_number"] = int(nframe)
+        limit = float(getattr(self.TrackInsects, "slow_frame_warn_seconds", 20.0) or 0.0)
+        if limit > 0 and total > limit:
+            stats["slow_frames"] = stats.get("slow_frames", 0) + 1
+            LOGGER.warning(f"Slow frame {nframe}: {total:.1f}s (read {read_s:.1f}s, tracker {track_s:.1f}s, "
+                           f"recorder {record_s:.1f}s)")
+
     def run(self) -> None:
         nframe = self.start_frame - 1 if self.start_frame > 1 else 0
         predicted_position = []
@@ -196,7 +233,9 @@ class TracknRecord():
         video_progress = ""
         try:
             while True:
+                _tf0 = time.perf_counter()
                 _, frame = self.vid.read()
+                _tf1 = time.perf_counter()
 
                 if frame is not None:
                     nframe += 1
@@ -228,11 +267,13 @@ class TracknRecord():
                             )
                         unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
                         self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
+                        _tf2 = time.perf_counter()
                         fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale = self.TrackInsects.run_tracker(frame, nframe, predicted_position, unverified_track_ids)
                         self.RecordTracks.flow_track_ids = getattr(self.TrackInsects, "flow_ids", set())
                         self.RecordTracks.lowconf_track_ids = getattr(self.TrackInsects, "lowconf_ids", set())
                         self.RecordTracks.activity_lookup = (self.TrackInsects.activity_scale_at
                                                              if getattr(self.TrackInsects, "local_activity", False) else None)
+                        _tf3 = time.perf_counter()
                         for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale, dl_ran=getattr(self.TrackInsects, "dl_ran_this_frame", False))
                         # Real frames between this and the previous processed frame:
                         # 1 normally, more on compressed video where frames are
@@ -241,6 +282,7 @@ class TracknRecord():
                         _dt = float(max(1, mapped_frame_num - _prev_mapped)) if _prev_mapped is not None else 1.0
                         self._prev_mapped_frame = mapped_frame_num
                         predicted_position = self.TrackInsects.predict_next(for_predictions, dt=_dt)
+                        self._note_frame_timing(nframe, _tf1 - _tf0, _tf3 - _tf2, time.perf_counter() - _tf3)
 
 
                         if self.TrackFlowers is not None and (

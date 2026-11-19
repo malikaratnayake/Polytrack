@@ -446,6 +446,20 @@ SCHEMA: tuple[Field, ...] = (
           "and they are converted to each video's own frame rate.",
           SEC_INSECT, "Detection & tracking", optional=True, value_range=(0.1, None),
           widget="num", widget_opts={"unit": "fps"}, tier="tuning"),
+    Field(("insect_tracking", "dl_unverified_interval"), int, 1, "Detector rate for unverified tracks",
+          "While tracks exist that the AI detector has not yet confirmed, the detector normally "
+          "runs on every frame to try to confirm them. With this above 1 it runs only every Nth "
+          "frame for that reason alone (it still runs whenever motion detection finds something "
+          "unexplained or loses a track, in wind mode, and on the periodic sweep). Cuts detector "
+          "cost on busy footage; confirmation takes proportionally longer.",
+          SEC_INSECT, "Detection & tracking", value_range=(1, None), widget="num",
+          widget_opts={"unit": "frames"}, tier="expert"),
+    Field(("insect_tracking", "slow_frame_warn_seconds"), float, 20.0, "Slow-frame warning",
+          "Writes a warning to the log, with a breakdown by stage, for any frame that takes longer "
+          "than this many seconds, so a stalled video shows up while it is still running. "
+          "0 turns it off.",
+          SEC_INSECT, "Detection & tracking", value_range=(0.0, None), widget="num",
+          widget_opts={"unit": "s"}, tier="expert"),
     Field(("insect_tracking", "lowconf_fill"), bool, False, "Use weak detections to fill gaps",
           "When neither detector confidently sees a tracked insect for a frame, accept a weak "
           "AI-detector box (between the confidence floor and the detection confidence) right "
@@ -834,6 +848,8 @@ SCHEMA: tuple[Field, ...] = (
     Field(("insect_tracking", "detector_properties", "dl_detection", "iou_threshold"), float, 0,
           "NMS IoU threshold", "How much two overlapping boxes from the AI detector must "
                                "overlap before the weaker one is dropped as a duplicate. "
+                               "0 drops any box that touches a stronger one, so two insects "
+                               "side by side can be merged into one; 0.45-0.7 is typical. "
                                "Applies to YOLO models only - RF-DETR removes its own "
                                "duplicates and ignores this.",
           SEC_MODELS, "Primary detector", value_range=(0.0, 1.0), widget="num", tier="expert"),

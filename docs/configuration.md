@@ -75,6 +75,10 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `None`; range: (16, None))
 - **`insect_tracking.reference_fps`** _(tuning, optional)_ — The frame rate your frame-count settings (occlusion budgets, expiry times) and per-frame speeds were tuned at. Leave unset to use them as written. Set it and they are converted to each video's own frame rate.
   (type: `float`; default: `None`; range: (0.1, None))
+- **`insect_tracking.dl_unverified_interval`** _(expert)_ — While tracks exist that the AI detector has not yet confirmed, the detector normally runs on every frame to try to confirm them. With this above 1 it runs only every Nth frame for that reason alone (it still runs whenever motion detection finds something unexplained or loses a track, in wind mode, and on the periodic sweep). Cuts detector cost on busy footage; confirmation takes proportionally longer.
+  (type: `int`; default: `1`; range: (1, None))
+- **`insect_tracking.slow_frame_warn_seconds`** _(expert)_ — Writes a warning to the log, with a breakdown by stage, for any frame that takes longer than this many seconds, so a stalled video shows up while it is still running. 0 turns it off.
+  (type: `float`; default: `20.0`; range: (0.0, None))
 - **`insect_tracking.lowconf_fill`** _(expert)_ — When neither detector confidently sees a tracked insect for a frame, accept a weak AI-detector box (between the confidence floor and the detection confidence) right beside where the insect should be as its position that frame. Rows made this way are recorded as 'dl_low'; they never start tracks and never count as confirmed detections.
   (type: `bool`; default: `False`)
 - **`insect_tracking.lowconf_fill_gate_scale`** _(expert)_ — How close a weak box must be to the expected position, as a fraction of the normal detector search distance (which still widens with the insect's speed). Lower = safer, fills fewer gaps.
@@ -233,7 +237,7 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `int`; default: `640`; range: (64, None))
 - **`insect_tracking.detector_properties.dl_detection.native_crop_max`** _(expert)_ — The most windows examined on one frame. Lower = faster.
   (type: `int`; default: `6`; range: (1, None))
-- **`insect_tracking.detector_properties.dl_detection.iou_threshold`** _(expert)_ — How much two overlapping boxes from the AI detector must overlap before the weaker one is dropped as a duplicate. Applies to YOLO models only - RF-DETR removes its own duplicates and ignores this.
+- **`insect_tracking.detector_properties.dl_detection.iou_threshold`** _(expert)_ — How much two overlapping boxes from the AI detector must overlap before the weaker one is dropped as a duplicate. 0 drops any box that touches a stronger one, so two insects side by side can be merged into one; 0.45-0.7 is typical. Applies to YOLO models only - RF-DETR removes its own duplicates and ignores this.
   (type: `float`; default: `0`; range: (0.0, 1.0))
 - **`insect_tracking.detector_properties.dl_detection.optimize_for_inference`** _(expert)_ — Compiles an RF-DETR model once when it loads, making every later frame faster at the cost of a slower start. Ignored by YOLO models.
   (type: `bool`; default: `False`)

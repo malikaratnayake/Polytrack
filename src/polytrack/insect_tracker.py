@@ -25,6 +25,7 @@ InsectTracker
 import cv2
 import numpy as np
 import logging
+import time
 from polytrack.detection_cache import DetectionCache
 from polytrack import roi_detection
 from polytrack.motion_input import MotionInputBuilder
@@ -155,6 +156,28 @@ class DL_Detector():
         _low_conf_detection = np.array(_low_conf_rows, dtype=float) if _low_conf_rows else np.zeros(shape=(0, 7))
         return _insect_detection, _low_conf_detection
         
+
+    def _dl_needed(self, nframe: int, fgbg_wants_it: bool, has_unverified: bool, wind_mode: bool) -> bool:
+        """Should the detector run on this frame? Always when motion found
+        something unexplained or lost a track, in wind mode, with no motion
+        detector, while recording, or on the periodic sweep. Unverified tracks
+        alone ask for it every frame in v6.0; with dl_unverified_interval > 1
+        they only get a detector look every Nth frame (when nothing else
+        needs one), which is most of the detector cost on busy footage."""
+        cache = getattr(self, "det_cache", None)
+        sweep = getattr(self, "dl_sweep_interval", None)
+        other = (fgbg_wants_it or self.fgbg_detector is False or wind_mode
+                 or (cache is not None and cache.recording)
+                 or (sweep is not None and nframe % sweep == 0))
+        if other:
+            return True
+        if not has_unverified:
+            return False
+        interval = int(getattr(self, "dl_unverified_interval", 1) or 1)
+        if interval <= 1 or nframe % interval == 0:
+            return True
+        self._bump_stat("dl_skipped_unverified_only")
+        return False
 
     def _bump_stat(self, key: str, amount: int = 1) -> None:
         stats = self.__dict__.setdefault("run_stats", {"frames_processed": 0, "dl_calls": 0, "wind_mode_frames": 0})
@@ -964,6 +987,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # low-confidence detector box (between detection_confidence_floor
         # and detection_confidence) right beside where it should be as that
         # frame's position, written as "dl_low".
+        self.dl_unverified_interval = max(1, int(getattr(config, "dl_unverified_interval", 1) or 1))
+        self.slow_frame_warn_seconds = float(getattr(config, "slow_frame_warn_seconds", 20.0) or 0.0)
         self.lowconf_fill = bool(getattr(config, "lowconf_fill", False))
         self.lowconf_fill_gate_scale = float(getattr(config, "lowconf_fill_gate_scale", 0.6))
         self.lowconf_fill_max_frames = int(getattr(config, "lowconf_fill_max_frames", 15))
@@ -1206,15 +1231,13 @@ class InsectTracker(DL_Detector, FGBG_Detector):
                 # dl_predictions = np.zeros(shape=(0,3))
                 # for pred in np.arange(len(fgbg_missing_insects)):
                 #     dl_predictions = np.vstack([dl_predictions,([row for row in self.predictions if fgbg_missing_insects[pred] == row[0]])])
-            if ((len(fgbg_missing_insects) > 0 or len(fgbg_unassociated_detections) > 0)
-                or len(unverified_track_ids) > 0
-                or self.fgbg_detector is False
-                or wind_mode
-                or (getattr(self, "det_cache", None) is not None and self.det_cache.recording)
-                or (getattr(self, "dl_sweep_interval", None) is not None and nframe % self.dl_sweep_interval == 0)):
+            if self._dl_needed(nframe, len(fgbg_missing_insects) > 0 or len(fgbg_unassociated_detections) > 0,
+                               len(unverified_track_ids) > 0, wind_mode):
 
                 
+                _t_dl = time.perf_counter()
                 dl_detections = self._dl_cached(frame, fg_detections, nframe)
+                self._bump_stat("seconds_dl", time.perf_counter() - _t_dl)
                 self._note_dl_areas(dl_detections)
                 low_conf_detections = getattr(self, "last_low_confidence_detections", np.zeros((0, 7)))
                 self._frame_low_conf = low_conf_detections

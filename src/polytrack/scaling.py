@@ -56,6 +56,8 @@ FRAMES = (
     ("max_occlusions_on_flower",),
     ("gate_missing_growth_cap_frames",),
     ("new_track_pending_expiry_frames",),
+    ("lowconf_fill_max_frames",),
+    ("online_relink_frames",),
     ("new_track_pending_max_age_frames",),
     ("edge_analysis", "max_edge_occlusions"),
     ("detector_properties", "fgbg_detection", "mog2_history"),

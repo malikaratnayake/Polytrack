@@ -2236,7 +2236,10 @@ class Recorder(VideoWriter):
             if insect_position is None:
                 continue
             self.save_track(insect_position, _force=True)
-            LOGGER.info(f'Insect track saved: {_insect}')
+            if _insect in self.saved_track_ids:
+                LOGGER.info(f'In-progress track written at end of video: {_insect}')
+            else:
+                LOGGER.debug(f'In-progress track {_insect} not written (too short)')
 
     def write_appearance(self) -> None:
         """appearance.npz beside the verification info, for the stitcher."""
