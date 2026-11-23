@@ -298,11 +298,29 @@ class DetectionBackend:
                 augment: bool = False) -> np.ndarray:
         raise NotImplementedError
 
+    def predict_batch(self,
+                      frames: list,
+                      confidence: float,
+                      classes: list | None = None,
+                      image_size: list | tuple | None = None,
+                      iou_threshold: float | None = None,
+                      augment: bool = False) -> list[np.ndarray]:
+        """One ``(N, 6)`` array per input image, same as calling ``predict``
+        on each. Backends that can run a batch in one forward pass override
+        this; the default simply loops."""
+        return [self.predict(f, confidence, classes=classes, image_size=image_size,
+                             iou_threshold=iou_threshold, augment=augment) for f in frames]
+
 
 class UltralyticsBackend(DetectionBackend):
     """Ultralytics YOLO (v8 - 26). Thin wrapper preserving the original call."""
 
     name = BACKEND_YOLO
+    _supports_quantize = False
+    #: Cleared the first time a batched call fails (for example a TensorRT
+    #: engine or ONNX export built for batch size 1); from then on
+    #: predict_batch runs the images one at a time.
+    _batch_ok = True
 
     def __init__(self, model_path: str, device: str, use_fp16: bool = False) -> None:
         from ultralytics import YOLO
@@ -313,23 +331,29 @@ class UltralyticsBackend(DetectionBackend):
         # Ultralytics only honours half precision on CUDA; asking for it on
         # CPU/MPS raises rather than silently falling back.
         self.use_fp16 = bool(use_fp16) and str(device).startswith("cuda")
+        try:
+            from ultralytics.cfg import DEFAULT_CFG_DICT
+            self._supports_quantize = "quantize" in DEFAULT_CFG_DICT
+        except Exception:
+            self._supports_quantize = False
 
-    def predict(self,
-                frame: np.ndarray,
-                confidence: float,
-                classes: list | None = None,
-                image_size: list | tuple | None = None,
-                iou_threshold: float | None = None,
-                augment: bool = False) -> np.ndarray:
+    def _call_kwargs(self, source, confidence, classes, image_size, iou_threshold, augment) -> dict:
         kwargs = {
-            "source": frame,
+            "source": source,
             "conf": confidence,
             "show": False,
             "verbose": False,
             "save": False,
-            "half": self.use_fp16,
             "device": self.device,
         }
+        # Newer Ultralytics replaced the ``half`` flag with ``quantize`` (16 =
+        # FP16) and warns on every call if ``half`` is passed; older releases
+        # reject ``quantize``.
+        if self._supports_quantize:
+            if self.use_fp16:
+                kwargs["quantize"] = 16
+        else:
+            kwargs["half"] = self.use_fp16
         if classes is not None:
             kwargs["classes"] = classes
         if iou_threshold is not None:
@@ -342,9 +366,47 @@ class UltralyticsBackend(DetectionBackend):
             kwargs["imgsz"] = size[0] if size[1] is None else (size[1], size[0])
         if augment:
             kwargs["augment"] = True
+        return kwargs
 
-        results = self.model.predict(**kwargs)
+    def predict(self,
+                frame: np.ndarray,
+                confidence: float,
+                classes: list | None = None,
+                image_size: list | tuple | None = None,
+                iou_threshold: float | None = None,
+                augment: bool = False) -> np.ndarray:
+        results = self.model.predict(**self._call_kwargs(
+            frame, confidence, classes, image_size, iou_threshold, augment))
         return _decode_ultralytics_results(results)
+
+    def predict_batch(self,
+                      frames: list,
+                      confidence: float,
+                      classes: list | None = None,
+                      image_size: list | tuple | None = None,
+                      iou_threshold: float | None = None,
+                      augment: bool = False) -> list[np.ndarray]:
+        """All images in one forward pass. The boxes match one call per image
+        to within float rounding (confidences differ by under 1e-4); on the
+        site A test clip every track, position and verified flag was identical.
+        Falls back to one call per image, permanently for this backend, if the
+        batched call raises."""
+        frames = list(frames)
+        if len(frames) <= 1 or not self._batch_ok:
+            return DetectionBackend.predict_batch(self, frames, confidence, classes, image_size,
+                                                  iou_threshold, augment)
+        try:
+            results = self.model.predict(**self._call_kwargs(
+                frames, confidence, classes, image_size, iou_threshold, augment))
+            if len(results) != len(frames):
+                raise RuntimeError(f"batched call returned {len(results)} results for {len(frames)} images")
+            return [_decode_ultralytics_results([r]) for r in results]
+        except Exception as exc:
+            self._batch_ok = False
+            LOGGER.warning(f"Batched detection failed ({type(exc).__name__}: {exc}); "
+                           "running images one at a time from now on.")
+            return DetectionBackend.predict_batch(self, frames, confidence, classes, image_size,
+                                                  iou_threshold, augment)
 
 
 class RFDETRBackend(DetectionBackend):

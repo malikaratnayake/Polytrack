@@ -126,6 +126,8 @@ Every field carries a tier (see `docs/config-ux-plan.md`), which is also what th
   (type: `float`; default: `0.25`; range: (0.0, 1.0))
 - **`insect_tracking.stationary_verified_max_displacement`** _(tuning)_ — Rejects “insects” that never moved. A track the AI detector was completely confident about, but which travelled less than this many pixels from start to finish, is almost always a leaf or a mark on the lens - it is saved, but not marked verified.
   (type: `float`; default: `6.0`; range: (0.0, None))
+- **`insect_tracking.stationary_verified_min_spread`** _(expert)_ — Rejects “insects” that stay in one place, such as a spent flower the AI detector keeps finding. If a track's positions stay within this many pixels of its centre (measured as the 90th percentile, so a few stray points do not count) it is saved, but not marked verified - whatever the AI detector said. 0 turns the rule off. About 5 px on 1080p footage separated static flowers from every labelled insect in the site A data; check your own footage before relying on it.
+  (type: `float`; default: `0.0`; range: (0.0, None))
 - **`insect_tracking.trait.enabled`** _(tuning)_ — Scores every saved track on the shape of its path using TRAIT, a separate classifier that recognises insect-like movement. The score is recorded alongside your results for reference and never changes which tracks are kept.
   (type: `bool`; default: `False`)
 - **`insect_tracking.trait.threshold`** _(expert)_ — The TRAIT score at or above which a path's shape is called insect-like. The default matches the value TRAIT's own authors tuned.

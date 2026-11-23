@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 
-from polytrack.track_verification import is_stationary_dl_track
+from polytrack.track_verification import is_static_track, is_stationary_dl_track, track_spread
 from polytrack.appearance import AppearanceAccumulator
 
 if TYPE_CHECKING:
@@ -74,6 +74,12 @@ VERIFICATION_COLUMNS = (
     # never changes which tracks are kept or the verified flag.
     "verifier_probability",
     "verifier_band",
+    # Audit A9: how far the track strays from its own centre (90th percentile
+    # of the distance of its positions from their median, pixels). Static
+    # false positives (spent flowers) sit under about 5 px, so the
+    # stationary_verified_min_spread rule can be re-tuned after a batch
+    # from this column without re-running anything.
+    "spread",
 )
 
 
@@ -582,6 +588,12 @@ class Recorder(VideoWriter):
         )
         self.stationary_verified_max_displacement = getattr(
             insect_config, "stationary_verified_max_displacement", 6.0
+        )
+        # A track that stays within this many pixels of its own centre (90th
+        # percentile) is never verified, whatever its DL ratio (audit A9).
+        # 0 = rule off.
+        self.stationary_verified_min_spread = float(
+            getattr(insect_config, "stationary_verified_min_spread", 0.0) or 0.0
         )
         self.track_sources = {}
         self.dl_attempts: dict[int, int] = {}
@@ -1518,6 +1530,10 @@ class Recorder(VideoWriter):
             "new_track_reversal_max": self.new_track_reversal_max,
             "new_track_pending_expiry_frames": self.new_track_pending_expiry_frames,
             "online_relink_frames": self.online_relink_frames,
+            "min_track_length": self.min_track_length,
+            "verified_confidence_ratio_threshold": self.verified_confidence_ratio_threshold,
+            "stationary_verified_max_displacement": self.stationary_verified_max_displacement,
+            "stationary_verified_min_spread": self.stationary_verified_min_spread,
         }
 
     def flush_deferred_saves(self, current_frame: int | None, everything: bool = False) -> None:
@@ -1724,11 +1740,18 @@ class Recorder(VideoWriter):
         LOGGER.info(f'Saving insect track: {insect_species}_{insect_num}')
 
         detected_positions = len([record[1] for record in insect_track if record[1] is not None])
+        # min_track_length counts frames something actually detected the insect.
+        # A "dl_low" row (lowconf_fill) is a position carried by a weak box
+        # beside the expected spot, not evidence: at most lowconf_fill_max_frames
+        # of them in a row let a short blip reach the minimum (audit A12: 547
+        # tracks on site A day 1, 79 verified, one labelled insect).
+        real_detections = sum(1 for record in insect_track
+                              if record[1] is not None and not (len(record) > 5 and record[5] == "dl_low"))
         if self.trim_trailing_missing and detected_positions:
             last_valid = max(i for i, record in enumerate(insect_track) if record[1] is not None)
             self.track_stats["trailing_rows_trimmed"] += len(insect_track) - 1 - last_valid
             insect_track = insect_track[:last_valid + 1]
-        if detected_positions >= self.min_track_length:
+        if real_detections >= self.min_track_length:
             filename = str(insect_species)+'_'+str(insect_num)
 
             # Verification status has to be known before we pick where to
@@ -1746,12 +1769,17 @@ class Recorder(VideoWriter):
             # at least one real (>=detection_confidence) DL hit keeps such
             # noise-only tracks out of "verified" regardless of ratio.
             has_confirmed_dl_hit = bool(self._dl_confidence_values(insect_track))
-            verified = (
+            spread = self._track_spread(insect_track)
+            verified_before_spread_rule = (
                 has_confirmed_dl_hit
                 and bool(dl_confirmed_ratio)
                 and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
                 and not self._stationary_full_dl_ratio_track(dl_confirmed_ratio, displacement)
             )
+            static = is_static_track(spread, self.stationary_verified_min_spread)
+            verified = verified_before_spread_rule and not static
+            if verified_before_spread_rule and static:
+                self.track_stats["verified_blocked_static"] += 1
 
             if verified:
                 save_directory = self.output_directory
@@ -1847,6 +1875,7 @@ class Recorder(VideoWriter):
                 dl_detection_count,
                 dl_attempts_n,
                 dl_hits_n,
+                spread,
                 *self._verifier_score({
                     "dl_confirmed_ratio": dl_confirmed_ratio, "dl_attempts": dl_attempts_n, "dl_hits": dl_hits_n,
                     "track_length": track_length, "detected_frames": detected_frames,
@@ -1873,6 +1902,9 @@ class Recorder(VideoWriter):
                     shutil.move(old_snapshot_path, os.path.join(save_directory, snapshot_filename))
 
         else:
+            if detected_positions >= self.min_track_length:
+                # Long enough only because weak-box fills counted (audit A12).
+                self.track_stats["dropped_short_without_fills"] += 1
             LOGGER.info(f'Insect {insect_species}_{insect_num} was not tracked long enough. Insect track not saved')
             image_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory))+'_'+(str(insect_species)+'_'+str(insect_num)+'_img.png')
             if os.path.exists(image_filepath):
@@ -2013,7 +2045,10 @@ class Recorder(VideoWriter):
         secondary_verification or TRAIT are enabled.
         """
         detected = [r for r in insect_track if len(r) > 5 and r[1] is not None and r[5] is not None]
-        dl_hits = sum(1 for r in detected if r[5] in ("dl", "dl_low"))
+        # "dl_low" rows (lowconf_fill) are positions, not evidence: they stay in
+        # the denominator but never in the numerator. Counting them verified
+        # 473 static detector hot-spot tracks on site A day 1 (2 of them insects).
+        dl_hits = sum(1 for r in detected if r[5] == "dl")
         low_conf_count = len(self.low_confidence_hits.get(track_id, [])) if track_id is not None else 0
         total = len(detected) + low_conf_count
         if total == 0:
@@ -2058,6 +2093,11 @@ class Recorder(VideoWriter):
             LOGGER.warning(f"TRAIT scoring failed: {e}")
             return None, None
 
+    @staticmethod
+    def _track_spread(insect_track: list) -> float | None:
+        rows = [r for r in insect_track if r[1] is not None and r[2] is not None]
+        return track_spread([r[1] for r in rows], [r[2] for r in rows])
+
     def _stationary_full_dl_ratio_track(
         self,
         dl_confirmed_ratio: float | None,
@@ -2083,6 +2123,7 @@ class Recorder(VideoWriter):
         dl_detection_count: int | None = None,
         dl_attempts: int | None = None,
         dl_hits: int | None = None,
+        spread: float | None = None,
         verifier_probability: float | None = None,
         verifier_band: str | None = None,
     ) -> None:
@@ -2112,6 +2153,7 @@ class Recorder(VideoWriter):
             "dl_hits": "" if dl_hits is None else str(dl_hits),
             "verifier_probability": _fmt(verifier_probability, 4),
             "verifier_band": "" if verifier_band is None else verifier_band,
+            "spread": _fmt(spread, 3),
         }
         with open(info_path, "a", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)

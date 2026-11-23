@@ -8,7 +8,9 @@ Each run root is a folder of per-video output folders (the folder holding
 OptiPoll-..._2026.../run_summary.json). Prints summed counters (wind mode
 frames, detector calls, how new tracks were born, suppressed or lost to the
 busy-scene bar), derived rates, and which tracking settings differ between
-the runs. Needs no labels; it shows how behaviour changed, not whether it is
+the runs, plus a provenance section (code versions, git commits and settings seen, and a
+warning when a run mixes code or settings or ran on uncommitted code; point it at one run root
+to check a batch). Needs no labels; it shows how behaviour changed, not whether it is
 right. For accuracy use tools/evaluate_annotations.py against labelled tracks.
 """
 import argparse

@@ -105,9 +105,11 @@ class TracknRecord():
                  start_frame: int = 0,
                  video_index: int | None = None,
                  total_videos: int | None = None,
-                 live_progress: bool = True) -> None:
+                 live_progress: bool = True,
+                 config_settings_hash: str | None = None) -> None:
 
         self.video_source = video_source
+        self.config_settings_hash = config_settings_hash
         self.RecordTracks = RecordTracks
         self.TrackInsects = TrackInsects
         self.TrackFlowers = TrackFlowers
@@ -200,7 +202,8 @@ class TracknRecord():
             write_run_summary(video_source=self.video_source,
                               output_directory=self.RecordTracks.output_directory,
                               stats=stats,
-                              model_paths=getattr(self.TrackInsects, "model_paths", []))
+                              model_paths=getattr(self.TrackInsects, "model_paths", []),
+                              config_settings_hash=self.config_settings_hash)
         except Exception as exc:  # pragma: no cover - diagnostics only
             LOGGER.warning(f"Could not write run summary: {exc}")
 
@@ -510,8 +513,10 @@ def main(
             device = str(config_device_override)
             LOGGER.info(f"Using device override: {device}")
 
-    # Create a copy of the config file in the output directory
-    #     Save the updated configurations back to the YAML file
+    # Keep a copy of the config this video ran with inside its own output
+    # folder. It used to be one file in the parent folder, overwritten by every
+    # video, so it described only the last video to start and its hash in
+    # run_summary.json was meaningless.
     config_copy_yaml = {
         'directories': directory_config.to_dict(),
         'source': source_config.to_dict(),
@@ -519,10 +524,10 @@ def main(
         'insect_tracking': insect_config.to_dict(),
         'flower_tracking': flower_config.to_dict()
     }
- 
-    # # Save the updated YAML file to the Data directory in format YYYYMMDD_HHMMSS.yaml
-    with open(output_parent_directory / "config_copy.yaml", 'w') as f:
+    with open(output_directory / "config_copy.yaml", 'w') as f:
         yaml.dump(config_copy_yaml, f)
+    from polytrack.run_summary import config_settings_sha256
+    settings_hash = config_settings_sha256(config_copy_yaml)
 
     # Update the output directory in the config file
     directory_config.output = output_directory
@@ -543,7 +548,7 @@ def main(
         LOGGER.info(
             f"Rescaled {len(scaling_report['changes'])} settings "
             f"(pixels x{scaling_report['pixel_factor']:.3f}, frames x{scaling_report['frame_factor']:.3f})")
-        with open(output_parent_directory / "config_scaled.yaml", 'w') as f:
+        with open(output_directory / "config_scaled.yaml", 'w') as f:
             yaml.dump({'insect_tracking': scaled_insect, 'flower_tracking': scaled_flower,
                        'scaling': scaling_report}, f)
 
@@ -577,6 +582,11 @@ def main(
             video_resolution = video_resolution,
             framerate = framerate)
 
+    # Ultralytics (imported by the detectors above) switches OpenCV to one
+    # thread; give it its threads back for background subtraction and friends.
+    from polytrack.runtime import restore_opencv_threads
+    restore_opencv_threads()
+
     track_and_record = TracknRecord(
         video_source = directory_config.source,
         RecordTracks = record_tracks,
@@ -590,7 +600,8 @@ def main(
         start_frame = getattr(source_config, "start_frame", 0) or 0,
         video_index = video_index,
         total_videos = total_videos,
-        live_progress = live_progress)
+        live_progress = live_progress,
+        config_settings_hash = settings_hash)
     
     
     # Run the TracknRecord instance
@@ -929,6 +940,9 @@ def cli_main() -> None:
     if start_frame is not None and start_frame < 1:
         raise SystemExit("--start-frame must be a positive frame number.")
     num_workers = max(1, args.num_workers)
+    # Lets each process size its OpenCV thread pool (polytrack.runtime); a
+    # value already set by a batch script running several processes wins.
+    os.environ.setdefault("POLYTRACK_WORKERS", str(num_workers))
     gpu_ids = [g.strip() for g in args.gpu_ids.split(",") if g.strip()] if args.gpu_ids else None
 
     if num_workers > 1:

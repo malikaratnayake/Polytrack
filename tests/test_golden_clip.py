@@ -14,6 +14,9 @@ import pytest
 import yaml
 from pathlib import Path
 
+import polytrack
+from polytrack import run_summary
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIRST_MOVING_FRAME = 30   # 0-based; the CSV is 1-indexed
 N_FRAMES = 150
@@ -83,6 +86,21 @@ def test_run_summary_is_written_and_healthy(golden_run):
     assert summary["stats"]["dl_calls"] == 0
     assert summary["video"]["sha256_first_16MB"]
     assert summary["flags"] == []
+
+
+def test_each_video_keeps_its_own_config_copy_and_the_summary_hashes_it(golden_run):
+    """Audit A17: the copy used to be one file in the parent folder that every
+    video overwrote, so its hash in the summary described the wrong run."""
+    copy = golden_run / "config_copy.yaml"
+    assert copy.exists()
+    assert not (golden_run.parent / "config_copy.yaml").exists()
+    config = yaml.safe_load(copy.read_text())
+    assert Path(config["directories"]["source"]).stem == "clip"
+    summary = json.loads((golden_run / "run_summary.json").read_text())
+    assert summary["config_copy_sha256"] == run_summary._sha256(copy)
+    assert summary["config_settings_sha256"] == run_summary.config_settings_sha256(config)
+    assert summary["polytrack_version"] == polytrack.__version__
+    assert summary["code_sha256"]
 
 
 def test_run_summary_records_tracking_settings_and_how_tracks_were_born(golden_run):
@@ -171,7 +189,7 @@ def test_half_resolution_clip_tracks_agree_when_reference_width_is_set(golden_ru
     assert not list(unscaled.rglob("clip_insect_*.csv")), "premise: the unscaled run loses this insect"
 
     scaled = _run_half(tmp_path, "scaled", 480)
-    assert (tmp_path / "scaled" / "out" / "Polytrack" / "config_scaled.yaml").exists()
+    assert (scaled / "config_scaled.yaml").exists()
     df = _track_rows(scaled)
     assert len(df) >= 100
     errors = [np.hypot(2 * r.x - _truth(int(r.nframe) - 1)[0], 2 * r.y - _truth(int(r.nframe) - 1)[1])

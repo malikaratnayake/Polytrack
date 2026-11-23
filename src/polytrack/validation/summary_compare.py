@@ -35,6 +35,13 @@ RATES = (
 )
 
 
+# Run-summary fields that say what produced a video's output (run_summary.py).
+PROVENANCE_KEYS = ("polytrack_version", "git_commit", "code_sha256", "config_settings_sha256")
+
+# Per-video extremes: the run value is the largest over videos, not the sum.
+MAX_KEYS = {"slowest_frame_seconds", "peak_rss_mb", "wind_longest_episode_frames"}
+
+
 def load_summaries(root: str | Path) -> list[dict]:
     return [json.loads(p.read_text()) for p in sorted(Path(root).glob("*/run_summary.json"))]
 
@@ -46,12 +53,31 @@ def aggregate(summaries: list[dict]) -> dict:
     settings = None
     mixed = 0
     flags = 0
+    worst = -1.0
+    seen = {key: {} for key in PROVENANCE_KEYS}
+    dirty = unknown_commit = 0
     for s in summaries:
+        for key in PROVENANCE_KEYS:
+            value = s.get(key)
+            if value:
+                seen[key][value] = seen[key].get(value, 0) + 1
+        if s.get("git_dirty"):
+            dirty += 1
+        if "code_sha256" in s and s.get("git_commit") is None:
+            unknown_commit += 1
         stats = s.get("stats", {})
         for key, value in stats.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
-            totals[key] = totals.get(key, 0) + value
+            if key in MAX_KEYS:
+                totals[key] = max(totals.get(key, value), value)
+            elif key != "slowest_frame_number":
+                totals[key] = totals.get(key, 0) + value
+        sec = stats.get("slowest_frame_seconds")
+        if isinstance(sec, (int, float)) and sec > worst and "slowest_frame_number" in stats:
+            # the frame number only means something next to its own video
+            worst = sec
+            totals["slowest_frame_number"] = stats["slowest_frame_number"]
         mine = stats.get("tracking_settings")
         if mine is not None:
             if settings is None:
@@ -60,7 +86,8 @@ def aggregate(summaries: list[dict]) -> dict:
                 mixed += 1
         flags += len(s.get("flags", []))
     return {"videos": len(summaries), "totals": totals, "settings": settings or {},
-            "videos_with_other_settings": mixed, "flag_count": flags}
+            "videos_with_other_settings": mixed, "flag_count": flags,
+            "provenance": {"values": seen, "videos_dirty": dirty, "videos_unknown_commit": unknown_commit}}
 
 
 def _rate(totals: dict, spec: tuple):
@@ -83,7 +110,8 @@ def format_report(aggs: list[dict], names: list[str]) -> str:
     row("", names)
     row("videos", [a["videos"] for a in aggs])
     row("health flags raised (all videos)", [a["flag_count"] for a in aggs])
-    out.append("\n-- counters (summed over videos)")
+    out.append("\n-- counters (summed over videos; " + ", ".join(sorted(MAX_KEYS))
+               + " are the largest single video, slowest_frame_number is that frame)")
     keys = sorted({k for a in aggs for k in a["totals"]})
     for key in keys:
         vals = [a["totals"].get(key) for a in aggs]
@@ -94,6 +122,14 @@ def format_report(aggs: list[dict], names: list[str]) -> str:
         if all(v is None for v in vals):
             continue
         row(spec[0], ["-" if v is None else f"{v:.3f}" for v in vals])
+    out.append("\n-- provenance (what produced the videos of each run)")
+    for label, key in (("distinct polytrack versions", "polytrack_version"),
+                       ("distinct git commits", "git_commit"),
+                       ("distinct code versions (code_sha256)", "code_sha256"),
+                       ("distinct settings (config_settings_sha256)", "config_settings_sha256")):
+        row(label, [len(a["provenance"]["values"][key]) if a["provenance"]["values"][key] else "-" for a in aggs])
+    row("videos run on uncommitted code", [a["provenance"]["videos_dirty"] for a in aggs])
+    row("videos with no git commit recorded", [a["provenance"]["videos_unknown_commit"] for a in aggs])
     out.append("\n-- tracking settings (first video of each run)")
     setting_keys = sorted({k for a in aggs for k in a["settings"]})
     for key in setting_keys:
@@ -103,6 +139,13 @@ def format_report(aggs: list[dict], names: list[str]) -> str:
         if marker:
             out[-1] += marker
     for n, a in zip(names, aggs):
+        for key, what in (("code_sha256", "code versions"), ("config_settings_sha256", "config settings")):
+            counts = a["provenance"]["values"][key]
+            if len(counts) > 1:
+                detail = ", ".join(f"{v} x{c}" for v, c in sorted(counts.items(), key=lambda kv: -kv[1]))
+                out.append(f"WARNING: '{n}' mixes {len(counts)} {what} ({key}: {detail})")
+        if a["provenance"]["videos_dirty"]:
+            out.append(f"WARNING: {a['provenance']['videos_dirty']} video(s) in '{n}' ran on uncommitted code")
         if a["videos_with_other_settings"]:
             out.append(f"WARNING: {a['videos_with_other_settings']} video(s) in '{n}' used different tracking settings than its first video")
     return "\n".join(out)

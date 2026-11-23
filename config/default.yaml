@@ -149,6 +149,7 @@ insect_tracking:
   # in insect_recorder.py.
   verified_confidence_ratio_threshold: 0.25
   stationary_verified_max_displacement: 6.0  # If dl_confirmed_ratio is 1.0 but displacement is below this, save as unverified.
+  stationary_verified_min_spread: 0.0        # A track whose positions stay within this many px of their centre (90th percentile) is never verified: spent flowers and other static things the detector keeps boxing. 0 = off; about 5 on 1080p footage. Spread is in verification_Info.csv, so this can be re-tuned afterwards.
 
   # Optional: score every saved track with TRAIT, a trajectory-shape
   # insect/not-insect classifier (see src/polytrack/trait_classifier.py). Purely

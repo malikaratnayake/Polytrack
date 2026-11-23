@@ -36,6 +36,7 @@ PIXELS = (
     ("new_track_distance_thresh",),
     ("new_track_pending_match_distance",),
     ("stationary_verified_max_displacement",),
+    ("stationary_verified_min_spread",),
     ("edge_analysis", "edge_pixels"),
     ("detector_properties", "fgbg_detection", "dilate_kernel_size"),
     ("detector_properties", "fgbg_detection", "refine_roi_padding"),

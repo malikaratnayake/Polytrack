@@ -62,3 +62,35 @@ def test_small_frames_are_left_alone():
     base = np.zeros((0, 6))
     assert t._add_native_crop_detections(np.zeros((720, 1000, 3), np.uint8), base, None) is base
     assert t.insect_detector.calls == []
+
+
+class _BatchingDetector(_FakeDetector):
+    """Same behaviour as _FakeDetector, plus a batched entry point."""
+    def __init__(self):
+        super().__init__()
+        self.batches = []
+
+    def predict_batch(self, frames, **kw):
+        self.batches.append(len(frames))
+        return [self.predict(f, **kw) for f in frames]
+
+
+def _tracker_with(detector):
+    t = InsectTracker.__new__(InsectTracker)
+    t.insect_detector = detector
+    t.min_detector_confidence, t.tracking_insect_classes = 0.1, [0]
+    t.insect_iou_threshold, t.dl_image_size = 0.5, [1024, 1024]
+    t.native_crops, t.native_crop_size, t.native_crop_max = True, 640, 6
+    t.predictions = np.zeros((0, 3))
+    return t
+
+
+def test_crops_go_through_the_detector_in_one_batch_with_the_same_result():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    motion = np.array([[300.0, 200.0], [1000.0, 500.0], [1700.0, 900.0]])
+    one_by_one = _tracker_with(_FakeDetector())._add_native_crop_detections(frame, np.zeros((0, 6)), motion)
+    batching = _BatchingDetector()
+    batched = _tracker_with(batching)._add_native_crop_detections(frame, np.zeros((0, 6)), motion)
+    assert batching.batches == [3]
+    np.testing.assert_array_equal(batched, one_by_one)
+    assert len(batched) == 3

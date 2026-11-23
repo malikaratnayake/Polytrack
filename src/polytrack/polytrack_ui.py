@@ -1100,6 +1100,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Stationary verified limit",
                   Stepper(6.0, 0.0, 5000.0, 0.5, is_float=True, decimals=1, unit="px"),
                   ["insect_tracking", "stationary_verified_max_displacement"], "num")
+        self._add(v, "Static track limit",
+                  Stepper(0.0, 0.0, 5000.0, 0.5, is_float=True, decimals=1, unit="px"),
+                  ["insect_tracking", "stationary_verified_min_spread"], "num")
         self._add(v, "Enable TRAIT scoring",
                   ToggleSwitch(), ["insect_tracking", "trait", "enabled"], "bool")
         self._add(v, "TRAIT threshold",

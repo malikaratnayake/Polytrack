@@ -50,3 +50,57 @@ def test_missing_counters_do_not_break_the_report(tmp_path):
     _write(root, "v0", {"frames_processed": 100})        # a pre-v6.1 summary
     text = compare_roots([str(root)], ["old"])
     assert "videos" in text
+
+
+def test_per_video_extremes_take_the_largest_not_the_sum():
+    from polytrack.validation.summary_compare import aggregate
+    a = {"stats": {"slowest_frame_seconds": 3.0, "slowest_frame_number": 50, "peak_rss_mb": 900.0,
+                   "wind_longest_episode_frames": 10, "frames_processed": 100}}
+    b = {"stats": {"slowest_frame_seconds": 9.0, "slowest_frame_number": 7, "peak_rss_mb": 800.0,
+                   "wind_longest_episode_frames": 4, "frames_processed": 100}}
+    t = aggregate([a, b])["totals"]
+    assert t["slowest_frame_seconds"] == 9.0 and t["slowest_frame_number"] == 7
+    assert t["peak_rss_mb"] == 900.0 and t["wind_longest_episode_frames"] == 10
+    assert t["frames_processed"] == 200
+
+
+def _provenance(code, config="cfg1", commit="abc123", dirty=False):
+    return {"code_sha256": code, "config_settings_sha256": config, "git_commit": commit,
+            "git_dirty": dirty, "polytrack_version": "6.1.0"}
+
+
+def _write_with(root, video, extra):
+    d = root / video
+    d.mkdir(parents=True)
+    (d / "run_summary.json").write_text(json.dumps({"stats": {"frames_processed": 10}, "flags": [], **extra}))
+
+
+def test_a_batch_that_mixes_code_or_settings_is_called_out(tmp_path):
+    root = tmp_path / "batch"
+    _write_with(root, "v0", _provenance("aaaa"))
+    _write_with(root, "v1", _provenance("aaaa"))
+    _write_with(root, "v2", _provenance("bbbb", config="cfg2", dirty=True))
+    agg = aggregate(load_summaries(root))
+    assert agg["provenance"]["values"]["code_sha256"] == {"aaaa": 2, "bbbb": 1}
+    assert agg["provenance"]["videos_dirty"] == 1
+    text = compare_roots([str(root)], ["batch"])
+    assert "mixes 2 code versions" in text and "aaaa x2" in text and "bbbb x1" in text
+    assert "mixes 2 config settings" in text
+    assert "1 video(s) in 'batch' ran on uncommitted code" in text
+
+
+def test_a_consistent_batch_has_no_provenance_warning(tmp_path):
+    root = tmp_path / "batch"
+    for i in range(3):
+        _write_with(root, f"v{i}", _provenance("aaaa"))
+    text = compare_roots([str(root)], ["batch"])
+    assert "distinct code versions" in text
+    assert "WARNING" not in text
+
+
+def test_summaries_without_provenance_fields_still_report(tmp_path):
+    root = tmp_path / "old"
+    _write(root, "v0", {"frames_processed": 100})
+    agg = aggregate(load_summaries(root))
+    assert agg["provenance"]["videos_dirty"] == 0 and agg["provenance"]["videos_unknown_commit"] == 0
+    assert "videos with no git commit recorded" in compare_roots([str(root)], ["old"])

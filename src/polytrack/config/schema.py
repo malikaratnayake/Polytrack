@@ -585,6 +585,16 @@ SCHEMA: tuple[Field, ...] = (
           "marked verified.",
           SEC_INSECT, "Which tracks get saved", value_range=(0.0, None), widget="num",
           widget_opts={"unit": "px"}),
+    Field(("insect_tracking", "stationary_verified_min_spread"), float, 0.0,
+          "Static track limit",
+          "Rejects “insects” that stay in one place, such as a spent flower the AI detector "
+          "keeps finding. If a track's positions stay within this many pixels of its centre "
+          "(measured as the 90th percentile, so a few stray points do not count) it is saved, "
+          "but not marked verified - whatever the AI detector said. 0 turns the rule off. "
+          "About 5 px on 1080p footage separated static flowers from every labelled insect "
+          "in the site A data; check your own footage before relying on it.",
+          SEC_INSECT, "Which tracks get saved", value_range=(0.0, None), widget="num",
+          widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "trait", "enabled"), bool, False, "Enable TRAIT scoring",
           "Scores every saved track on the shape of its path using TRAIT, a separate "
           "classifier that recognises insect-like movement. The score is recorded alongside "

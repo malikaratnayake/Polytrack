@@ -270,3 +270,83 @@ def test_rfdetr_one_number_means_a_square_of_that_side():
     assert backend._resolve_shape([640]) == (640, 640)
     assert backend._resolve_shape([1280, 736]) == (736, 1280)
     assert backend._resolve_shape(None) is None
+
+
+# ---- batched detection (UltralyticsBackend.predict_batch) ----
+
+class _BatchBox:
+    def __init__(self, rows):
+        t = np.asarray(rows, dtype=float).reshape(-1, 6)
+        self.xyxy, self.conf, self.cls = t[:, :4], t[:, 5], t[:, 4]
+
+    def cpu(self):
+        return self
+
+
+class _BatchResult:
+    def __init__(self, rows):
+        self.boxes = _BatchBox(rows)
+
+
+class _BatchYolo:
+    """Returns one result per image, boxes derived from the image's first pixel."""
+    def __init__(self, fail_on_batch=False, short=False):
+        self.calls, self.fail_on_batch, self.short = [], fail_on_batch, short
+
+    def predict(self, **kwargs):
+        source = kwargs["source"]
+        self.calls.append(len(source) if isinstance(source, list) else 1)
+        if isinstance(source, list) and self.fail_on_batch:
+            raise RuntimeError("engine built for batch size 1")
+        images = source if isinstance(source, list) else [source]
+        out = [_BatchResult([[10, 10, 20, 20, 0, 0.5 + 0.01 * int(im[0, 0, 0])]]) for im in images]
+        return out[:-1] if (self.short and isinstance(source, list)) else out
+
+
+def _batch_backend(model):
+    backend = UltralyticsBackend.__new__(UltralyticsBackend)
+    backend.model, backend.device, backend.use_fp16 = model, "cpu", False
+    return backend
+
+
+def _images(n):
+    return [np.full((8, 8, 3), i, np.uint8) for i in range(n)]
+
+
+def test_predict_batch_is_one_call_and_matches_single_calls():
+    backend = _batch_backend(_BatchYolo())
+    batched = backend.predict_batch(_images(4), 0.1, classes=[0], image_size=[640, 640])
+    assert backend.model.calls == [4]                           # a single forward pass
+    singles = [backend.predict(im, 0.1, classes=[0], image_size=[640, 640]) for im in _images(4)]
+    assert len(batched) == 4
+    for a, b in zip(batched, singles):
+        np.testing.assert_allclose(a, b)
+
+
+def test_predict_batch_with_zero_or_one_image_needs_no_batching():
+    backend = _batch_backend(_BatchYolo())
+    assert backend.predict_batch([], 0.1) == []
+    assert len(backend.predict_batch(_images(1), 0.1)) == 1
+    assert backend.model.calls == [1]
+
+
+@pytest.mark.parametrize("kwargs", [dict(fail_on_batch=True), dict(short=True)])
+def test_a_failed_batch_falls_back_to_one_image_at_a_time_and_stays_there(kwargs):
+    backend = _batch_backend(_BatchYolo(**kwargs))
+    out = backend.predict_batch(_images(3), 0.1)
+    assert len(out) == 3 and all(len(o) == 1 for o in out)
+    assert backend._batch_ok is False
+    backend.model.calls.clear()
+    backend.predict_batch(_images(3), 0.1)
+    assert backend.model.calls == [1, 1, 1]                     # no further batch attempts
+
+
+def test_base_class_default_loops_over_predict():
+    from polytrack.detection_backends import DetectionBackend
+
+    class One(DetectionBackend):
+        def predict(self, frame, confidence, **kw):
+            return np.array([[0, 0, 1, 1, 0, float(frame[0, 0, 0])]])
+
+    out = One().predict_batch(_images(3), 0.1)
+    assert [float(o[0, 5]) for o in out] == [0.0, 1.0, 2.0]

@@ -41,7 +41,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
-from polytrack.track_verification import is_verified
+from polytrack.track_verification import is_verified, track_spread
 from polytrack.validation.discovery import discover_verification_rows, norm_path
 from polytrack.validation.tracks import load_track_csv, track_points_by_frame
 
@@ -426,6 +426,7 @@ VERIFICATION_COLUMNS = (
     "filename", "verification", "confidence", "track_length", "detected_frames",
     "distance", "displacement", "dl_confirmed_ratio", "trait_score", "trait_label",
     "confidence_mean", "confidence_median", "dl_detection_count",
+    "spread",
 )
 
 
@@ -435,7 +436,8 @@ def _fmt(value, digits: int = 6) -> str:
 
 def _verification_row(filename: str, merged: pd.DataFrame,
                       verified_ratio_threshold: float = 0.25,
-                      stationary_max_displacement: float = 6.0) -> dict:
+                      stationary_max_displacement: float = 6.0,
+                      stationary_min_spread: float = 0.0) -> dict:
     """Best-effort *_verification_Info.csv row for a merged track, matching
     insect_recorder.VERIFICATION_COLUMNS so analyze_run.py and
     evaluate_annotations.py read it unchanged. TRAIT scoring and the
@@ -456,6 +458,7 @@ def _verification_row(filename: str, merged: pd.DataFrame,
     track_length = int(last["nframe"] - first["nframe"] + 1)
     detected_frames = len(valid)
     displacement = float(np.hypot(last["x"] - first["x"], last["y"] - first["y"]))
+    spread = track_spread(valid["x"].astype(float), valid["y"].astype(float))
     diffs = valid[["x", "y"]].astype(float).diff().dropna()
     distance = float(np.hypot(diffs["x"], diffs["y"]).sum()) if not diffs.empty else 0.0
 
@@ -477,7 +480,8 @@ def _verification_row(filename: str, merged: pd.DataFrame,
         "filename": filename,
         "verification": str(is_verified(
             dl_detection_count > 0, dl_confirmed_ratio, displacement,
-            verified_ratio_threshold, stationary_max_displacement)),
+            verified_ratio_threshold, stationary_max_displacement,
+            spread=spread, min_spread=stationary_min_spread)),
         "confidence": "",
         "track_length": track_length,
         "detected_frames": detected_frames,
@@ -489,6 +493,7 @@ def _verification_row(filename: str, merged: pd.DataFrame,
         "confidence_mean": _fmt(confidence_mean),
         "confidence_median": _fmt(confidence_median),
         "dl_detection_count": dl_detection_count,
+        "spread": _fmt(spread, 3),
     }
 
 
@@ -510,7 +515,8 @@ def _infer_video_name(tracklets: list[Tracklet], out_dir: Path) -> str:
 
 def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path,
                        verified_ratio_threshold: float = 0.25,
-                       stationary_max_displacement: float = 6.0) -> Path:
+                       stationary_max_displacement: float = 6.0,
+                       stationary_min_spread: float = 0.0) -> Path:
     """Write every chain's merged trajectory as a CSV under out_dir (same
     Polytrack schema as the input, so analyze_run.py, evaluate_annotations.py,
     and the Validation UI can run on it unchanged), a regenerated
@@ -533,7 +539,8 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
         merged = _reorder_for_polytrack_schema(merge_tracklets(chain, by_key))
         merged.to_csv(out_dir / f"{new_id}.csv", index=False)
         verification_rows.append(_verification_row(f"{new_id}.csv", merged,
-                                                   verified_ratio_threshold, stationary_max_displacement))
+                                                   verified_ratio_threshold, stationary_max_displacement,
+                                                   stationary_min_spread))
 
         for i, old_id in enumerate(chain):
             link = link_by_pair.get((old_id, chain[i + 1])) if i + 1 < len(chain) else None

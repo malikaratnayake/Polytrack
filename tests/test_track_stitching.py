@@ -172,3 +172,24 @@ def test_appearance_cost_extra_term_can_reject_link():
 
     links = generate_candidate_links([a, b], cfg, appearance_fn=bad_appearance)
     assert links == []
+
+
+# --- audit A9: the stitched verification row applies the same spread rule ------------
+
+def _static_flower_track(n=20):
+    rows = [{"nframe": i + 1, "x": 50 + (i % 3), "y": 50 + (i % 2),
+             "detection_method": "dl" if i % 2 == 0 else "fgbg",
+             "confidence": 0.8 if i % 2 == 0 else None} for i in range(n)]
+    return pd.DataFrame(rows)
+
+
+def test_stitched_verification_row_records_spread_and_applies_the_limit():
+    from polytrack.track_stitching import _verification_row
+    df = _static_flower_track()
+    off = _verification_row("t.csv", df)
+    assert off["verification"] == "True" and 0 < float(off["spread"]) < 2
+    on = _verification_row("t.csv", df, stationary_min_spread=5.0)
+    assert on["verification"] == "False"
+    moving = _verification_row("t.csv", _linear_track_df(list(range(1, 21)), 0, 0, 8, 0).assign(confidence=0.9),
+                               stationary_min_spread=5.0)
+    assert moving["verification"] == "True" and float(moving["spread"]) > 20

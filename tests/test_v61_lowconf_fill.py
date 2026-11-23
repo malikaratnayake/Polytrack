@@ -94,11 +94,11 @@ def test_a_filled_row_is_written_as_dl_low_with_its_confidence(tmp_path):
     assert r.missing_counts[1] == 0
 
 
-def test_dl_low_rows_count_as_floor_cleared_evidence_but_not_confirmed_hits(tmp_path):
+def test_dl_low_rows_are_positions_not_verification_evidence(tmp_path):
     r = _make_recorder(tmp_path)
     rows = [[1, 10, 10, None, 100, "fgbg", None], [2, 11, 10, None, 100, "dl_low", 0.15],
             [3, 12, 10, None, 100, "fgbg", None], [4, 13, 10, None, 100, "dl", 0.9]]
-    assert r._dl_confirmed_ratio(rows) == pytest.approx(2 / 4)
+    assert r._dl_confirmed_ratio(rows) == pytest.approx(1 / 4)        # dl_low dilutes, never adds
     assert r._dl_confidence_values(rows) == [0.9]                    # dl_low is not a confirmed detection
 
 

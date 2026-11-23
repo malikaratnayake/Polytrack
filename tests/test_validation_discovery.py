@@ -46,6 +46,14 @@ def test_discover_verification_rows_reads_new_schema(tmp_path):
     assert row["dl_category"] == "verified"
 
 
+def test_discover_verification_rows_reads_the_spread_column(tmp_path):
+    _write_csv(tmp_path / "video_verification_Info.csv", NEW_HEADER + ["spread"], [
+        ["a.csv", "True", "0.9", 20, 20, 5, 4, "1.0", "0.8", "insect", "0.7", "0.75", 3, "2.5"],
+    ])
+    (tmp_path / "a.csv").write_text("nframe, x, y\n1,1,1\n")
+    assert discover_verification_rows(tmp_path)[0]["spread"] == 2.5
+
+
 def test_discover_verification_rows_old_schema_new_keys_are_none(tmp_path):
     _write_csv(tmp_path / "video_verification_Info.csv", OLD_HEADER, [
         ["a.csv", "False", "0.4", 10, 10, 2, 1, "0.5", "", ""],
