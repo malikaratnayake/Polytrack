@@ -595,6 +595,15 @@ SCHEMA: tuple[Field, ...] = (
           "in the site A data; check your own footage before relying on it.",
           SEC_INSECT, "Which tracks get saved", value_range=(0.0, None), widget="num",
           widget_opts={"unit": "px"}, tier="expert"),
+    Field(("insect_tracking", "stationary_verified_spread_window"), int, 0,
+          "Static track window",
+          "Makes the static track limit look at stretches of the track instead of the whole "
+          "track. A track is static only if its positions stay close together in every "
+          "stretch of this many consecutive detections (about 250 is a good start). This "
+          "stops a long track that mostly sits still, such as a bee feeding on one flower "
+          "and then flying off, from being rejected. 0 uses the whole track.",
+          SEC_INSECT, "Which tracks get saved", value_range=(0, None), widget="num",
+          tier="expert"),
     Field(("insect_tracking", "trait", "enabled"), bool, False, "Enable TRAIT scoring",
           "Scores every saved track on the shape of its path using TRAIT, a separate "
           "classifier that recognises insect-like movement. The score is recorded alongside "

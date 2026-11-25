@@ -56,10 +56,11 @@ def test_nothing_to_do_means_no_detector_call():
 
 # ---- timing and watchdog ---------------------------------------------------------------
 
-def _runner(limit=1.0):
+def _runner(limit=1.0, warmup=0):
     from polytrack.main import TracknRecord
     r = TracknRecord.__new__(TracknRecord)
     r.TrackInsects = SimpleNamespace(slow_frame_warn_seconds=limit)
+    r.SLOW_FRAME_WARMUP = warmup
     return r
 
 
@@ -79,6 +80,32 @@ def test_a_slow_frame_is_warned_about_with_its_stage_breakdown(caplog):
         r._note_frame_timing(7, 0.1, 5.0, 0.2)
     assert any("Slow frame 7" in m and "tracker 5.0s" in m for m in caplog.messages)
     assert r.TrackInsects.run_stats["slow_frames"] == 1
+
+
+def test_warm_up_frames_are_logged_but_not_counted_as_slow(caplog):
+    """The first frames load the model and tune cuDNN: 77 s on frame 6 of the first site A video."""
+    r = _runner(limit=1.0, warmup=3)
+    with caplog.at_level(logging.WARNING):
+        r._note_frame_timing(2, 0.1, 77.0, 0.2)
+    s = r.TrackInsects.run_stats
+    assert any("warm-up" in m for m in caplog.messages)
+    assert "slow_frames" not in s and "slowest_frame_seconds" not in s
+    assert s["warmup_seconds"] == pytest.approx(77.3)
+    assert s["seconds_track"] == pytest.approx(77.0)           # the time is still accounted for
+
+
+def test_a_stall_after_the_warm_up_is_still_counted():
+    r = _runner(limit=1.0, warmup=2)
+    r._note_frame_timing(1, 0.1, 5.0, 0.1)
+    r._note_frame_timing(2, 0.1, 5.0, 0.1)
+    r._note_frame_timing(3, 0.1, 5.0, 0.1)
+    s = r.TrackInsects.run_stats
+    assert s["slow_frames"] == 1 and s["slowest_frame_number"] == 3
+
+
+def test_the_real_class_has_a_positive_warm_up():
+    from polytrack.main import TracknRecord
+    assert TracknRecord.SLOW_FRAME_WARMUP > 0
 
 
 def test_watchdog_can_be_switched_off(caplog):

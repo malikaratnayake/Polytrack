@@ -117,3 +117,52 @@ def test_the_run_summary_snapshot_names_the_verification_settings(tmp_path):
     assert snap["stationary_verified_min_spread"] == 5.0
     assert {"min_track_length", "verified_confidence_ratio_threshold",
             "stationary_verified_max_displacement"} <= set(snap)
+
+
+# ---- windowed spread -----------------------------------------------------------
+
+def _sits_then_leaves(still=900, move=40):
+    """A bee on one flower for `still` frames, then 40 frames of flight."""
+    rows = [[1 + i, 50 + (i % 3) - 1, 50 + (i % 2), None, 100,
+             "dl" if i % 2 == 0 else "fgbg", 0.8 if i % 2 == 0 else None] for i in range(still)]
+    rows += [[1 + still + i, 50 + 8 * (i + 1), 50, None, 100, "dl", 0.8] for i in range(move)]
+    return rows
+
+
+def test_the_window_is_off_by_default_and_uses_the_whole_track(tmp_path):
+    r = _make_recorder(tmp_path)
+    assert r.stationary_verified_spread_window == 0
+    r.stationary_verified_min_spread = 12.0
+    _track(r, _sits_then_leaves())
+    r.save_track(0, _force=True)
+    (row,) = _info(r)
+    assert row["verification"] == "False"                     # whole-track spread is small
+    assert float(row["spread_windowed"]) >= 12                # but a window holds the flight: the column shows it
+
+
+def test_a_windowed_rule_keeps_a_track_that_sits_and_then_leaves(tmp_path):
+    r = _make_recorder(tmp_path)
+    r.stationary_verified_min_spread = 12.0
+    r.stationary_verified_spread_window = 250
+    _track(r, _sits_then_leaves())
+    r.save_track(0, _force=True)
+    (row,) = _info(r)
+    assert row["verification"] == "True"
+    assert r.track_stats["verified_blocked_static"] == 0
+
+
+def test_a_windowed_rule_still_blocks_a_static_track(tmp_path):
+    r = _make_recorder(tmp_path)
+    r.stationary_verified_min_spread = 12.0
+    r.stationary_verified_spread_window = 250
+    _track(r, _static(400))
+    r.save_track(0, _force=True)
+    (row,) = _info(r)
+    assert row["verification"] == "False" and float(row["spread_windowed"]) < 3
+    assert r.track_stats["verified_blocked_static"] == 1
+
+
+def test_the_window_is_in_the_run_summary_snapshot(tmp_path):
+    r = _make_recorder(tmp_path)
+    r.stationary_verified_spread_window = 250
+    assert r.settings_snapshot()["stationary_verified_spread_window"] == 250

@@ -34,6 +34,11 @@
 #   TIME_LIMIT_SECONDS  must match --time (default 23 h); no new video is started when
 #                     less than MIN_SECONDS_LEFT (default 30 min) remains
 #
+# Provenance: submit with POLYTRACK_GIT_COMMIT=$(git rev-parse HEAD) (and optionally
+# POLYTRACK_GIT_BRANCH, POLYTRACK_GIT_DIRTY=1) when the code on the cluster has no .git.
+# A SIGTERM (time limit, scancel) now stops the running video cleanly: tracks found so
+# far are saved, the folder is marked INTERRUPTED, and the video is redone on resume.
+#
 # Resume: a video is skipped when its run_summary.json exists. A folder without one
 # (job killed, video unreadable) is deleted and redone, so resubmitting the same command
 # finishes the batch; python tools/make_video_list.py ... --done-in $OUT_ROOT lists what is left.
@@ -85,6 +90,18 @@ GIT="git -c safe.directory=* -C $REPO_DIR"
 echo "Code: $($GIT rev-parse --short HEAD 2>/dev/null || echo 'no git information') on branch $($GIT rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
 if [ -n "$($GIT status --porcelain --untracked-files=normal -- src/polytrack 2>/dev/null)" ]; then
     echo "WARNING: uncommitted changes under src/polytrack; run_summary.json will say git_dirty=true"
+fi
+# A copy of the code without a .git folder cannot tell its own commit, so every
+# run_summary.json said git_commit null. Give it the commit: either from the
+# submitting shell (POLYTRACK_GIT_COMMIT=$(git rev-parse HEAD) sbatch ...) or, when
+# git works on the node, from the repository here. Git's own answer wins in Python.
+if [ -z "${POLYTRACK_GIT_COMMIT:-}" ]; then
+    POLYTRACK_GIT_COMMIT=$($GIT rev-parse HEAD 2>/dev/null || true)
+    POLYTRACK_GIT_BRANCH=$($GIT rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+fi
+export POLYTRACK_GIT_COMMIT POLYTRACK_GIT_BRANCH POLYTRACK_GIT_DIRTY
+if [ -z "$POLYTRACK_GIT_COMMIT" ]; then
+    echo "WARNING: no commit known; run_summary.json will say git_commit null. Submit with POLYTRACK_GIT_COMMIT=\$(git rev-parse HEAD) sbatch ..."
 fi
 if command -v sha256sum >/dev/null 2>&1; then
     echo "Config: $CONFIG_FILE (sha256 $(sha256sum "$CONFIG_FILE" | cut -c1-16))"

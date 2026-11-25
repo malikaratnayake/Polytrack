@@ -41,20 +41,43 @@ def is_stationary_dl_track(dl_confirmed_ratio: float | None,
 
 SPREAD_PERCENTILE = 90.0
 
+# Window length (detected positions) used for the windowed spread when the
+# spread column is written without a configured window, so the column can
+# always be re-tuned afterwards.
+DEFAULT_SPREAD_WINDOW = 250
 
-def track_spread(xs: Iterable[float], ys: Iterable[float]) -> float | None:
+
+def _spread_of(x: np.ndarray, y: np.ndarray) -> float:
+    return float(np.percentile(np.hypot(x - np.median(x), y - np.median(y)), SPREAD_PERCENTILE))
+
+
+def track_spread(xs: Iterable[float], ys: Iterable[float], window: int = 0) -> float | None:
     """How far a track strays from its own centre: the 90th percentile of the
     distance of its positions from their median position, in pixels. Unlike
     start-to-end displacement it does not depend on where the track began or
     ended, and a few outliers do not move it. None for a track with no
-    position."""
+    position.
+
+    window > 0 gives the windowed spread: the largest such value over every
+    window of that many consecutive positions (step window // 3, plus one
+    window ending at the last position), or the whole-track value when the
+    track has no more positions than the window. A bee that sits on a flower
+    inside a long track makes the whole-track spread small, but some window
+    of the track still contains it moving; a static object has a small spread
+    in every window."""
     x = np.asarray([v for v in xs if v is not None], dtype=float)
     y = np.asarray([v for v in ys if v is not None], dtype=float)
     n = min(len(x), len(y))
     if n == 0:
         return None
     x, y = x[:n], y[:n]
-    return float(np.percentile(np.hypot(x - np.median(x), y - np.median(y)), SPREAD_PERCENTILE))
+    window = int(window or 0)
+    if window <= 0 or n <= window:
+        return _spread_of(x, y)
+    step = max(1, window // 3)
+    starts = set(range(0, n - window + 1, step))
+    starts.add(n - window)
+    return max(_spread_of(x[s:s + window], y[s:s + window]) for s in sorted(starts))
 
 
 def is_static_track(spread: float | None, min_spread: float) -> bool:

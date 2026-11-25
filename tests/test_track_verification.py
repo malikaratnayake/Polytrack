@@ -20,7 +20,7 @@ def test_stationary_rule_fires_just_below_ratio_one():
 
 import pytest
 
-from polytrack.track_verification import is_static_track, track_spread
+from polytrack.track_verification import DEFAULT_SPREAD_WINDOW, is_static_track, track_spread
 
 
 def test_spread_is_the_90th_percentile_distance_from_the_median_position():
@@ -47,3 +47,39 @@ def test_a_static_track_with_a_modest_dl_ratio_is_no_longer_verified():
     assert is_verified(*args, spread=2.0, min_spread=0.0)
     assert not is_verified(*args, spread=2.0, min_spread=5.0)
     assert is_verified(*args, spread=30.0, min_spread=5.0)      # a moving track is unaffected
+
+
+def test_windowed_spread_equals_the_whole_track_spread_for_a_short_track():
+    xs, ys = list(range(11)), [0] * 11
+    assert track_spread(xs, ys, window=11) == track_spread(xs, ys)
+    assert track_spread(xs, ys, window=500) == track_spread(xs, ys)
+    assert track_spread(xs, ys, window=0) == track_spread(xs, ys)
+
+
+def test_a_long_track_that_sits_still_and_then_moves_is_not_static_when_windowed():
+    """A bee feeding on one flower for 900 frames, then flying 40 px: the whole-track
+    90th percentile is small (most points are at the median), a window that holds the
+    move is not."""
+    xs = [100.0] * 900 + [100.0 + 4 * i for i in range(10, 110)]
+    ys = [100.0] * len(xs)
+    whole = track_spread(xs, ys)
+    assert whole < 12 <= track_spread(xs, ys, window=250)
+
+
+def test_a_static_object_is_static_in_every_window():
+    xs = [50.0 + (i % 3) for i in range(2000)]
+    ys = [50.0 + (i % 2) for i in range(2000)]
+    assert track_spread(xs, ys, window=250) < 2.0
+
+
+def test_the_last_window_ends_at_the_last_position():
+    """100 positions, window 90 (step 30): the only regular window is [0:90]. Movement in the
+    last 12 positions is seen only because a final window ends at the last position."""
+    xs = [0.0] * 88 + [float(40 * i) for i in range(1, 13)]
+    ys = [0.0] * 100
+    assert track_spread(xs[:90], ys[:90]) == 0.0
+    assert track_spread(xs, ys, window=90) > 10
+
+
+def test_the_default_window_is_positive():
+    assert DEFAULT_SPREAD_WINDOW > 0

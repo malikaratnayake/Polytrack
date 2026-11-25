@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import platform
 import subprocess
 from datetime import datetime, timezone
@@ -101,7 +102,7 @@ def git_info(repo: Path | None, package_dir: Path | None = None) -> dict:
     Every value is None when it cannot be told (no repository, no git)."""
     info = {"git_commit": None, "git_branch": None, "git_dirty": None}
     if repo is None:
-        return info
+        return _git_from_environment(info)
     commit = (_run_git(repo, "rev-parse", "HEAD") or "").strip()
     branch = (_run_git(repo, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
     if commit:
@@ -116,6 +117,23 @@ def git_info(repo: Path | None, package_dir: Path | None = None) -> dict:
                           str(package_dir or _package_dir()))
         if status is not None:
             info["git_dirty"] = bool(status.strip())
+    return _git_from_environment(info)
+
+
+def _git_from_environment(info: dict) -> dict:
+    """Fill what git could not tell from POLYTRACK_GIT_COMMIT / _BRANCH / _DIRTY.
+    A cluster copy of the code often has no .git folder, so every summary on it
+    said git_commit null; the submit script can pass the commit it was cut from
+    instead. Values git did find are never replaced."""
+    if info["git_commit"] is None:
+        commit = os.environ.get("POLYTRACK_GIT_COMMIT", "").strip()
+        if commit:
+            info["git_commit"] = commit[:COMMIT_CHARS]
+            branch = os.environ.get("POLYTRACK_GIT_BRANCH", "").strip()
+            info["git_branch"] = branch or info["git_branch"]
+            dirty = os.environ.get("POLYTRACK_GIT_DIRTY", "").strip().lower()
+            if dirty and info["git_dirty"] is None:
+                info["git_dirty"] = dirty in ("1", "true", "yes")
     return info
 
 
@@ -160,15 +178,25 @@ def health_flags(stats: dict) -> list[str]:
         flags.append("no frames were processed")
     if stats.get("tracks_saved", 0) == 0 and stats.get("frames_processed", 0) > 0:
         flags.append("no tracks were saved")
-    if stats.get("dl_calls", 0) / frames > 0.9 and stats.get("dl_enabled"):
-        flags.append("the DL detector ran on over 90% of frames (check wind mode and unverified tracks)")
     if stats.get("wind_mode_frames", 0) / frames > 0.25:
         flags.append("wind mode was active on over 25% of frames")
     if stats.get("slow_frames", 0) > 0:
         flags.append(f"{stats['slow_frames']} frame(s) were very slow (slowest: frame "
                      f"{stats.get('slowest_frame_number')}, {stats.get('slowest_frame_seconds')} s)")
-    for issue in (stats.get("video_check") or {}).get("issues", []):
+    check = stats.get("video_check") or {}
+    expected = int(check.get("frames") or stats.get("frames_expected") or 0)
+    read = stats.get("frames_read")
+    for issue in check.get("issues", []):
+        # The pre-run check seeks to the last frames, and OpenCV's seek on
+        # H.264 is often off by one: both site A videos it flagged were then
+        # read to their last frame. If the run itself reached the end, the
+        # warning was wrong.
+        if "cut short" in issue and read is not None and expected and read >= expected - 1:
+            continue
         flags.append(f"video: {issue}")
+    if read is not None and expected and expected - read > max(2, expected // 1000):
+        flags.append(f"video: reading stopped at frame {read} of {expected} "
+                     "(damaged file or a read error): the rest of the video was not tracked")
     flags.extend(f"camera: {f}" for f in stats.get("camera_flags", []))
     if stats.get("cache_misses", 0) > 0:
         flags.append(f"{stats['cache_misses']} frames were missing from the detection cache (replayed as empty)")
@@ -225,3 +253,35 @@ def write_run_summary(**kwargs) -> Path:
     path = Path(kwargs["output_directory"]) / SUMMARY_FILENAME
     path.write_text(json.dumps(summary, indent=2, default=str))
     return path
+
+
+# ------------------------------------------------------------------ resume (audit A1)
+
+INTERRUPTED_FILENAME = "INTERRUPTED"
+
+
+def mark_interrupted(output_directory, detail: str) -> None:
+    """Leave a marker saying this video's output is partial (stopped by Ctrl-C,
+    the UI's Stop button or a SLURM time limit). Never raises."""
+    try:
+        (Path(output_directory) / INTERRUPTED_FILENAME).write_text(
+            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {detail}\n")
+    except OSError:
+        pass
+
+
+def output_is_finished(output_directory) -> bool:
+    """True when a video's output folder holds a complete run. --skip-existing
+    used to skip any existing folder, so a video killed by a SLURM time limit
+    was never finished by resubmitting.
+
+    Complete: run_summary.json exists (written last) and there is no
+    INTERRUPTED marker. Folders written before run_summary.json existed count
+    as complete when their track plot (written at the end of a run) is there,
+    so an older batch is never deleted by a resume."""
+    out = Path(output_directory)
+    if not out.is_dir() or (out / INTERRUPTED_FILENAME).exists():
+        return False
+    if (out / SUMMARY_FILENAME).exists():
+        return True
+    return any(out.glob("*-track_plot.jpg"))

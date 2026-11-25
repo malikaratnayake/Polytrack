@@ -37,6 +37,7 @@ _FLOAT_FIELDS = (
     "confidence_median",
     "verifier_probability",
     "spread",
+    "spread_windowed",
 )
 _INT_FIELDS = ("track_length", "detected_frames", "dl_detection_count", "dl_attempts", "dl_hits")
 

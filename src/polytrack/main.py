@@ -92,6 +92,11 @@ class Config:
 
 class TracknRecord():
 
+    # Frames at the start of a video excluded from the slow-frame count (GPU
+    # model load and cuDNN tuning happen on them). Their time is kept in
+    # run_summary stats as warmup_seconds.
+    SLOW_FRAME_WARMUP = 30
+
     def __init__(self,
                  video_source: str,
                  RecordTracks: Recorder,
@@ -217,6 +222,18 @@ class TracknRecord():
         stats["seconds_track"] = stats.get("seconds_track", 0.0) + track_s
         stats["seconds_record"] = stats.get("seconds_record", 0.0) + record_s
         total = read_s + track_s + record_s
+        stats["frames_timed"] = stats.get("frames_timed", 0) + 1
+        if stats["frames_timed"] <= self.SLOW_FRAME_WARMUP:
+            # The first frames of a process load the model onto the GPU and
+            # tune cuDNN (77 s on frame 6 of the first site A video, never
+            # again). They are logged but kept out of the slow-frame count and
+            # the slowest-frame figure, which are for stalls during tracking.
+            stats["warmup_seconds"] = round(stats.get("warmup_seconds", 0.0) + total, 3)
+            limit = float(getattr(self.TrackInsects, "slow_frame_warn_seconds", 20.0) or 0.0)
+            if limit > 0 and total > limit:
+                LOGGER.warning(f"Slow warm-up frame {nframe}: {total:.1f}s (read {read_s:.1f}s, "
+                               f"tracker {track_s:.1f}s, recorder {record_s:.1f}s); not counted as a slow frame")
+            return
         if total > stats.get("slowest_frame_seconds", 0.0):
             stats["slowest_frame_seconds"] = round(total, 3)
             stats["slowest_frame_number"] = int(nframe)
@@ -319,6 +336,12 @@ class TracknRecord():
                         print()  # move off the \r-overwritten progress line
                     duration_seconds = max(0.0, time.time() - start_time)
                     fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
+                    # The reader gives no frame on a read error as well as at the
+                    # end of the file. Record where it stopped; run_summary flags
+                    # a stop well short of the frame count (audit A5).
+                    _run_stats = self.TrackInsects.__dict__.setdefault("run_stats", {})
+                    _run_stats["frames_read"] = int(nframe)
+                    _run_stats["frames_expected"] = int(self.total_frames)
                     self.RecordTracks.save_inprogress_tracks(predicted_position)
                     if self.RecordFlowers is not None: self.RecordFlowers.save_flower_tracks()
                     self.RecordTracks.plot_track_summary()
@@ -343,10 +366,16 @@ class TracknRecord():
             if self.live_progress:
                 print()  # move off the \r-overwritten progress line
             LOGGER.info("Stop requested. Saving in-progress tracks and finalizing output video...")
+            self.interrupted = True
             self.RecordTracks.save_inprogress_tracks(predicted_position)
             if self.RecordFlowers is not None:
                 self.RecordFlowers.save_flower_tracks()
             self.RecordTracks.plot_track_summary()
+            # Partial output: no run_summary.json is written on this path, and
+            # the marker keeps --skip-existing from treating the folder as done.
+            from polytrack.run_summary import mark_interrupted
+            mark_interrupted(self.RecordTracks.output_directory,
+                             f"stopped at frame {nframe} of {self.total_frames}")
         finally:
             if hasattr(self.TrackInsects, "close_detection_cache"):
                 self.TrackInsects.close_detection_cache()
@@ -355,6 +384,32 @@ class TracknRecord():
             cv2.destroyAllWindows()
 
         return nframe
+
+TERMINATED_BY_SIGTERM = False
+
+
+def install_sigterm_handler() -> None:
+    """Turn SIGTERM (a SLURM time limit or scancel) into the same orderly stop as
+    Ctrl-C: tracks found so far are saved, the folder is marked INTERRUPTED so a
+    resume redoes the video, and the batch stops. Only replaces the default
+    action, and only in the main thread."""
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        return
+
+    def _handler(signum, frame):
+        global TERMINATED_BY_SIGTERM
+        TERMINATED_BY_SIGTERM = True
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGTERM, _handler)
+    except (ValueError, OSError):  # pragma: no cover - not available here
+        pass
+
 
 def get_video_properties(video_source):
     cap = cv2.VideoCapture(video_source)
@@ -415,6 +470,43 @@ def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict
     return mapping
 
 
+def _prepare_output_directory(output_directory: Path, output_filename: str,
+                              override_output: bool, skip_existing: bool) -> bool:
+    """Create (or reuse) a video's output folder. False means skip this video.
+
+    --override-output deletes an existing folder. --skip-existing skips a folder
+    only if it holds a finished run (run_summary.json, no INTERRUPTED marker, or a
+    pre-run_summary folder with its track plot); an unfinished one is deleted and
+    redone, so resubmitting a batch after a SLURM time limit finishes it (audit A1).
+    With neither, the user is asked."""
+    if not output_directory.exists():
+        output_directory.mkdir()
+        return True
+    if override_output:
+        shutil.rmtree(output_directory)
+        output_directory.mkdir()
+        return True
+    if skip_existing:
+        from polytrack.run_summary import output_is_finished
+        if output_is_finished(output_directory):
+            LOGGER.info(f"Skipping {output_filename} (output directory exists).")
+            return False
+        LOGGER.warning(f"{output_filename}: the output folder holds an unfinished run "
+                       "(no run_summary.json, or marked INTERRUPTED); deleting it and starting again.")
+        shutil.rmtree(output_directory)
+        output_directory.mkdir()
+        return True
+    response = input(
+        f"Output directory exists for {output_filename}. Override? [y/N]: "
+    ).strip().lower()
+    if response in ("y", "yes"):
+        shutil.rmtree(output_directory)
+        output_directory.mkdir()
+        return True
+    LOGGER.info(f"Skipping {output_filename} (output directory exists).")
+    return False
+
+
 def main(
     directory_config: Config,
     insect_config: Config,
@@ -456,25 +548,8 @@ def main(
 
     output_directory = Path(f"{output_parent_directory}/{output_filename}")
     # output_directory = Path(f"out/{output_filename}")
-    if output_directory.exists():
-        if override_output:
-            shutil.rmtree(output_directory)
-            output_directory.mkdir()
-        elif skip_existing:
-            LOGGER.info(f"Skipping {output_filename} (output directory exists).")
-            return 0
-        else:
-            response = input(
-                f"Output directory exists for {output_filename}. Override? [y/N]: "
-            ).strip().lower()
-            if response in ("y", "yes"):
-                shutil.rmtree(output_directory)
-                output_directory.mkdir()
-            else:
-                LOGGER.info(f"Skipping {output_filename} (output directory exists).")
-                return 0
-    else:
-        output_directory.mkdir()
+    if not _prepare_output_directory(output_directory, output_filename, override_output, skip_existing):
+        return 0
 
     EventLogger(output_directory, getattr(output_config, "log_level", "INFO"))
     LOGGER.info(f"Outputting to {output_filename}")
@@ -616,6 +691,12 @@ def main(
         print()
         LOGGER.info("Keyboard interrupt received. Terminating process.")
         sys.exit(1)
+    if TERMINATED_BY_SIGTERM:
+        # run() saved what it had and marked the folder INTERRUPTED. Stop here:
+        # without this the batch loop would start the next video while the
+        # scheduler is killing the job.
+        LOGGER.info("SIGTERM received (job time limit or cancel). Stopping the batch.")
+        sys.exit(143)
 
 
     # Add any extra stats/metadata to output too
@@ -778,6 +859,7 @@ def _process_one_video(work_item: dict) -> str:
     child, so every value main() needs is passed explicitly via work_item
     instead of being read off module globals.
     """
+    install_sigterm_handler()
     directory_config = Config(work_item["directory_config"])
     insect_config = Config(work_item["insect_config"])
     flower_config = Config(work_item["flower_config"])
@@ -820,6 +902,7 @@ def cli_main() -> None:
             os.setpgid(0, 0)
         except OSError:
             pass
+    install_sigterm_handler()
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 

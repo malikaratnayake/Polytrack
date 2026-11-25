@@ -3,8 +3,8 @@ from polytrack.run_summary import health_flags
 
 def test_flags_cover_the_obvious_failures():
     assert "no tracks were saved" in health_flags({"frames_processed": 100, "tracks_saved": 0})
-    assert any("90%" in f for f in health_flags(
-        {"frames_processed": 100, "tracks_saved": 1, "dl_calls": 95, "dl_enabled": True}))
+    # DL runs on nearly every frame in a normal site A run (99.6%); the old flag fired on all 33 videos.
+    assert health_flags({"frames_processed": 100, "tracks_saved": 1, "dl_calls": 99, "dl_enabled": True}) == []
     assert any("wind" in f for f in health_flags(
         {"frames_processed": 100, "tracks_saved": 1, "wind_mode_frames": 40}))
     assert health_flags({"frames_processed": 100, "tracks_saved": 2, "dl_calls": 10, "dl_enabled": True}) == []
@@ -155,3 +155,104 @@ def test_build_run_summary_records_code_and_the_per_video_config(tmp_path):
     assert summary["config_settings_sha256"] == "abcd1234abcd1234"
     assert summary["config_copy_sha256"] == run_summary._sha256(out / "config_copy.yaml")
     assert summary["flags"] == []          # provenance warnings are logged, not run-health flags
+
+
+# --- audit A5: the end of the video, and the pre-run check's off-by-one ---
+
+CUT = "frame 26549 of 26550 cannot be read: the file may be cut short"
+
+
+def _stats(**kw):
+    base = {"frames_processed": 26550, "tracks_saved": 5,
+            "video_check": {"issues": [CUT], "frames": 26550}}
+    base.update(kw)
+    return base
+
+
+def test_a_cut_short_warning_is_dropped_when_the_run_reached_the_end():
+    assert health_flags(_stats(frames_read=26550, frames_expected=26550)) == []
+    assert health_flags(_stats(frames_read=26549, frames_expected=26550)) == []
+
+
+def test_a_cut_short_warning_stays_when_the_run_did_not_reach_the_end():
+    flags = health_flags(_stats(frames_read=12000, frames_expected=26550))
+    assert any("cut short" in f for f in flags)
+    assert any("reading stopped at frame 12000 of 26550" in f for f in flags)
+
+
+def test_the_warning_stays_when_the_run_did_not_record_where_it_stopped():
+    """Older summaries and interrupted runs have no frames_read."""
+    assert any("cut short" in f for f in health_flags(_stats()))
+
+
+def test_a_read_failure_is_flagged_even_without_a_preflight_issue():
+    flags = health_flags({"frames_processed": 100, "tracks_saved": 1, "frames_read": 100,
+                          "frames_expected": 2000, "video_check": {"issues": [], "frames": 2000}})
+    assert any("reading stopped at frame 100 of 2000" in f for f in flags)
+
+
+def test_a_frame_count_that_is_a_few_frames_off_is_not_flagged():
+    assert health_flags({"frames_processed": 1998, "tracks_saved": 1, "frames_read": 1998,
+                         "frames_expected": 2000, "video_check": {"issues": [], "frames": 2000}}) == []
+
+
+# --- commit from the environment when the code has no .git ---
+
+def test_git_info_uses_the_environment_when_git_cannot_tell(tmp_path, monkeypatch):
+    monkeypatch.setenv("POLYTRACK_GIT_COMMIT", "0123456789abcdef0123")
+    monkeypatch.setenv("POLYTRACK_GIT_BRANCH", "v6.1")
+    monkeypatch.setenv("POLYTRACK_GIT_DIRTY", "1")
+    info = git_info(tmp_path / "no_repo_here")
+    assert info["git_commit"] == "0123456789abcdef0123"[:run_summary.COMMIT_CHARS]
+    assert info["git_branch"] == "v6.1" and info["git_dirty"] is True
+    assert code_flags(info | {}) == ["code has uncommitted changes under src/polytrack, so git_commit alone "
+                                     "does not reproduce this run (code_sha256 identifies the code that ran)"]
+
+
+def test_the_environment_never_replaces_what_git_found(tmp_path, monkeypatch):
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo, pkg = _make_repo(tmp_path)
+    real = git_info(repo, pkg)["git_commit"]
+    monkeypatch.setenv("POLYTRACK_GIT_COMMIT", "ffffffffffffffffffff")
+    assert git_info(repo, pkg)["git_commit"] == real
+
+
+def test_without_the_variables_the_info_stays_empty(monkeypatch, tmp_path):
+    for name in ("POLYTRACK_GIT_COMMIT", "POLYTRACK_GIT_BRANCH", "POLYTRACK_GIT_DIRTY"):
+        monkeypatch.delenv(name, raising=False)
+    assert git_info(None) == {"git_commit": None, "git_branch": None, "git_dirty": None}
+
+
+# --- audit A1: when is a video's output folder finished? ---
+
+from polytrack.run_summary import (INTERRUPTED_FILENAME, SUMMARY_FILENAME, mark_interrupted,
+                                   output_is_finished)
+
+
+def test_a_folder_with_a_run_summary_is_finished(tmp_path):
+    (tmp_path / SUMMARY_FILENAME).write_text("{}")
+    assert output_is_finished(tmp_path)
+
+
+def test_a_folder_without_a_summary_or_plot_is_not_finished(tmp_path):
+    (tmp_path / "clip_bee_1.csv").write_text("nframe,x,y\n")
+    assert not output_is_finished(tmp_path)
+    assert not output_is_finished(tmp_path / "missing")
+
+
+def test_a_folder_from_before_run_summary_existed_counts_by_its_track_plot(tmp_path):
+    (tmp_path / "clip-track_plot.jpg").write_bytes(b"x")
+    assert output_is_finished(tmp_path)
+
+
+def test_an_interrupted_run_is_never_finished(tmp_path):
+    (tmp_path / "clip-track_plot.jpg").write_bytes(b"x")       # an interrupt still draws the plot
+    (tmp_path / SUMMARY_FILENAME).write_text("{}")
+    mark_interrupted(tmp_path, "stopped at frame 10 of 100")
+    assert (tmp_path / INTERRUPTED_FILENAME).read_text().strip().endswith("stopped at frame 10 of 100")
+    assert not output_is_finished(tmp_path)
+
+
+def test_mark_interrupted_never_raises(tmp_path):
+    mark_interrupted(tmp_path / "does" / "not" / "exist", "x")

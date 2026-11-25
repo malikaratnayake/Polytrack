@@ -31,7 +31,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 import matplotlib.pyplot as plt
 
-from polytrack.track_verification import is_static_track, is_stationary_dl_track, track_spread
+from polytrack.track_verification import (
+    DEFAULT_SPREAD_WINDOW, is_static_track, is_stationary_dl_track, track_spread,
+)
 from polytrack.appearance import AppearanceAccumulator
 
 if TYPE_CHECKING:
@@ -80,6 +82,11 @@ VERIFICATION_COLUMNS = (
     # stationary_verified_min_spread rule can be re-tuned after a batch
     # from this column without re-running anything.
     "spread",
+    # The same measure over windows of detected positions (largest window
+    # value, see track_verification.track_spread). Used by the static-track
+    # rule when stationary_verified_spread_window > 0; always written (with a
+    # 250-position window when none is configured) so it can be re-tuned.
+    "spread_windowed",
 )
 
 
@@ -594,6 +601,12 @@ class Recorder(VideoWriter):
         # 0 = rule off.
         self.stationary_verified_min_spread = float(
             getattr(insect_config, "stationary_verified_min_spread", 0.0) or 0.0
+        )
+        # > 0: the static-track rule uses the windowed spread (window of this
+        # many detected positions) instead of the whole-track spread, so a
+        # long track that mostly sits still but moves somewhere is not static.
+        self.stationary_verified_spread_window = int(
+            getattr(insect_config, "stationary_verified_spread_window", 0) or 0
         )
         self.track_sources = {}
         self.dl_attempts: dict[int, int] = {}
@@ -1534,6 +1547,7 @@ class Recorder(VideoWriter):
             "verified_confidence_ratio_threshold": self.verified_confidence_ratio_threshold,
             "stationary_verified_max_displacement": self.stationary_verified_max_displacement,
             "stationary_verified_min_spread": self.stationary_verified_min_spread,
+            "stationary_verified_spread_window": self.stationary_verified_spread_window,
         }
 
     def flush_deferred_saves(self, current_frame: int | None, everything: bool = False) -> None:
@@ -1770,13 +1784,17 @@ class Recorder(VideoWriter):
             # noise-only tracks out of "verified" regardless of ratio.
             has_confirmed_dl_hit = bool(self._dl_confidence_values(insect_track))
             spread = self._track_spread(insect_track)
+            spread_windowed = self._track_spread(
+                insect_track, self.stationary_verified_spread_window or DEFAULT_SPREAD_WINDOW)
             verified_before_spread_rule = (
                 has_confirmed_dl_hit
                 and bool(dl_confirmed_ratio)
                 and dl_confirmed_ratio >= self.verified_confidence_ratio_threshold
                 and not self._stationary_full_dl_ratio_track(dl_confirmed_ratio, displacement)
             )
-            static = is_static_track(spread, self.stationary_verified_min_spread)
+            static = is_static_track(
+                spread_windowed if self.stationary_verified_spread_window > 0 else spread,
+                self.stationary_verified_min_spread)
             verified = verified_before_spread_rule and not static
             if verified_before_spread_rule and static:
                 self.track_stats["verified_blocked_static"] += 1
@@ -1882,6 +1900,7 @@ class Recorder(VideoWriter):
                     "distance": distance, "displacement": displacement,
                     "confidence_mean": confidence_mean, "dl_detection_count": dl_detection_count,
                 }),
+                spread_windowed=spread_windowed,
             )
             if self.appearance is not None:
                 vec = self.appearance.mean(track_id)
@@ -2094,9 +2113,9 @@ class Recorder(VideoWriter):
             return None, None
 
     @staticmethod
-    def _track_spread(insect_track: list) -> float | None:
+    def _track_spread(insect_track: list, window: int = 0) -> float | None:
         rows = [r for r in insect_track if r[1] is not None and r[2] is not None]
-        return track_spread([r[1] for r in rows], [r[2] for r in rows])
+        return track_spread([r[1] for r in rows], [r[2] for r in rows], window)
 
     def _stationary_full_dl_ratio_track(
         self,
@@ -2126,6 +2145,7 @@ class Recorder(VideoWriter):
         spread: float | None = None,
         verifier_probability: float | None = None,
         verifier_band: str | None = None,
+        spread_windowed: float | None = None,
     ) -> None:
         video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
         info_path = os.path.join(self.output_directory, f"{video_name}_verification_Info.csv")
@@ -2154,6 +2174,7 @@ class Recorder(VideoWriter):
             "verifier_probability": _fmt(verifier_probability, 4),
             "verifier_band": "" if verifier_band is None else verifier_band,
             "spread": _fmt(spread, 3),
+            "spread_windowed": _fmt(spread_windowed, 3),
         }
         with open(info_path, "a", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)
