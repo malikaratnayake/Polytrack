@@ -43,7 +43,7 @@ MAX_KEYS = {"slowest_frame_seconds", "peak_rss_mb", "wind_longest_episode_frames
 
 
 def load_summaries(root: str | Path) -> list[dict]:
-    return [json.loads(p.read_text()) for p in sorted(Path(root).glob("*/run_summary.json"))]
+    return [json.loads(p.read_text()) for p in sorted(Path(root).rglob("run_summary.json"))]
 
 
 def aggregate(summaries: list[dict]) -> dict:

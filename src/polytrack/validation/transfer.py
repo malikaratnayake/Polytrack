@@ -105,13 +105,32 @@ def _is_track_file(p: Path) -> bool:
             and not n.endswith(("_track_birth.csv", "scene_index.csv", "-annotations.csv")))
 
 
+def _video_dirs(root: Path) -> list[Path]:
+    """Output folders of single videos below root, in order. A folder holding a
+    run summary, a verification file or track CSVs is a video folder (its
+    unverified/ sub-folder is part of it, not searched); any other folder is
+    searched for video folders, since a nested input gives a nested output."""
+    found: list[Path] = []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        is_video = (any(d.glob("*_verification_Info.csv")) or (d / "run_summary.json").exists()
+                    or any(p.is_file() and _is_track_file(p) for p in d.iterdir()))
+        if is_video:
+            found.append(d)
+        else:
+            found.extend(_video_dirs(d))
+    return found
+
+
 def load_run(root: str | Path) -> dict[str, list[Track]]:
     """{video: [Track]} for a run root holding one output folder per video.
     Tracks in unverified/ are loaded with main=False. Each track carries its
-    verification-info row (trait_score, dl_confirmed_ratio, ...) when present."""
+    verification-info row (trait_score, dl_confirmed_ratio, ...) when present.
+    A video's key is its folder name, or its path below the root when the run
+    is nested (so equal names in different folders stay apart)."""
     root = Path(root)
     out: dict[str, list[Track]] = {}
-    for vdir in sorted(d for d in root.iterdir() if d.is_dir()):
+    for vdir in _video_dirs(root):
+        key = vdir.name if vdir.parent == root else vdir.relative_to(root).as_posix()
         info_by_file: dict[str, dict] = {}
         for p in vdir.glob("*_verification_Info.csv"):
             with open(p, newline="") as f:
@@ -123,11 +142,11 @@ def load_run(root: str | Path) -> dict[str, list[Track]]:
                 continue
             for p in sorted(folder.iterdir()):
                 if p.is_file() and _is_track_file(p):
-                    t = read_track(p, p.name, vdir.name, main, info_by_file.get(p.name))
+                    t = read_track(p, p.name, key, main, info_by_file.get(p.name))
                     if t is not None:
                         tracks.append(t)
         if tracks or info_by_file:
-            out[vdir.name] = tracks
+            out[key] = tracks
     return out
 
 

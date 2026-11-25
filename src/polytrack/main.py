@@ -470,6 +470,28 @@ def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict
     return mapping
 
 
+def relative_output_dirs(video_paths: list[str], input_root: str | Path | None) -> dict[str, str]:
+    """{video path: sub-folder it sits in below the input folder, as a POSIX path}.
+
+    A folder of videos in sub-folders is written to the same sub-folders of the
+    output (<output>/Polytrack/<sub-folders>/<video name>/), so videos with the
+    same name in different folders no longer share one output folder and the
+    input layout survives. A video directly in the input folder maps to "", so
+    a flat input gives the flat output it always did. No input folder (a single
+    video file) maps everything to ""."""
+    if input_root is None:
+        return {v: "" for v in video_paths}
+    root = Path(input_root).resolve()
+    out: dict[str, str] = {}
+    for v in video_paths:
+        try:
+            rel = Path(v).resolve().parent.relative_to(root)
+        except ValueError:      # not under the input folder: keep it flat
+            rel = Path(".")
+        out[v] = "" if rel == Path(".") else rel.as_posix()
+    return out
+
+
 def _prepare_output_directory(output_directory: Path, output_filename: str,
                               override_output: bool, skip_existing: bool) -> bool:
     """Create (or reuse) a video's output folder. False means skip this video.
@@ -480,7 +502,7 @@ def _prepare_output_directory(output_directory: Path, output_filename: str,
     redone, so resubmitting a batch after a SLURM time limit finishes it (audit A1).
     With neither, the user is asked."""
     if not output_directory.exists():
-        output_directory.mkdir()
+        output_directory.mkdir(parents=True)
         return True
     if override_output:
         shutil.rmtree(output_directory)
@@ -520,6 +542,7 @@ def main(
     frame_pipe: str | None = None,
     device_override: str | None = None,
     live_progress: bool = True,
+    relative_output_dir: str = "",
 ):
 
     start = time.time()
@@ -533,7 +556,10 @@ def main(
 
     configured_output = str(directory_config.output).strip() if directory_config.output is not None else ""
     if configured_output:
-        output_parent_directory = Path(configured_output, "Polytrack")
+        # relative_output_dir: the video's sub-folder below the input folder, so a
+        # nested input gives a nested output (see relative_output_dirs). Without a
+        # configured output the results already go next to each video.
+        output_parent_directory = Path(configured_output, "Polytrack", *Path(relative_output_dir or ".").parts)
         EventLogger.temp_log('info',f"Outputting to {output_parent_directory}")
     else:
         output_parent_directory = Path(os.path.dirname(directory_config.source), "Polytrack")
@@ -879,6 +905,7 @@ def _process_one_video(work_item: dict) -> str:
         frame_pipe=work_item["frame_pipe"],
         device_override=work_item["device_override"],
         live_progress=False,
+        relative_output_dir=work_item.get("relative_output_dir", ""),
     )
     return Path(work_item["directory_config"]["source"]).name
 
@@ -1112,6 +1139,12 @@ def cli_main() -> None:
             f"for {len(video_source)} video(s).",
         )
 
+    # Videos found in sub-folders of an input folder keep those sub-folders in the output.
+    relative_dirs = relative_output_dirs(video_source, source_path if source_path.is_dir() else None)
+    nested = sorted({d for d in relative_dirs.values() if d})
+    if nested:
+        EventLogger.temp_log('info', f"Input has {len(nested)} sub-folder(s) with videos; the output keeps the same structure.")
+
     parameter_combos = list(product(video_source))
     parameter_keys = [
         "video_source"
@@ -1148,6 +1181,7 @@ def cli_main() -> None:
                     override_output=override_output,
                     skip_existing=skip_existing,
                     frame_pipe=frame_pipe,
+                    relative_output_dir=relative_dirs.get(combo[0], ""),
                 )
             except KeyboardInterrupt:
                 raise
@@ -1179,6 +1213,7 @@ def cli_main() -> None:
                 "skip_existing": skip_existing,
                 "frame_pipe": frame_pipe,
                 "device_override": device_override,
+                "relative_output_dir": relative_dirs.get(combo[0], ""),
             })
 
         EventLogger.temp_log(
