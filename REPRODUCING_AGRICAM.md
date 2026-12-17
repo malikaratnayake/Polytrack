@@ -3,7 +3,9 @@
 This release, **Polytrack 5.1.0**, is the version of Polytrack used to analyse
 the videos in the AGRICAM paper (analysis run in September 2026):
 
-> **[TO FILL IN: paper citation and DOI]**
+> The paper is under review. Its citation and DOI will be added to the
+> Polytrack README and to the release notes for this version once it is
+> published.
 
 The tracking code is unchanged from the version used for the paper. This
 release only adds this guide, `CITATION.cff`, and the paper's settings as
@@ -13,11 +15,10 @@ paper's results.
 
 ## What you need
 
-- **Videos:** the AGRICAM recordings. **[TO FILL IN: dataset name, DOI and the
-  folder within it.]**
-- **Two detection models** (RF-DETR), from **[TO FILL IN: where the weights
-  are published, e.g. the AGRICAM dataset's `rf-detr_models/` folder, with
-  DOI]**:
+- **Videos:** the AGRICAM recordings. They will be published with the paper;
+  until then, contact the author (see the README's Contact section).
+- **Two detection models** (RF-DETR). The weights will be published with the
+  paper; until then, contact the author:
   - `honeybees-rfdetrS-28Aug.pt`: insect detector (RF-DETR small)
   - `blueberryflowers-rfdetrL-28Aug.pt`: blueberry flower detector (RF-DETR
     large)
@@ -78,8 +79,6 @@ don't need to supply them:
 - Dependencies: `requirements.txt` pins most packages. `ultralytics` and
   `rfdetr` are given as minimum versions, so a much newer release of either
   could give slightly different detections.
-  **[OPTIONAL: add the exact versions used for the paper, e.g. from
-  `pip freeze` in the original environment.]**
 - The comments in `config/config.yaml` record why each tuned value was chosen.
 - For current Polytrack features and fixes, use the latest release on `main`.
   It is not expected to give the same numbers as the paper.
