@@ -580,6 +580,10 @@ class SetupScreen(BackgroundMixin, QWidget):
             "control": control, "path": path, "kind": kind, "opts": opts or {},
             "optional": optional, "populated_value": None,
             "section": self._current_section_widget,
+            # The widget's own default, captured before any config is
+            # loaded, so loading a config that omits the key restores it
+            # instead of keeping the previously loaded config's value.
+            "initial_checked": control.isChecked() if kind == "bool" else None,
         })
         return control
 
@@ -1680,6 +1684,8 @@ class SetupScreen(BackgroundMixin, QWidget):
                 if kind == "bool":
                     if val is not None:
                         ctrl.setChecked(bool(val))
+                    elif b.get("initial_checked") is not None:
+                        ctrl.setChecked(b["initial_checked"])
                 elif kind == "seg":
                     if val is not None:
                         ctrl.set_current(str(val))
