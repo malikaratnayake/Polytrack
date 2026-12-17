@@ -1,8 +1,10 @@
 #!/usr/bin/env python
-"""
-Flower count and size per video, in time order.
+"""Flower count and size per video, in time order.
 
     python tools/flower_phenology.py --runs <folder holding many video output folders> --out phenology.csv
+
+Needs runs made with ``flower_tracking.track`` enabled. See
+polytrack/phenology.py.
 """
 import argparse
 from pathlib import Path

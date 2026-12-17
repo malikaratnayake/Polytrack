@@ -1,19 +1,26 @@
-"""
-polytrack_ui.py
-===============
-PySide6 graphical interface for Polytrack – insect tracking and pollination
-monitoring.  A three-stage workflow:
+"""Polytrack desktop application (the ``polytrack-ui`` command).
 
-    Stage 1 — Setup       (configuration: rail of 4 sections + form)
-    Stage 2 — Processing  (batch dashboard: queue, stats, live preview, console)
-    Stage 3 — Validation  (review tracked output, label tracks, tune config)
+A three-stage PySide6 workflow, shown as a stepper in the header bar:
 
-The app opens directly on Setup.  A header stepper shows ① Setup → ② Processing
-→ ③ Validation. Theming supports Auto (OS-follow) / Light / Dark.
+    1. Setup       build, load, check and save a run config, in five
+                   sections: Input & Output, Insect Tracking, Detection
+                   Models, Flower Tracking and Stitching
+    2. Processing  run ``polytrack`` on the config with a per-video queue,
+                   progress and throughput cards, an optional live preview
+                   and a console; stitches the output afterwards when
+                   ``stitching.enabled`` is set
+    3. Validation  review the saved tracks, label them insect / not insect,
+                   evaluate the tracker's signals against the labels, apply
+                   suggested thresholds back to the config, and export a
+                   YOLO training dataset (see validation/screen.py)
+
+The theme follows the operating system or is set to Light or Dark from the
+header bar. Requires the ``ui`` extra (``pip install -e ".[ui]"``).
 
 Run
 ---
-    python polytrack_ui.py
+    polytrack-ui
+    python -m polytrack.polytrack_ui   # equivalent, without installing
 """
 
 from __future__ import annotations
@@ -224,7 +231,7 @@ class HeaderBar(QWidget):
 # ---------------------------------------------------------------------------
 
 # SCHEMA is config's single source of truth for which tier a field belongs
-# to (see config/schema.py and docs/config-ux-plan.md §2); this lets the
+# to (see config/schema.py); this lets the
 # Setup screen honour that for every hand-written _add()/_bind() row
 # without re-declaring it per row. Keyed by the field's own dotted path; a
 # bound widget for a list element (e.g. include_zone_coord's 4 Steppers)
@@ -258,7 +265,7 @@ def _tier_of_path(path: list) -> str:
 
 
 def _is_advanced_path(path: list) -> bool:
-    """Back-compat wrapper - "advanced" is now exactly the expert tier."""
+    """True for fields in the expert tier (shown with "Show advanced fields")."""
     return _tier_of_path(path) == TIER_EXPERT
 
 
@@ -327,7 +334,7 @@ class AutoOrStepper(QWidget):
 
     Used for insect_tracking.detector_properties.fgbg_detection.
     downscale_factor, which can choose its own reduction factor when set
-    to "auto" - see docs/low-res-fgbg-plan.md.
+    to "auto" - see polytrack/fgbg_resolution.py.
     """
 
     def __init__(self, stepper: Stepper, parent=None):
@@ -393,7 +400,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         # grids, resolution pairs, ...) to report its own row explicitly.
         self._current_section_widget: QWidget | None = None
         self._current_section_layout = None
-        # Tier disclosure state (docs/config-ux-plan.md §2). _groups is
+        # Tier disclosure state. _groups is
         # filled by _group(); _row_tiers/_extra_tiers and the per-section
         # _tuning_open map are resolved by _index_groups() once every
         # section has been built.
@@ -509,7 +516,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.addWidget(_label(subtitle, size=11, tone="text_dim"))
         v.addSpacing(10)
 
-        # Per-section tuning disclosure (docs/config-ux-plan.md §2.1).
+        # Per-section tuning disclosure.
         # Sits above the first group so it reads as a control over the
         # whole section, and is added before any _group() call so the
         # layout slicing in _index_groups() never picks it up as group
@@ -590,9 +597,8 @@ class SetupScreen(BackgroundMixin, QWidget):
     def _add(self, layout, title, control, path, kind, opts=None, optional=False,
              desc=None):
         """Add one bound form row. The row's subtitle comes from that
-        field's own schema.Field.help unless `desc` overrides it - see
-        schema.help_for() for why the Setup screen no longer carries a
-        second, independently-drifting copy of every description."""
+        field's own schema.Field.help unless `desc` overrides it, so every
+        description has one source (see schema.help_for())."""
         self._bind(control, path, kind, opts, optional=optional)
         layout.addWidget(
             form_row(title, desc if desc is not None else help_for(path), control))
@@ -600,11 +606,8 @@ class SetupScreen(BackgroundMixin, QWidget):
     # ---- detector membership ----
     # insect_tracking.detectors is list membership over dl_detection /
     # fgbg_detection / secondary_verification (see insect_tracker.py's
-    # detectors_in_use). Before this, only secondary_verification was
-    # reachable from the Setup screen, so turning motion detection off -
-    # the single biggest source of spurious tracks in windy footage -
-    # meant hand-editing YAML. All three now share one binding kind,
-    # distinguished by opts["value"].
+    # detectors_in_use). All three share one binding kind, distinguished
+    # by opts["value"].
     _DETECTOR_LABELS = {
         "dl_detection": "AI detector",
         "fgbg_detection": "Motion detection",
@@ -648,7 +651,7 @@ class SetupScreen(BackgroundMixin, QWidget):
             "switched on, so it cannot be turned off.\n\nPolytrack needs at least "
             "one way of finding insects: the AI detector, motion detection, or both.")
 
-    # ---- dependency evaluation (docs/config-ux-plan.md §4.3) ----
+    # ---- dependency evaluation ----
     def _widget_value(self, path):
         """Current value of a config path, read from the live widgets
         rather than from self._config, so dependencies react as the user
@@ -1749,15 +1752,11 @@ class SetupScreen(BackgroundMixin, QWidget):
                     # brand-new template - _config_as_loaded is {} then, so
                     # every optional field starts "absent" until touched).
                     # Only write it if the user actually changed it from
-                    # what _populate() displayed - see docs/refactor-plan.md
-                    # §3.3 for the bug this prevents: every bound widget's
-                    # value used to be written unconditionally, so loading
-                    # a config that correctly omitted e.g.
-                    # new_track_pending_match_distance and pressing Save
-                    # would materialise that widget's constructor default
-                    # (5px) in its place - 7-14x tighter than the tuned
-                    # jump_distance[0]-based default the code actually
-                    # falls back to when the key is genuinely absent.
+                    # what _populate() displayed. Otherwise saving would
+                    # replace the code's fallback (e.g.
+                    # new_track_pending_match_distance defaults to
+                    # jump_distance[0] when absent) with the widget's
+                    # constructor default.
                     current = self._read_widget_value(ctrl, kind, opts)
                     if current == b["populated_value"]:
                         continue
@@ -1865,7 +1864,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self.videoCountChanged.emit(self._video_count_for(text.strip()))
         self._refresh_frame_hints(text.strip())
 
-    # ---- frames -> seconds hints (docs/config-ux-plan.md §3.5) ----
+    # ---- frames -> seconds hints ----
     def _probe_fps(self, source: str) -> float | None:
         """Frame rate of the first video under `source`, or None.
 
@@ -2037,12 +2036,10 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     def _preset_sources(self) -> list[tuple[str, Path]]:
         """Real configs on this machine that make a sensible starting
-        point, most general first (docs/config-ux-plan.md §4.3).
-
-        These are discovered, never invented: config/sites/ is a
-        gitignored directory of the operator's own tuned deployments, so
-        what is offered here differs per machine and no fabricated
-        "typical windy orchard" numbers are shipped."""
+        point, most general first: config/example.yaml, then
+        config/presets/*.yaml, then config/sites/*.yaml (a git-ignored
+        folder for your own site configs, so its contents differ per
+        machine)."""
         cfg_dir = self._config_dir()
         found: list[tuple[str, Path]] = []
         if (cfg_dir / "example.yaml").exists():
@@ -2098,21 +2095,16 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._load_config(dest)
 
     def _new_template(self):
-        """A blank template, always seeded from config/default.yaml.
-
-        This used to seed from `next(config/sites/*.yaml)` - whichever
-        site config happened to sort first - so "New template" silently
-        handed a new user another deployment's tuned thresholds and paths
-        with no indication of where they came from. Starting from someone
-        else's config is now a deliberate choice via New from preset."""
+        """A new config seeded from config/default.yaml. Starting from an
+        existing tuned config is done with New from preset instead."""
         cfg_dir = self._config_dir()
         src = cfg_dir / "default.yaml"
         self._new_config_from(src if src.exists() else None, "New config template")
 
 
     def _preview_windows_on(self) -> list[str]:
-        """The two settings that open an on-screen window during a run
-        (docs/config-ux-plan.md §4.5). Both need a display, and neither
+        """The two settings that open an on-screen window during a run.
+        Both need a display, and neither
         works once main.py is dispatched with more than one worker."""
         on = []
         if get_path(self._config, ["output", "show"]):
@@ -2864,8 +2856,7 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self.runFinished.emit(exit_code)
 
     def _run_stitching(self, run_exit_code: int):
-        """Post-run offline reconstruction (see Stitching section / phase 6
-        of docs/refactor-plan.md): tools/stitch_tracks.py reconnects
+        """Post-run offline reconstruction: tools/stitch_tracks.py reconnects
         tracklets the online tracker left fragmented after occlusion
         timeouts, writing to <output>/stitched without touching the raw
         output. Runs only when stitching.enabled is set and the tracking

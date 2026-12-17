@@ -1,20 +1,12 @@
-"""
-tracks.py
-=========
-Per-track geometry: loading a track's own CSV (nframe, x, y, ...), a
-re-run-stable identity key, the crop rectangle for playback, and matching
-a track's CSV back to the source video it came from.
+"""Per-track helpers for the Validation screen.
 
-Needs pandas + numpy (for robust CSV parsing and vectorised min/max), so
-it sits above discovery.py/scoring.py/evaluate.py/feedback.py in the
-dependency boundary described in validation/__init__.py - keep it that
-way; nothing downstream (evaluate_annotations.py, src/polytrack/main.py) may end up
-importing this module.
+Loads a track's own CSV (nframe, x, y, ...), computes an identity key that
+stays stable when a run is repeated, works out the crop rectangle for
+playback, and finds the source video a track CSV came from. Accepts both
+plain ``x``/``y`` and space-prefixed ``" x"``/``" y"`` column names.
 
-Ported from Polytrack_Annotator's app_v3.py, which used a lowercase
-"nframe" / " x" (leading-space) / " y" column convention inherited from
-early Polytrack CSVs. This module normalises to plain "nframe"/"x"/"y"
-internally; only load_track_csv deals with the raw column-name variants.
+Needs pandas and numpy; nothing used by the headless command line imports
+this module.
 """
 
 from __future__ import annotations

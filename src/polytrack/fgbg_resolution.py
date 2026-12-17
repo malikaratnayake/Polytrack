@@ -1,31 +1,17 @@
-"""
-fgbg_resolution.py
-===================
-Pure calibration and parameter-derivation helpers for FGBG's downscale
-factor. Extracted from insect_tracker.py's FGBG_Detector so the resolution
-policy can be unit-tested without a video, an OpenCV window, or a
-constructed detector - see docs/low-res-fgbg-plan.md.
+"""Choose and apply the downscale factor for foreground/background segmentation.
 
-Nothing here holds state (no MOG2 model, no per-instance kernels) or reads
-a Polytrack Config object - every function takes and returns plain
-Python/numpy values, which is what makes select_downscale() safe to call
-from FGBG_Detector's __init__ (or lazily, on the first real frame) without
-constructing anything else first.
+``select_downscale`` picks how far FGBG may shrink each frame while the
+smallest expected insect still produces a usable blob, and the helpers here
+scale FGBG's own internal parameters (dilation kernel, majority-filter
+window) to match. Blob positions and boxes are mapped back to full
+resolution by ``insect_tracker``, so association gates and jump distances
+are never rescaled here.
 
-Two things this module intentionally does NOT do:
-  - It never rescales association gates, jump_distance, or anything else
-    downstream of blob detection. process_foreground_blobs already
-    rescales every blob's centroid/box back to full-resolution coordinates
-    before anything else sees it (see insect_tracker.py) - this module
-    only concerns itself with the FGBG stage's own internal parameters
-    (dilation kernel, majority-filter window) and with picking a downscale
-    factor in the first place. See docs/low-res-fgbg-plan.md §1.1/§4.
-  - It never claims to model a real foreground mask exactly. The synthetic
-    probe below is a solid square - a deliberate idealisation (real masks
-    are ragged) that establishes ordering and mechanism ("does factor 3
-    still resolve an insect this small"), not an exact detection floor.
-    Validate any chosen factor against real footage
-    (tools/fgbg_keyimage.py --sweep-downscale) before trusting it blindly.
+All functions take and return plain Python/numpy values and hold no state,
+so they can be called before a detector is constructed. The resolution
+probe uses a solid square as an idealised insect: it ranks factors reliably
+but is not an exact detection limit, so check a chosen factor on real
+footage.
 """
 
 from __future__ import annotations
@@ -33,13 +19,11 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-# The majority-filter window FGBG_Detector.detect_foreground_blobs has
-# always used at downscale_factor == 1 (a pixel survives only if the
-# majority of a 21x21 neighbourhood around it is foreground). Scaling the
-# dilation kernel alone (the old downscale_factor path's only adjustment)
-# without also scaling this window is what let a downscaled frame's
-# minimum detectable insect balloon silently - see docs/low-res-fgbg-plan.md
-# §1.2/§1.3 for the measurements behind this module's existence.
+# The majority-filter window FGBG_Detector.detect_foreground_blobs uses at
+# downscale_factor == 1 (a pixel survives only if the majority of a 21x21
+# neighbourhood around it is foreground). It must shrink together with the
+# dilation kernel when the frame is downscaled; scaling the kernel alone
+# would let the minimum detectable insect grow.
 BASE_MAJORITY_KSIZE = 21
 
 
@@ -96,8 +80,7 @@ def _synthetic_square_mask(full_res_side: float, downscale_factor: int, pad: int
     An idealised solid square standing in for a moving insect
     full_res_side px across, downscaled the same way preprocess_frame
     would shrink the grey frame it was measured on (INTER_AREA, matching
-    a real diff mask's own resize path once that fix lands - see
-    docs/low-res-fgbg-plan.md §4).
+    a real diff mask's own resize path).
     """
     side = max(1, int(round(full_res_side)))
     canvas = pad * 2 + side
@@ -179,8 +162,7 @@ def select_downscale(resolution: tuple[int, int], min_blob_area: float,
     Pick the largest downscale factor in [1, downscale_max] whose own
     detection floor (probe_detection_floor) still resolves min_blob_area
     (within downscale_area_tolerance), without processing below
-    downscale_min_height rows. Deterministic and video-free - see
-    docs/low-res-fgbg-plan.md §3.
+    downscale_min_height rows. Deterministic and video-free.
 
     Every factor up to the height floor is evaluated (not just up to the
     first failure): the interaction of dilate/majority-window rounding is

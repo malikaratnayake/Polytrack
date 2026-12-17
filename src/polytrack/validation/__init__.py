@@ -1,14 +1,9 @@
-"""
-Validation package - the third Polytrack UI step (Setup -> Processing ->
-Validation). Vendored from the sibling Polytrack_Annotator repo so
-reviewing tracked output, evaluating track-level signals against human
-labels, and tuning config from that evaluation all live in one app.
+"""Track review, labelling and evaluation: the Validation stage of the desktop
+app, plus the helpers the command-line tools share.
 
-Module dependency boundary (deliberate, see each module's docstring):
+Dependency layers (so headless installs never import Qt or pandas):
   configpath / discovery / scoring / evaluate / feedback  -> stdlib only
-  tracks                                                   -> + pandas, cv2
+  compare / mot / visits / stats / verifier                -> + numpy/scipy
+  tracks / dataset                                         -> + pandas, cv2
   video / screen                                           -> + PySide6
-
-src/polytrack/main.py and tools/evaluate_annotations.py must be able to import the
-stdlib-only modules without pulling in Qt or pandas.
 """

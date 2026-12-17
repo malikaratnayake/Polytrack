@@ -1,4 +1,4 @@
-"""v6.1 smaller items: detector gating for unverified tracks, per-stage timing and slow-frame
+"""Detector gating for unverified tracks, per-stage timing and slow-frame
 watchdog, video preflight, lint notes, and the in-progress save log."""
 import logging
 from types import SimpleNamespace
@@ -83,7 +83,7 @@ def test_a_slow_frame_is_warned_about_with_its_stage_breakdown(caplog):
 
 
 def test_warm_up_frames_are_logged_but_not_counted_as_slow(caplog):
-    """The first frames load the model and tune cuDNN: 77 s on frame 6 of the first site A video."""
+    """The first frames load the model and tune cuDNN, so a slow warm-up frame is logged but not counted as slow."""
     r = _runner(limit=1.0, warmup=3)
     with caplog.at_level(logging.WARNING):
         r._note_frame_timing(2, 0.1, 77.0, 0.2)

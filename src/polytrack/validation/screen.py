@@ -1,20 +1,20 @@
-"""
-screen.py
-=========
-ValidationScreen - the third Polytrack UI stage. Reviews tracked output
-ranked by combined_confidence (highest first by default), labels tracks
-as insect/not_insect, and evaluates those labels against Polytrack's
-track-level signals with a one-click config-tuning panel.
+"""ValidationScreen: the third stage of the desktop app.
 
-Vendored and restyled from Polytrack_Annotator's app_v3.py MainWindow:
-DARK_STYLE (a whole-app stylesheet) is deliberately not ported - it would
-fight uikit.ThemeManager.apply(), which already re-styles the whole app.
-Every widget here follows the theme through uikit.register_style /
-uikit.track_theme instead. pandas/cv2 only enter through
-validation.tracks / validation.video - state here (self.rows,
-self.labels, self.candidates) is plain list[dict]/dict, sorted with
-validation.scoring.sort_rows (Python sort, not pandas), which is what
-avoids the NaN-sorts-last trap scoring.py's docstring describes.
+Loads the tracks under a "Tracks" folder (normally the run's output folder)
+and the matching videos, and lists them in a review queue sorted by combined
+confidence, by uncertainty, or at random, with filters for DL-verified,
+DL-unverified and FGBG-only tracks. The selected track plays as a cropped
+clip with its path drawn on top. Each track can be labelled insect or not
+insect (keys J/1 and L/2, Ctrl+Z to undo, Space to play or pause, arrow keys
+to move through the queue); labels are appended to
+``<tracks>/<tracks name>-annotations.csv``.
+
+"Evaluate & tune" reports how well the tracker's signals match the labels
+and proposes threshold changes that can be applied to the Setup config.
+"Create dataset" exports a YOLO training dataset from the labelled tracks.
+
+All widgets follow the app theme through uikit; pandas and cv2 are used only
+through validation.tracks and validation.video.
 """
 
 from __future__ import annotations

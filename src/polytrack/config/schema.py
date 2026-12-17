@@ -1,44 +1,25 @@
-"""
-schema.py
-=========
-Single source of truth for every Polytrack config key: path, type, default,
-optional-ness, valid range/choices, and UI placement (section/group/label/
-help/widget hint).
+"""The declaration of every Polytrack config key.
 
-Why this exists (see docs/refactor-plan.md phase 4): before this module,
-the config's surface was defined in three places that drifted independently
-- config/default.yaml (the template), a scatter of `getattr(config, "x",
-default)` calls through the tracker/recorder/detector modules, and the
-Setup screen's hand-written `_add()` calls. A key could land in any one or
-two of those without the third ever finding out - concretely, four tuning
-parameters added alongside config/example.yaml (allow_fgbg_new_tracks,
-dl_rescue_require_species_match, missing_jump_scale_by_class,
-new_track_pending_max_age_frames) reached the code and a config file but
-never the template or the UI.
+Each ``Field`` gives a key's path, type, default, whether it is optional,
+its valid range or choices, and where it appears in the desktop app's Setup
+screen (section, group, label, help text, widget, tier). Several things are
+derived from or checked against this list:
 
-This module is that source of truth. Three things are derived from it,
-not hand-maintained against it:
-  - config/default.yaml is generated from SCHEMA (`python -m
-    polytrack.config.schema --emit-template`) - see generate.py.
-  - validate_config() (see loader.py) checks every configured key against
-    its declared type/range/choices and flags unknown keys, instead of the
-    previous ad-hoc `if` chain in main.py.
-  - The Setup screen's field list (see docs/refactor-plan.md phase 5) is
-    cross-checked against SCHEMA by tests/test_config_schema.py, so a new
-    `getattr(config, ...)` read with no matching Field fails the suite
-    immediately instead of silently shipping undocumented and unreachable
-    from the UI.
+  - startup validation (loader.py) checks every configured key's type,
+    range and choices, and reports unknown keys;
+  - docs/configuration.md is generated from it (generate.py);
+  - the tests check that every config key the code reads has a Field, that
+    config/default.yaml matches, and that every Field has a Setup-screen
+    control.
 
-`optional=True` is the fix for a live bug this schema audit found (see
-docs/refactor-plan.md §3.3): the old Setup screen wrote every bound
-widget's value into the saved config unconditionally, so opening a config
-that correctly omitted an optional key (e.g. new_track_pending_match_
-distance, meant to default to jump_distance[0] when unset) and pressing
-Save would materialise that widget's constructor default instead - 5 of 6
-site configs picked up new_track_pending_match_distance: 5 this way, a
-value 7-14x tighter than the tuned default the code falls back to. A field
-marked optional=True must never be written by the UI unless the user
-actually changed it from the value the config was loaded with.
+``optional=True`` marks a key whose absence means "use the code's fallback"
+(for example, a distance that defaults to ``jump_distance`` when unset). The
+Setup screen writes an optional key only if the user changed its value, so
+saving a config never adds a value the user did not set.
+
+Fields have one of three tiers controlling Setup-screen visibility:
+essential (always shown), tuning (shown when a section's tuning panel is
+open) and expert (shown with "Show advanced fields").
 """
 
 from __future__ import annotations
@@ -157,7 +138,7 @@ FIELD_DEPS: dict[tuple, tuple[Dep, ...]] = {
     (IT, "max_blob_area"): (_FGBG_ON,),
 
     # --- resolution auto-selection, only meaningful while downscale_factor
-    #     is set to "auto" (docs/low-res-fgbg-plan.md) ---
+    #     is set to "auto" (see fgbg_resolution.py) ---
     (*DP, "fgbg_detection", "downscale_max"): (
         Dep((*DP, "fgbg_detection", "downscale_factor"), "eq", "auto"),),
     (*DP, "fgbg_detection", "downscale_min_height"): (
@@ -263,8 +244,7 @@ class Field:
         never write it unless the user changed it. default.yaml renders
         it as a commented-out example line, matching the pre-existing
         kalman_*/new_track_pending_match_distance convention.
-    tier: how much of the UI's attention this field deserves - see
-        docs/config-ux-plan.md §2. One of:
+    tier: how much of the UI's attention this field deserves. One of:
           "essential" - a run cannot produce correct results until this is
             set; it has no usable default (every REPLACE_WITH_... path
             lives here) or it selects what is being tracked. Always shown.
@@ -282,8 +262,8 @@ class Field:
         fields), or None if unconstrained.
     widget: documentation hint for which control kind this maps to in the
         existing uikit.py vocabulary (Stepper/Slider/Segmented/
-        ToggleSwitch/PathPicker) - see docs/refactor-plan.md phase 5 for
-        why this schema doesn't drive a fully generic renderer.
+        ToggleSwitch/PathPicker). The Setup screen is laid out by hand;
+        this field documents the intended control.
     """
 
     path: tuple[str | int, ...]
@@ -306,16 +286,14 @@ class Field:
 
     @property
     def advanced(self) -> bool:
-        """Back-compat alias: "advanced" was this schema's original
-        two-state flag before the three-tier split (docs/config-ux-plan.md
-        §2.1). The Setup screen's global "Show advanced fields" toggle and
-        generate.py's [advanced] marker still mean exactly "expert"."""
+        """True for expert-tier fields: the ones the Setup screen's "Show
+        advanced fields" toggle reveals and generate.py marks [advanced]."""
         return self.tier == TIER_EXPERT
 
 
 # ---------------------------------------------------------------------------
-# Sections, in Setup-screen rail order. "Stitching" is new (§3.5 / phase 6);
-# the other four match RAIL_SECTIONS in polytrack_ui.py exactly.
+# Sections, in Setup-screen rail order; they match RAIL_SECTIONS in
+# polytrack_ui.py.
 # ---------------------------------------------------------------------------
 SEC_IO = "Input & Output"
 SEC_INSECT = "Insect Tracking"
@@ -1495,13 +1473,9 @@ COMPOSITE_HELP: dict[tuple, str] = {
 }
 
 
-# Path -> help, for the UI to render as a field's subtitle. Before this,
-# every Setup-screen _add() call carried its own hand-written `desc`
-# string independent of the same field's Field.help here, and the two had
-# already drifted apart (iou_threshold, activity_scale_cap and
-# wind_min_cell_fraction each said materially different things in the two
-# places). The UI now renders Field.help, so there is one string per field
-# and docs/configuration.md cannot disagree with the screen.
+# Path -> help, for the UI to render as a field's subtitle. The UI and
+# docs/configuration.md both use Field.help, so there is one description
+# per field.
 _HELP_BY_PATH: dict[tuple, str] = {f.path: f.help for f in SCHEMA}
 
 

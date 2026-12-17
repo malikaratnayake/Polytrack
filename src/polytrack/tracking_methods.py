@@ -1,17 +1,13 @@
-"""
-tracking_methods.py
-===================
-Core tracking algorithms and motion prediction for Polytrack.
+"""Motion prediction and assignment algorithms used by the trackers.
 
-This module provides:
-  - ExtendedKalmanFilter  – non-linear Kalman filter (position + velocity state)
-  - KalmanFilter          – standard linear Kalman filter
-  - TrackingMethods       – mixin that bundles prediction, assignment, and
-                            compressed-video frame-mapping utilities
+  - ExtendedKalmanFilter  non-linear Kalman filter (position and velocity)
+  - KalmanFilter          standard linear Kalman filter
+  - TrackingMethods       mixin providing prediction, assignment (Hungarian
+                          or ABP) and frame mapping for motion-compressed
+                          video
 
-The class hierarchy is deliberately kept flat so that InsectTracker and
-FlowerTracker can compose these capabilities through multiple inheritance
-without carrying heavy per-instance state here.
+InsectTracker and FlowerTracker combine these through multiple inheritance,
+so the classes here keep little per-instance state.
 """
 
 import os
@@ -151,7 +147,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         # The schema, the Setup screen and the shipped site configs spell the
         # filters KalmanFilter / ExtendedKalmanFilter, but the predictor
         # below tests for Kalman / ExtendedKalman, so a config written by
-        # the UI silently ran ConstantVelocity (report B17).
+        # the UI silently ran ConstantVelocity.
         self.prediction_method = PREDICTION_ALIASES.get(self.prediction_method, self.prediction_method)
 
         # actual_nframe tracks the de-compressed frame counter used throughout
@@ -161,10 +157,9 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         self.actual_nframe: int = 0
 
         # Persistent per-track Kalman/EKF filter state, keyed by track id.
-        # predict_next() used to build a brand-new filter from scratch every
-        # frame (seeded from only the last two positions), which meant the
-        # covariance and velocity estimate were thrown away each call -
-        # "Kalman" prediction was barely distinguishable from ConstantVelocity.
+        # Keeping the filter between frames preserves its covariance and
+        # velocity estimate, rather than re-seeding from the last two
+        # positions each frame.
         # Keeping the filter alive across frames lets velocity keep
         # propagating through occlusion instead of freezing, and lets
         # covariance grow (reflecting real uncertainty) while a track is
@@ -275,7 +270,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
         cost_matrix = cdist(det_xy, pred_xy)
         thresholds = self._resolve_thresholds(cost_threshold, num_predictions)
 
-        # Gate BEFORE solving (report item 13). Solving first and filtering
+        # Gate BEFORE solving. Solving first and filtering
         # afterwards lets an out-of-gate pair take a detection that an
         # in-gate pair needed, losing a valid match. Out-of-gate pairs get a
         # cost larger than any real alternative, so they are chosen only
@@ -341,9 +336,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
             # still exceed *that* prediction's own gate while a costlier pair
             # elsewhere is within a wider gate. So a failing pair only rules
             # itself out (invalidate the cell and keep scanning) rather than
-            # ending the whole loop - unlike the old single-scalar version,
-            # where the global minimum failing the one shared threshold did
-            # mean nothing else could pass either.
+            # ending the whole loop.
             if min_dist > thresholds[pred_idx]:
                 cost_matrix[det_idx, pred_idx] = np.inf
                 continue
@@ -459,7 +452,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
     def _predict_switching(self, insect_num: int, x0: float, y0: float, vx: float, vy: float,
                            is_missing: bool, dt: float = 1.0) -> tuple[float, float]:
         """Two motion models weighted by how well each has been predicting
-        (feature N6): "moving" carries on at the last velocity, "hovering"
+       : "moving" carries on at the last velocity, "hovering"
         stays put. An insect that stops on a flower is then predicted to
         stay, instead of overshooting by a full step every frame, and one
         that takes off is predicted to go. A two-model simplification of the
@@ -583,7 +576,7 @@ class TrackingMethods(KalmanFilter, ExtendedKalmanFilter):
                 if is_missing:
                     # x0/y0 is frozen at the last detection, so keep moving
                     # along the last velocity, damped so a long dropout does
-                    # not run away (report B3).
+                    # not run away.
                     missed = self.track_missing_frames[insect_num]
                     travel = sum(MISSING_VELOCITY_DECAY ** i for i in range(1, missed + 1))
                     predicted_x, predicted_y = x0 + vx * travel, y0 + vy * travel

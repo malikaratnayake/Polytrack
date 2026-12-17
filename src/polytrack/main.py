@@ -1,35 +1,36 @@
-"""
-main.py
-=======
-Entry point for Polytrack – an insect tracking and pollination monitoring tool.
+"""Command-line entry point for Polytrack (the ``polytrack`` command).
 
 Usage
 -----
-    python main.py [--config PATH] [--input-dir PATH] [--output-dir PATH]
-                   [--override-output] [--skip-existing] [--start-frame N]
-                   [--num-workers N] [--gpu-ids 0,1,2]
+    polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
+              [--override-output] [--skip-existing] [--start-frame N]
+              [--num-workers N] [--gpu-ids 0,1,2]
+
+    python -m polytrack.main ...   # equivalent, without installing
+
+Run ``polytrack --help`` for every option.
 
 Flow
 ----
-1. Parse CLI arguments and load the YAML configuration.
-2. Discover all compatible video files in the source directory (or use a
-   single file path directly).
-3. For each video, call ``main()`` which:
-   a. Resolves the output directory.
-   b. Detects the best available compute device (CUDA > MPS > CPU).
-   c. Instantiates InsectTracker, Recorder, FlowerTracker, FlowerRecorder.
-   d. Runs ``TracknRecord.run()`` frame-by-frame until the video ends or
-      the user presses 'q'.
-   e. Saves all in-progress tracks, flower data, and a trajectory plot.
+1. Parse arguments, load and validate the YAML config.
+2. Find the videos in the source directory (or use a single video file).
+   Videos in sub-folders keep the same sub-folders under the output root.
+3. For each video:
+   a. resolve its output directory;
+   b. pick the compute device (CUDA, then MPS, then CPU, unless set);
+   c. build InsectTracker, Recorder, FlowerTracker and FlowerRecorder;
+   d. track frame by frame until the video ends (or 'q' in the preview);
+   e. save open tracks, flower data, the trajectory plot and
+      ``run_summary.json``.
 
-With ``--num-workers`` > 1, videos are distributed across that many worker
-processes (each with its own CUDA context) instead of being processed one
-at a time - the GPU is mostly idle during any single video (background
-subtraction only triggers a DL detector call on a fraction of frames), so
-running several videos concurrently uses that idle capacity for close to
-linear batch-throughput scaling. ``--gpu-ids`` optionally round-robins
-workers across multiple GPUs (e.g. ``--num-workers 8 --gpu-ids 0,1,2,3``
-runs 8 workers, 2 per GPU on a 4-GPU host).
+With ``--num-workers`` above 1, videos are spread over that many worker
+processes, each with its own CUDA context. The GPU is idle for much of a
+single video (FGBG only calls the DL detector on some frames), so several
+videos in parallel scale batch throughput almost linearly. ``--gpu-ids``
+spreads workers round-robin over several GPUs.
+
+``--skip-existing`` skips videos whose output is complete and redoes any
+that were interrupted, so a stopped batch can be resumed.
 """
 
 import os
@@ -166,7 +167,7 @@ class TracknRecord():
             _, _, self.full_frame_numbers = self.TrackInsects.get_compression_details(self.video_source, self.info_filename)
 
     def _write_run_summary(self, saved_count: int, saved_verified: int, duration_seconds: float) -> None:
-        """Provenance stamp and health counters (report item 7). Never lets a
+        """Provenance stamp and health counters. Never lets a
         summary failure break a finished run."""
         try:
             from polytrack.run_summary import write_run_summary
@@ -297,7 +298,7 @@ class TracknRecord():
                         for_predictions, current_insect_positions = self.RecordTracks.record_track(frame, nframe, mapped_frame_num, fgbg_associated_detections, dl_associated_detections, missing_insects, new_insects, new_insects_fgbg, low_conf_associated_detections, scene_activity_scale, dl_ran=getattr(self.TrackInsects, "dl_ran_this_frame", False))
                         # Real frames between this and the previous processed frame:
                         # 1 normally, more on compressed video where frames are
-                        # skipped (report item 13).
+                        # skipped.
                         _prev_mapped = getattr(self, "_prev_mapped_frame", None)
                         _dt = float(max(1, mapped_frame_num - _prev_mapped)) if _prev_mapped is not None else 1.0
                         self._prev_mapped_frame = mapped_frame_num
@@ -338,7 +339,7 @@ class TracknRecord():
                     fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
                     # The reader gives no frame on a read error as well as at the
                     # end of the file. Record where it stopped; run_summary flags
-                    # a stop well short of the frame count (audit A5).
+                    # a stop well short of the frame count.
                     _run_stats = self.TrackInsects.__dict__.setdefault("run_stats", {})
                     _run_stats["frames_read"] = int(nframe)
                     _run_stats["frames_expected"] = int(self.total_frames)
@@ -426,7 +427,7 @@ def get_video_properties(video_source):
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     # Rounded, not truncated: int(29.97) == 29 drifts timestamps by ~30 s per
-    # 15 min of video (report B6).
+    # 15 min of video.
     framerate = int(round(cap.get(cv2.CAP_PROP_FPS)))
     cap.release()
 
@@ -475,9 +476,9 @@ def relative_output_dirs(video_paths: list[str], input_root: str | Path | None) 
 
     A folder of videos in sub-folders is written to the same sub-folders of the
     output (<output>/Polytrack/<sub-folders>/<video name>/), so videos with the
-    same name in different folders no longer share one output folder and the
-    input layout survives. A video directly in the input folder maps to "", so
-    a flat input gives the flat output it always did. No input folder (a single
+    same name in different folders never share one output folder and the
+    input layout is kept. A video directly in the input folder maps to "", so
+    a flat input gives a flat output. No input folder (a single
     video file) maps everything to ""."""
     if input_root is None:
         return {v: "" for v in video_paths}
@@ -499,7 +500,7 @@ def _prepare_output_directory(output_directory: Path, output_filename: str,
     --override-output deletes an existing folder. --skip-existing skips a folder
     only if it holds a finished run (run_summary.json, no INTERRUPTED marker, or a
     pre-run_summary folder with its track plot); an unfinished one is deleted and
-    redone, so resubmitting a batch after a SLURM time limit finishes it (audit A1).
+    redone, so resubmitting a batch after a SLURM time limit finishes it.
     With neither, the user is asked."""
     if not output_directory.exists():
         output_directory.mkdir(parents=True)
@@ -615,9 +616,7 @@ def main(
             LOGGER.info(f"Using device override: {device}")
 
     # Keep a copy of the config this video ran with inside its own output
-    # folder. It used to be one file in the parent folder, overwritten by every
-    # video, so it described only the last video to start and its hash in
-    # run_summary.json was meaningless.
+    # folder, so its hash in run_summary.json describes exactly this video's run.
     config_copy_yaml = {
         'directories': directory_config.to_dict(),
         'source': source_config.to_dict(),
@@ -639,7 +638,7 @@ def main(
         return 0
     
     # Rescale pixel/area/frame settings to this video if reference_width /
-    # reference_fps are set (report item 10; no-op otherwise).
+    # reference_fps are set (no-op otherwise).
     from polytrack.scaling import rescale_config
     scaled_insect, scaled_flower, scaling_report = rescale_config(
         insect_config.to_dict(), flower_config.to_dict(), video_resolution[0], framerate)
@@ -814,7 +813,7 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
                     )
 
     # image_size is one number (long side) or [width, height]; anything else
-    # used to be silently ignored.
+    # is rejected here.
     from polytrack.detection_backends import parse_image_size
     for label, section in (("dl_detection", getattr(detector_props, "dl_detection", None)),
                            ("secondary_verification", getattr(detector_props, "secondary_verification", None))):
@@ -937,9 +936,9 @@ def cli_main() -> None:
 
     # Parse command line arguments
     ap = argparse.ArgumentParser(prog='Polytrack',
-                                 description='Polytrack is design to track unmarked freely foraging insects in outdoor environments and monitor their pollination behaviour.')
+                                 description='Track unmarked, freely foraging insects in outdoor video and record their flower visits.')
     ap.add_argument("--config", nargs='?', dest='custom_config', default=default_config_directory,
-                help="Please Enter the directory of custom config.yaml file", type=str)
+                help="Path to the YAML run config (default: config/default.yaml)", type=str)
     ap.add_argument(
         "--input-dir",
         dest="input_dir",

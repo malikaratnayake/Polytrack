@@ -67,7 +67,7 @@ def test_confusion_matrix_basic():
         "n": 4, "tp": 1, "fp": 1, "tn": 1, "fn": 1,
         "precision": 0.5, "recall": 0.5, "f1": 0.5, "accuracy": 0.5,
     }
-    # Wilson 95% interval for 1 of 2 (report item 15).
+    # Wilson 95% interval for 1 of 2.
     for low, high in intervals.values():
         assert low == pytest.approx(0.095, abs=0.002) and high == pytest.approx(0.905, abs=0.002)
 

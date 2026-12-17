@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
-"""
-evaluate_annotations.py
-========================
-CLI wrapper around src/polytrack/validation/{discovery,evaluate,scoring}.py: turns
-human labels produced by the Validation step (or, historically,
-Polytrack_Annotator) into real precision/recall numbers for Polytrack's
-track-level false-positive signals, and can print the confidence-ranked
-review queue those same modules drive in the UI.
+"""Precision and recall of the tracker's track-level signals against your labels.
 
-analyze_run.py's docstring notes that Polytrack has no labelled field data
-to compute precision/recall against, so it can only report proxies (track
-length, verification ratio, etc). This script closes that gap: it joins
-the labels CSV (file, label columns, label in {"insect", "not_insect"})
-against the *_verification_Info.csv files Polytrack already writes, and
-reports how well each track-level signal Polytrack records - the
-"verified" (DL-confirmation) flag, dl_confirmed_ratio, and TRAIT's
-trait_score/trait_label if enabled - actually separates the two classes.
+Joins the labels CSV written by the Validation screen (file, label, with
+label "insect" or "not_insect") to the ``*_verification_Info.csv`` files of
+a run, and reports how well each track-level signal separates the two
+classes: the "verified" flag, ``dl_confirmed_ratio`` and, when present,
+``trait_score``. For continuous signals it reports the best threshold at
+the requested minimum recall.
 
 Usage
 -----
@@ -24,18 +15,12 @@ Usage
     python tools/evaluate_annotations.py TRACKS_DIR --min-recall 0.99
     python tools/evaluate_annotations.py TRACKS_DIR --rank 20
 
-TRACKS_DIR is the directory (or tree of per-video output directories) you
-pointed the Validation step's "Tracks" field at. --annotations defaults to
-"<TRACKS_DIR>/<TRACKS_DIR.name>-annotations.csv", matching the Validation
-screen's own default label file location. --rank prints the top N tracks
-by combined_confidence (highest first) without requiring any labels - the
-same ranking the Validation queue's default sort uses - so the formula
-can be sanity-checked against real data before a single line of UI runs
-it.
-
-This script only reads files Polytrack and the Validation step have
-already written; it never opens a video or calls into the tracking or
-labelling pipeline.
+TRACKS_DIR is the folder (or tree of per-video folders) loaded in the
+Validation screen. ``--annotations`` defaults to
+``<TRACKS_DIR>/<TRACKS_DIR name>-annotations.csv``, the Validation screen's
+own label file. ``--rank N`` prints the top N tracks by combined confidence
+without needing labels (the Validation queue's default order). Only reads
+existing files.
 """
 
 from __future__ import annotations

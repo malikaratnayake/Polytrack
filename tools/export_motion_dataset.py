@@ -1,13 +1,11 @@
 #!/usr/bin/env python
-"""
-Convert a YOLO dataset exported from the Validation screen into
-motion-aware training images (three channels: frame, last difference,
-difference before that).
+"""Convert a YOLO dataset into motion-aware training images.
 
     python tools/export_motion_dataset.py --dataset <dir> --videos <dir with the source videos> --out <new dir>
 
-Train the detector on --out, then set dl_detection.motion_input: true. See
-polytrack/motion_input.py for what the channels are and the caveats.
+Each image becomes three channels: the frame, the last frame difference and
+the difference before that. Train the detector on ``--out``, then set
+``dl_detection.motion_input: true``. See polytrack/motion_input.py.
 """
 import argparse
 from pathlib import Path

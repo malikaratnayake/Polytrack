@@ -1,13 +1,12 @@
 #!/usr/bin/env python
-"""
-Propose reference_width, blob-area limits and jump distance for a video, from
-what the configured DL model detects on sampled frames.
+"""Propose reference_width, blob-area limits and jump distance for a video.
 
     python tools/calibrate.py --config my_config.yaml [--video clip.mp4] [--pairs 40] [--device cpu]
 
-Samples --pairs pairs of consecutive frames (t and t+1) spread evenly through
-the video, runs the detector on both, and prints a paste-ready insect_tracking block. Needs the
-DL model from the config; does not write any file.
+Samples ``--pairs`` pairs of consecutive frames spread through the video,
+runs the configured DL detector on both frames of each pair, and prints a
+paste-ready ``insect_tracking`` block. Needs the DL model named in the
+config. Writes no files.
 """
 import argparse
 

@@ -1,14 +1,11 @@
-"""
-compare.py
-==========
-Side-by-side comparison of two runs of the same video (for example v5.2 and
-v6.0, or one config against another), without any ground truth.
+"""Side-by-side comparison of two runs of the same video, without ground truth.
 
-summarise_run reads what a run left on disk: the saved tracks, the
-verification info, and run_summary.json when present. compare_runs adds
-the agreement between the two runs' paths, computed with the MOT evaluator
-treating run A as the reference. That is agreement, not accuracy: where the
-runs differ, this says where to look, not which one is right.
+``summarise_run`` reads what a run left on disk: the saved tracks, the
+verification info and run_summary.json when present. ``compare_runs`` adds
+how closely the two runs' paths agree, using the MOT evaluator with run A as
+the reference. Agreement is not accuracy: it shows where two configs or
+versions differ, not which is right. ``tools/compare_runs.py`` is the
+command-line front end.
 """
 
 from __future__ import annotations

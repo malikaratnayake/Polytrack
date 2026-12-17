@@ -1,4 +1,4 @@
-"""v6.1 item 3: local activity, calm-cell release in wind mode, DL exemption from
+"""Local activity, calm-cell release in wind mode, DL exemption from
 the busy-scene bar, and the counters / birth log that let two runs be compared."""
 import csv
 import logging
@@ -66,13 +66,13 @@ def test_a_gust_in_one_cell_does_not_stop_a_track_starting_elsewhere(tmp_path):
 
 # ---- recorder: counters and birth log --------------------------------------
 
-def test_suppressed_candidates_are_counted_and_v61_only_ones_separated(tmp_path):
+def test_suppressed_candidates_are_counted_and_scale_only_ones_separated(tmp_path):
     r = _make_recorder(tmp_path, new_track_suppress_scale=1.25)
     _track(r, 1, 100, 100, area=1000)
-    r._stage_new_candidates(_det(103, 100), nframe=2, mapped_frame_num=2, source="fgbg")   # inside 5 px: v6.0 would also drop it
+    r._stage_new_candidates(_det(103, 100), nframe=2, mapped_frame_num=2, source="fgbg")   # inside 5 px: the fixed radius alone also drops it
     r._stage_new_candidates(_det(140, 100), nframe=2, mapped_frame_num=2, source="fgbg")   # only the widened radius catches it
     assert r.track_stats["cand_suppressed_fgbg"] == 2
-    assert r.track_stats["cand_suppressed_fgbg_by_v61_rule"] == 1
+    assert r.track_stats["cand_suppressed_fgbg_by_suppress_scale"] == 1
 
 
 def test_reversal_rejection_is_counted(tmp_path):
@@ -107,7 +107,7 @@ def test_track_born_after_extra_hits_is_counted(tmp_path):
     assert r.track_stats["tracks_born_fgbg_after_extra_hits"] == 1
 
 
-def test_settings_snapshot_reports_the_v61_options(tmp_path):
+def test_settings_snapshot_reports_the_optional_rules(tmp_path):
     r = _make_recorder(tmp_path, new_track_suppress_scale=1.25, new_track_activity_applies_to_dl=False)
     snap = r.settings_snapshot()
     assert snap["new_track_suppress_scale"] == 1.25

@@ -1,12 +1,9 @@
 """
-Ratchet tests for polytrack.config.schema (docs/refactor-plan.md phase 4).
+Ratchet tests for polytrack.config.schema.
 
-These exist to stop the exact drift that motivated the schema: a config key
-reaching the code (via a `getattr(config, "x", default)` read) and/or a
-shipped config file without ever being declared in one central place. See
-schema.py's own module docstring for the concrete history (four tuning
-parameters that reached code + config/example.yaml but never the template
-or the UI).
+They fail when a config key reaches the code (via a
+`getattr(config, "x", default)` read) or a shipped config file without being
+declared in schema.py, or when the template and the schema disagree.
 """
 
 from __future__ import annotations
@@ -38,8 +35,7 @@ _AST_SCAN_EXCLUDE = {
 # looks config-shaped. model_config specifically is excluded: it's an
 # RF-DETR model's own internal config object (detection_backends.py reads
 # its patch_size/num_windows to infer the resolution divisor), not a
-# polytrack YAML config - see docs/refactor-plan.md phase 4's note on this
-# exact false positive.
+# polytrack YAML config.
 _CONFIG_VAR_HINTS = ("config", "cfg", "conf", "props", "properties", "options")
 _EXCLUDED_VARS = {"model_config"}
 
@@ -92,8 +88,7 @@ _LIST_PARENT_NAMES = {f.path[-2] for f in SCHEMA
 # getattr reads that are legitimately not config keys at all - runtime
 # object introspection unrelated to the YAML surface, or internal plumbing
 # never present in a user-authored config file. Each entry explains what
-# it actually is; see docs/refactor-plan.md phase 4 for the investigation
-# behind each.
+# it actually is.
 _NON_CONFIG_LEAF_NAMES = {
     "patch_size",             # RF-DETR model's own config object (detection_backends.py)
     "num_windows",             # ditto
@@ -104,8 +99,7 @@ _NON_CONFIG_LEAF_NAMES = {
 }
 
 # Genuinely YAML-configurable keys that are set from config but never read
-# anywhere afterward - dead state, not merely undocumented (see
-# docs/refactor-plan.md phase 4). Declaring these as schema Fields would
+# anywhere afterward - dead state, not merely undocumented. Declaring these as schema Fields would
 # tell a user they're tunable when the value has no observable effect;
 # left out deliberately, flagged here rather than silently missed by this
 # scan, pending a decision on whether to finish or remove the feature.
@@ -119,8 +113,7 @@ _DEAD_STATE_LEAF_NAMES = {
 
 def test_every_config_getattr_read_matches_a_schema_field():
     """AST-scans src/polytrack for getattr(config_like, "x", default) and
-    fails if "x" isn't the leaf of any declared Field - the concrete
-    regression check for the drift schema.py's docstring describes."""
+    fails if "x" isn't the leaf of any declared Field."""
     allowed = _DECLARED_LEAF_NAMES | _BRANCH_NAMES | _LIST_PARENT_NAMES | _NON_CONFIG_LEAF_NAMES | _DEAD_STATE_LEAF_NAMES
     unmatched = []
     for file, lineno, name in _iter_config_getattr_reads():
@@ -184,7 +177,7 @@ def test_default_yaml_every_leaf_is_declared_in_schema():
 def test_every_shipped_config_validates_clean_against_schema():
     """config/default.yaml and config/example.yaml are always present;
     config/sites/*.yaml is a gitignored, machine-local directory of real
-    run configs (see docs/refactor-plan.md phase 1) so it's included only
+    run configs, so it's included only
     when present, not required."""
     configs = [REPO_ROOT / "config" / "default.yaml", REPO_ROOT / "config" / "example.yaml"]
     configs += [Path(p) for p in sorted(glob.glob(str(REPO_ROOT / "config" / "sites" / "*.yaml")))]
@@ -234,8 +227,8 @@ def test_type_and_range_errors_flags_bad_choice():
 
 
 def test_optional_string_field_empty_string_is_treated_as_unset():
-    """The UI historically wrote "" for an untouched optional text field
-    (rfdetr_variant); the code treats "" and None identically (`if
+    """An empty string for an optional text field (rfdetr_variant) means
+    unset; the code treats "" and None identically (`if
     variant:`), so the validator must not flag it - see loader.py's
     _check_field for the rationale."""
     d = {"insect_tracking": {"detector_properties": {"dl_detection": {"rfdetr_variant": ""}}}}
@@ -263,9 +256,7 @@ def test_docs_configuration_md_is_up_to_date_with_schema():
 
 
 # ---------------------------------------------------------------------------
-# Tier ratchets (docs/config-ux-plan.md §2). The three-tier split replaced
-# the original advanced=True/False flag; these keep the tiering honest as
-# fields are added.
+# Tier ratchets: these keep the tiering honest as fields are added.
 # ---------------------------------------------------------------------------
 
 def test_every_field_declares_a_valid_tier():
@@ -302,12 +293,12 @@ def test_essential_tier_stays_small():
     number here."""
     essential = [f.dotted for f in SCHEMA if f.tier == "essential"]
     assert len(essential) <= 20, (
-        f"{len(essential)} essential fields - see docs/config-ux-plan.md §2.2 "
+        f"{len(essential)} essential fields - keep the essential tier small; review "
         f"before raising this bound:\n" + "\n".join(essential))
 
 
 # ---------------------------------------------------------------------------
-# Union-typed fields (docs/low-res-fgbg-plan.md §5.1): a Field.type may be a
+# Union-typed fields: a Field.type may be a
 # tuple of types instead of one, e.g. downscale_factor's (int, str) - a
 # manual factor OR the literal string "auto". One arm per test below.
 # ---------------------------------------------------------------------------

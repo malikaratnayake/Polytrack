@@ -1,26 +1,20 @@
-"""
-mot.py
-======
-Frame-level tracking evaluation (report item 9, tuning-plan item 2).
+"""Frame-level tracking evaluation against ground truth.
 
-Compares predicted tracks against frame-level ground truth and reports the
-numbers that separate a detector miss from an association break:
+Compares predicted tracks with frame-level ground truth and reports numbers
+that separate detector misses from association errors:
 
-  recall / precision   - did every insect-frame get a point, and was every
-                         point an insect?
-  id_switches          - a ground-truth insect's matched predicted id changed
-  fragmentations       - a ground-truth insect's coverage broke and resumed
-  MOTA, IDF1           - the usual scalar summaries (CLEAR-MOT and ID
-                         measures, Ristani et al. 2016)
-  mostly_tracked       - ground-truth tracks covered for >= 80% of their life
+  recall / precision   did every insect-frame get a point, and was every
+                       point an insect?
+  id_switches          a ground-truth insect's matched predicted id changed
+  fragmentations       a ground-truth insect's coverage broke and resumed
+  MOTA, IDF1           standard summaries (CLEAR-MOT and ID measures,
+                       Ristani et al. 2016)
+  mostly_tracked       ground-truth tracks covered for >= 80% of their life
 
-Polytrack records one (x, y) point per insect per frame, not a box, so
-matching is by centre distance (`match_distance`, pixels) rather than IoU.
-HOTA is not implemented; it needs a similarity measure that point tracks do
-not have without boxes.
-
-Pure numpy/scipy; no video, no pandas - the loaders in this module accept
-plain Python rows so tests and tools can feed either source.
+Polytrack records one point per insect per frame, not a box, so matching is
+by centre distance (``match_distance``, pixels) rather than IoU. HOTA is not
+implemented. numpy/scipy only; ``tools/evaluate_tracking.py`` is the
+command-line front end.
 """
 
 from __future__ import annotations

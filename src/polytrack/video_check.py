@@ -1,19 +1,16 @@
-"""
-video_check.py
-==============
-Pre-flight integrity check for one video (report item 13). A file can open
-and play its first frames yet be cut short, or report more frames than it
-holds; such a video wastes a cluster slot and, if it hangs a decoder, stalls
-a run with no output. check_video() answers cheaply, before tracking:
+"""Pre-flight integrity check for one video.
+
+A file can open and play its first frames yet be cut short, or report more
+frames than it holds. ``check_video()`` checks cheaply before tracking:
 
     ok        False when the first frame cannot be read (nothing to track)
     issues    plain-language problems, e.g. "the last frame cannot be read"
     frames / fps / width / height   as the container reports them
 
-It opens the file, reads the first frame, then seeks to the last reported
-frame (and a short way before it) and reads that. Seeking is container
-dependent and can be inexact, so a failed tail read is a warning, never
-proof by itself.
+It reads the first frame, then seeks to the last reported frame (and a
+little before it) and reads that. Seeking is container-dependent and can be
+inexact, so a failed read near the end is reported as a warning only.
+``tools/check_videos.py`` runs the check over a folder.
 """
 
 from __future__ import annotations

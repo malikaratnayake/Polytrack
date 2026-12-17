@@ -1,21 +1,14 @@
-"""
-loader.py
-=========
-Schema-driven structural validation: every config key present is checked
-against schema.SCHEMA for type, numeric range, and allowed choices, and
-every key with no matching Field (or Field ancestor) is reported as
-unknown - almost always a typo, previously invisible until the mistyped
-key's `getattr(config, ..., default)` silently fell back to a default deep
-inside the tracker.
+"""Structural validation of a loaded config against the schema.
 
-This is additive to, not a replacement for, the domain-specific checks in
-polytrack.main.validate_config (does the source directory exist, does a
-detector's model file exist and resolve to a real backend, is at least one
-detector enabled). Those checks need business logic - resolving an
-"auto" architecture against a model file's own content, for instance -
-that a generic type/range/choices schema has no way to express, and they
-already run before any video is opened; validate_schema() below is called
-from inside that same function, so both run as one startup check.
+Every key present is checked against ``schema.SCHEMA`` for type, numeric
+range and allowed choices, and every key with no matching field is reported
+as unknown (almost always a typo).
+
+These checks complement the domain checks in
+``polytrack.main.validate_config`` (the source directory exists, each
+enabled detector's model file exists and resolves to a backend, at least
+one detector is enabled). ``validate_config`` calls ``validate_schema()``,
+so both run together at start-up, before any video is opened.
 """
 
 from __future__ import annotations
@@ -76,8 +69,7 @@ def unknown_keys(config_dict: dict) -> list[str]:
 def _field_types(f: Field) -> tuple[type, ...]:
     """f.type as a tuple, whether it was declared as one type (the common
     case) or a union of types (e.g. downscale_factor's `(int, str)` -
-    accepts a manual factor OR the literal string "auto"; see
-    docs/low-res-fgbg-plan.md §5.1)."""
+    accepts a manual factor or the literal string "auto")."""
     return f.type if isinstance(f.type, tuple) else (f.type,)
 
 

@@ -1,16 +1,8 @@
-"""
-mask_geometry.py
-================
-Body area, length, width and orientation from a segmentation mask
-(feature N2, the measurement half).
+"""Body measurements from a binary segmentation mask.
 
-A mask gives what a box cannot: true body area, true length (the scale item
-10's body-length units want) and the axis angle. This module turns one
-binary mask into those numbers. Producing the masks - a segmentation model,
-bootstrapped by prompting a general segmenter such as SAM 2 with the
-existing boxes and correcting a sample by hand - needs model weights and
-labels this repository does not contain, so it is not done here; the
-detector backends still return boxes only.
+Turns one mask into body area, length, width and axis orientation, which a
+bounding box cannot give. Polytrack's detector backends return boxes, so
+these functions are for use with masks from a separate segmentation model.
 """
 
 from __future__ import annotations

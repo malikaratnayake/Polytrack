@@ -1,12 +1,12 @@
-"""
-run_summary.py
-==============
-Per-video provenance stamp and run-health summary (report item 7).
+"""Per-video provenance and run-health summary.
 
-Writes <video output dir>/run_summary.json at the end of a run so any output
-can be traced to the code, config and video that produced it, and so a run
-that went wrong (DL running on every frame, wind mode on for most of the
-video, no tracks at all) is visible without opening the CSVs.
+At the end of each video, writes ``<video output dir>/run_summary.json``
+recording the code version, git commit, config, settings in effect and the
+video, so any output can be traced to what produced it. It also records run
+counters (frames read, detector calls, wind-mode frames, how tracks started
+and ended) so a run that went wrong (the DL detector on every frame, wind
+mode on for most of the video, no tracks at all) is visible without opening
+the CSVs. ``--skip-existing`` treats a video with this file as finished.
 """
 
 from __future__ import annotations
@@ -60,8 +60,8 @@ def _repo_root(start: Path) -> Path | None:
 def _run_git(repo: Path, *args: str) -> str | None:
     """stdout of a read-only git command, or None if git is missing, refuses
     the folder, or fails. safe.directory is passed because compute nodes often
-    see a repository owned by another account (git then refuses, and every
-    run on the cluster used to record no commit at all)."""
+    see a repository owned by another account (git would otherwise refuse and
+    no commit would be recorded)."""
     try:
         out = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(repo), *args],
                              capture_output=True, text=True, timeout=10)
@@ -218,8 +218,7 @@ def build_run_summary(*, video_source: str, output_directory: str, stats: dict,
                       config_settings_hash: str | None = None) -> dict:
     from polytrack import __version__
     out_dir = Path(output_directory)
-    # Each video keeps its own copy of the config it ran with (it used to be one
-    # file in the parent folder that every video overwrote).
+    # Each video keeps its own copy of the config it ran with.
     config_copy = out_dir / "config_copy.yaml"
     video = Path(video_source)
     package_dir = _package_dir()
@@ -247,7 +246,7 @@ def build_run_summary(*, video_source: str, output_directory: str, stats: dict,
 def write_run_summary(**kwargs) -> Path:
     summary = build_run_summary(**kwargs)
     # Not in "flags" (which describe the run itself): which code ran is
-    # provenance, reported across a batch by validation.summary_compare.
+    # provenance, logged as a warning instead.
     for warning in code_flags(summary):
         LOGGER.warning(warning)
     path = Path(kwargs["output_directory"]) / SUMMARY_FILENAME
@@ -255,7 +254,7 @@ def write_run_summary(**kwargs) -> Path:
     return path
 
 
-# ------------------------------------------------------------------ resume (audit A1)
+# ------------------------------------------------------------------ resume
 
 INTERRUPTED_FILENAME = "INTERRUPTED"
 
@@ -272,8 +271,8 @@ def mark_interrupted(output_directory, detail: str) -> None:
 
 def output_is_finished(output_directory) -> bool:
     """True when a video's output folder holds a complete run. --skip-existing
-    used to skip any existing folder, so a video killed by a SLURM time limit
-    was never finished by resubmitting.
+    skips only these, so a video stopped part-way (for example by a cluster
+    time limit) is redone when the batch is resubmitted.
 
     Complete: run_summary.json exists (written last) and there is no
     INTERRUPTED marker. Folders written before run_summary.json existed count

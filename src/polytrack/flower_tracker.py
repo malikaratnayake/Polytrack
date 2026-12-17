@@ -1,23 +1,16 @@
-"""
-flower_tracker.py
-=================
-Flower detection and frame-to-frame tracking for Polytrack.
+"""Flower detection and frame-to-frame flower tracking.
 
 Classes
 -------
 DL_Flower_Detector
-    Wraps a configurable detection backend (Ultralytics YOLO - any
-    architecture the installed ultralytics package supports, e.g. YOLOv8
-    through YOLO26 - or RF-DETR; see detection_backends.py) to detect
-    flower bounding boxes and convert them to circle representations
-    (centre + radius) for compact tracking. Multiple flower classes are
-    supported end-to-end: config.classes/config.labels may list more than
-    one species, and detections keep their class id through merging,
-    tracking, and recording.
+    Detects flowers with a YOLO or RF-DETR model (see
+    detection_backends.py) and converts each box to a circle (centre and
+    radius). Several flower classes can be tracked at once; each detection
+    keeps its class id through merging, tracking and recording.
 
 FlowerTracker
-    Combines DL_Flower_Detector with TrackingMethods to associate detected
-    flowers across frames using the Hungarian algorithm.
+    Combines DL_Flower_Detector with TrackingMethods to associate flowers
+    across frames using the Hungarian algorithm.
 """
 
 import numpy as np

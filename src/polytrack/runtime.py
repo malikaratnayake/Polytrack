@@ -1,21 +1,18 @@
-"""
-runtime.py
-==========
-Process-level performance settings.
+"""Process-level performance settings.
 
-Ultralytics runs ``cv2.setNumThreads(0)`` when it is imported
-(ultralytics/utils/__init__.py), so once a YOLO detector is loaded every
-OpenCV call in the process (background subtraction, dilation, box filters,
-resizes) runs on one core. On 1080p footage MOG2 alone takes 27 ms per frame
-on one thread and 4.5 ms on four, with identical output. ``restore_opencv_threads``
-gives OpenCV its threads back after the detectors are built.
+Importing Ultralytics calls ``cv2.setNumThreads(0)``, which leaves every
+later OpenCV call in the process (background subtraction, dilation, box
+filters, resizes) on one core. On 1080p footage MOG2 alone takes about four
+times longer on one thread than on four, with identical output.
+``restore_opencv_threads`` gives OpenCV its threads back after the
+detectors are built.
 
-How many: ``POLYTRACK_OPENCV_THREADS`` if set (``0`` leaves OpenCV alone),
-otherwise the CPUs this job was given (``SLURM_CPUS_PER_TASK``, else the
-process's CPU affinity, else the machine's CPU count) divided by the number of
-videos processed side by side (``POLYTRACK_WORKERS``, set by ``--num-workers``
-or by a batch script running several processes on one allocation), capped at
-``MAX_AUTO_THREADS`` because the speed-up flattens beyond four threads.
+Thread count: ``POLYTRACK_OPENCV_THREADS`` if set (``0`` leaves OpenCV
+alone); otherwise the CPUs available to the job (``SLURM_CPUS_PER_TASK``,
+else the process's CPU affinity, else the machine's CPU count) divided by
+the number of videos processed side by side (``POLYTRACK_WORKERS``, set by
+``--num-workers``), capped at ``MAX_AUTO_THREADS`` because the speed-up
+levels off beyond four threads.
 """
 
 from __future__ import annotations

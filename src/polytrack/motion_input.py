@@ -1,23 +1,19 @@
-"""
-motion_input.py
-===============
-A three-channel detector input that carries motion (feature N1).
+"""Three-channel motion-aware detector input.
 
-A detector that sees one frame at a time cannot tell a small dark insect
-from a leaf spot. Giving it the last two frame differences lets a model
-learn what the FGBG stage and the wind rules try to hand-code. The input
-stays three channels, so the same YOLO or RF-DETR architecture and its
-pretrained weights load unchanged:
+A detector that sees one frame at a time struggles to tell a small dark
+insect from a leaf spot. This input packs recent motion into the usual
+three channels, so the same YOLO or RF-DETR architecture and pretrained
+weights still load:
 
     channel 0: current grey frame
-    channel 1: |current - previous|        (amplified, so faint movement shows)
+    channel 1: |current - previous|        (amplified)
     channel 2: |previous - the one before| (amplified)
 
-A model trained on these frames must be fed the same construction at
-inference (dl_detection.motion_input), or its output is meaningless. Still
-insects produce no difference signal: keep landed insects in the training
-set so the model does not learn to rely on motion alone. Camera shake makes
-the whole frame "move"; enable fgbg_detection.stabilise first.
+A model trained on these images must be run with the same input
+(``dl_detection.motion_input: true``); ``tools/export_motion_dataset.py``
+builds the training images. Still insects produce no difference signal, so
+keep landed insects in the training set. Camera shake makes the whole frame
+appear to move; enable ``fgbg_detection.stabilise`` as well.
 """
 
 from __future__ import annotations

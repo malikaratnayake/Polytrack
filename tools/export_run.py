@@ -1,17 +1,22 @@
 #!/usr/bin/env python
-"""
-Turn a Polytrack run into analysis-ready tables.
+"""Turn a Polytrack run into analysis-ready tables.
 
     python tools/export_run.py --tracks <video output dir> --out export_dir --fps 30 \
         [--start 2026-05-12T09:15:30] [--mm-per-px 0.8] [--body-length-px 40]
 
-Writes into --out:
-  visits.csv       one row per stay on a flower (track, flower, start, end, frames, duration_s [, start_time, site_flower])
-  behaviour.csv    stationary / slow / fast segments per track (needs --body-length-px)
-  tracks_units.csv every detected point with mm and speed columns (needs --mm-per-px or --body-length-px)
+Writes into ``--out``:
+  visits.csv       one row per stay on a flower (track, flower, start, end,
+                   frames, duration_s [, start_time, site_flower])
+  behaviour.csv    stationary / slow / fast segments per track
+                   (needs --body-length-px)
+  tracks_units.csv every detected point with mm and speed columns
+                   (needs --mm-per-px or --body-length-px)
   mot.txt          MOTChallenge text, one numeric id per track
-  tracks_time.csv  every detected point with an absolute timestamp (needs a start time)
-The start time comes from --start or from a timestamp in the output folder's name.
+  tracks_time.csv  every detected point with an absolute timestamp
+                   (needs a start time)
+
+The start time comes from ``--start`` or from a timestamp in the output
+folder's name.
 """
 import argparse
 import csv

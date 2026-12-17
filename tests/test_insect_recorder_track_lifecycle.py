@@ -247,10 +247,9 @@ def test_low_confidence_hits_can_tip_a_track_into_verified_given_one_full_hit(tm
 
 def test_confidence_mean_is_mean_not_running_max_for_low_confidence_track(tmp_path):
     """
-    Regression test for the switch from a running max to real aggregates:
-    an unconfirmed track whose sub-threshold DL associations are
-    [0.2, 0.4, 0.9] must keep reporting confidence (max) == 0.9 for
-    back-compat, but confidence_mean must be the mean (0.5), not the max.
+    An unconfirmed track whose sub-threshold DL associations are
+    [0.2, 0.4, 0.9] reports confidence (the max) == 0.9 and
+    confidence_mean == 0.5.
     """
     recorder = _make_recorder(tmp_path, min_track_length=1)
     insect_id = _new_insect(recorder)
@@ -498,7 +497,7 @@ def test_append_widens_preexisting_old_header(tmp_path):
 
 
 def test_saved_fgbg_track_is_not_reported_unverified(tmp_path):
-    """Report B1: finished FGBG tracks must not keep forcing DL runs."""
+    """Finished FGBG tracks must not keep forcing DL runs."""
     recorder = _make_recorder(tmp_path)
     recorder.track_sources[123] = "fgbg"
     recorder.track_sources[456] = "fgbg"
@@ -512,7 +511,7 @@ def test_saved_fgbg_track_is_not_reported_unverified(tmp_path):
 
 
 def test_tracking_stats_count_only_live_tracks(tmp_path):
-    """Report B14: 'active' must not be a cumulative total."""
+    """'Active' must not be a cumulative total."""
     recorder = _make_recorder(tmp_path)
     recorder.insect_tracks = [[1, 0, "bee", []], [2, 0, "bee", []], [3, 0, "bee", []]]
     recorder.active_tracks = [3]
@@ -523,7 +522,7 @@ def test_tracking_stats_count_only_live_tracks(tmp_path):
 
 
 def test_dl_attempt_and_hit_counters(tmp_path):
-    """Report item 8: attempts only count frames where DL actually ran."""
+    """Attempts only count frames where DL actually ran."""
     recorder = _make_recorder(tmp_path)
     recorder.active_tracks = [7]
     recorder.missing_tracks = [8]
@@ -537,7 +536,7 @@ def test_dl_attempt_and_hit_counters(tmp_path):
 
 
 def test_species_is_decided_by_weighted_vote_not_the_first_hit(tmp_path):
-    """Feature N9."""
+    """A track's species is the confidence-weighted vote over its DL hits."""
     recorder = _make_recorder(tmp_path)
     recorder.tracking_insects = ["bee", "fly"]
     recorder.insect_tracks = [[5, 0, "bee", []]]

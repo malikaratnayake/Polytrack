@@ -1,21 +1,17 @@
-"""
-scene_log.py
-============
-Per-video scene index and camera health (report features N15 and N16).
+"""Per-video scene index and camera health checks.
 
-Every processed frame contributes one observation: how many motion blobs,
-the activity scale, whether wind mode was on, the brightness correction,
-the camera-shake correction, plus three cheap image-quality readings
-(sharpness, brightness, change since the previous frame). Observations are
-averaged into bins of `bin_frames` frames, so a day of video costs a few
-thousand rows, not millions.
+Each processed frame adds one observation: number of motion blobs, the
+activity scale, whether wind mode was on, the brightness and shake
+corrections, and three image-quality readings (sharpness, brightness,
+change since the previous frame). Observations are averaged into bins of
+``bin_frames`` frames.
 
-Two outputs:
-  scene_index.csv   one row per bin - a measured wind/lighting/shake record
+Outputs:
+  scene_index.csv   one row per bin: a record of wind, lighting and shake
                     that can be joined to weather data or used to exclude
                     unusable stretches from an analysis.
-  health_flags()    plain-language warnings about the camera itself: gone
-                    blurry, too dark, blown out, or frozen.
+  health_flags()    plain-language warnings about the camera: blurred, too
+                    dark, overexposed or frozen.
 """
 
 from __future__ import annotations

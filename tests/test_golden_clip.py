@@ -1,5 +1,5 @@
 """
-End-to-end regression test (report item 7): a synthetic clip with one dark
+End-to-end regression test: a synthetic clip with one dark
 insect-sized disc crossing a textured static background is run through the
 real CLI with FGBG only, and the saved path is compared with the known
 ground truth. Needs no model weights and runs in a couple of seconds.
@@ -76,7 +76,7 @@ def test_golden_path_matches_truth(golden_run):
 
 def test_fgbg_only_run_reports_no_dl_hits(golden_run):
     df = _track_rows(golden_run)
-    assert set(df["detection_method"]) == {"fgbg"}   # B16
+    assert set(df["detection_method"]) == {"fgbg"}
 
 
 def test_run_summary_is_written_and_healthy(golden_run):
@@ -89,8 +89,7 @@ def test_run_summary_is_written_and_healthy(golden_run):
 
 
 def test_each_video_keeps_its_own_config_copy_and_the_summary_hashes_it(golden_run):
-    """Audit A17: the copy used to be one file in the parent folder that every
-    video overwrote, so its hash in the summary described the wrong run."""
+    """Each video folder has its own config copy, and the summary's hash matches it."""
     copy = golden_run / "config_copy.yaml"
     assert copy.exists()
     assert not (golden_run.parent / "config_copy.yaml").exists()
@@ -104,7 +103,7 @@ def test_each_video_keeps_its_own_config_copy_and_the_summary_hashes_it(golden_r
 
 
 def test_run_summary_records_tracking_settings_and_how_tracks_were_born(golden_run):
-    """v6.1: a run must say which tracking options it used and how its tracks
+    """A run must say which tracking options it used and how its tracks
     started, so runs with different settings can be compared afterwards."""
     summary = json.loads((golden_run / "run_summary.json").read_text())
     settings = summary["stats"]["tracking_settings"]
@@ -116,7 +115,7 @@ def test_run_summary_records_tracking_settings_and_how_tracks_were_born(golden_r
 
 
 def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
-    """Report item 9: a run replayed from recorded detections must write the
+    """A run replayed from recorded detections must write the
     same track as the live run, with no detection work."""
     work = golden_run.parents[2]
     cache_dir = tmp_path / "cache"
@@ -180,7 +179,7 @@ def _run_half(tmp_path, name, reference_width):
 
 
 def test_half_resolution_clip_tracks_agree_when_reference_width_is_set(golden_run, tmp_path):
-    """Phase 3 gate: same config, half the resolution, small insect -> the
+    """Same config, half the resolution, small insect -> the
     same path (in full-resolution pixels) once reference_width tells
     Polytrack the scale; without it the insect is lost."""
     (tmp_path.parent / "cfg_base.yaml").write_text((golden_run.parents[2] / "cfg.yaml").read_text())
@@ -224,7 +223,7 @@ def test_verifier_model_adds_probability_and_band_columns(golden_run, tmp_path):
 
 
 def test_online_relink_joins_a_track_that_restarts_after_a_long_gap(golden_run, tmp_path):
-    """Item 19: the insect vanishes for 15 frames (longer than max_occlusions),
+    """The insect vanishes for 15 frames (longer than max_occlusions),
     so it is saved as two fragments; with online_relink_frames it is one."""
     clip = tmp_path / "gap.mp4"
     rng = np.random.default_rng(0)

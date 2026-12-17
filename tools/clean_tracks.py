@@ -1,12 +1,11 @@
 #!/usr/bin/env python
-"""
-Report duplicate tracks and write smoothed paths for a Polytrack output
-directory. Original CSVs are never modified.
+"""Report duplicate tracks and write smoothed paths for an output directory.
 
     python tools/clean_tracks.py --tracks <video output dir> --out report_dir [--distance 12]
 
-Writes <out>/duplicates.csv (keep,drop) and <out>/smoothed/<track>.csv
-(nframe,x,y,x_smooth,y_smooth,jitter_px).
+Writes ``<out>/duplicates.csv`` (keep, drop) and
+``<out>/smoothed/<track>.csv`` (nframe, x, y, x_smooth, y_smooth,
+jitter_px). The original CSVs are never modified.
 """
 import argparse
 import csv

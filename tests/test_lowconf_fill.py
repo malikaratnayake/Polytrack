@@ -1,4 +1,4 @@
-"""v6.1 item 4: weak detector boxes fill coasting rows ("dl_low"); empty trailing rows are trimmed."""
+"""Weak detector boxes fill coasting rows ("dl_low"); empty trailing rows are trimmed."""
 import numpy as np
 import pytest
 

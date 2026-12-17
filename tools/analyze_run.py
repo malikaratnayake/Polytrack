@@ -1,37 +1,24 @@
 #!/usr/bin/env python3
-"""
-analyze_run.py
-==============
-No-ground-truth diagnostics for a Polytrack output directory.
+"""Diagnostics for a Polytrack output directory when no labels are available.
 
-Polytrack does not have labelled field data to compute precision/recall
-against, so this script instead summarizes proxy signals from the CSVs
-Polytrack already writes for one processed video:
+Reports proxy signals from the CSVs Polytrack writes for one video:
 
-  - track fragmentation:  track-length distribution, count of very
-    short-lived tracks (a proxy for real insects being split into several
-    IDs, or for transient noise briefly forming a track)
-  - suspected false positives: fraction of saved tracks that are both
-    unverified (no secondary/DL confirmation) and short-lived - the
-    signature of a wind-blown leaf or shadow that briefly looked like
-    motion
-  - flower-visit attribution: number of visit "segments" (a maximal run of
-    consecutive frames a track spends inside one flower's radius) and how
-    many are very short, which is a proxy for jitter/interpolation
-    producing spurious visits rather than one real, sustained visit
-  - flower coverage, if flower tracking was enabled
+  - track fragmentation: the track-length distribution and the number of
+    very short tracks (insects split into several ids, or brief noise);
+  - suspected false positives: the share of saved tracks that are both
+    unverified and short (typical of a wind-blown leaf or shadow);
+  - flower-visit attribution: the number of visit segments (consecutive
+    frames inside one flower's radius) and how many are very short;
+  - flower coverage, when flower tracking was enabled.
 
 Usage
 -----
     python tools/analyze_run.py OUTPUT_DIR
     python tools/analyze_run.py --compare BEFORE_DIR AFTER_DIR
 
-OUTPUT_DIR is the per-video directory Polytrack writes to (the one
-containing "<name>_verification_Info.csv"), e.g. ".../Polytrack/my_video/".
-
-This script only reads files Polytrack has already written; it never opens
-a video or calls into the tracking pipeline, so it is safe to run against
-in-progress or partially-cleaned-up output directories.
+OUTPUT_DIR is the per-video output folder (the one holding
+``<name>_verification_Info.csv``). Only reads existing files; it never
+opens a video.
 """
 
 from __future__ import annotations

@@ -1,14 +1,10 @@
-"""
-scaling.py
-==========
-Rescale pixel-, area- and frame-valued settings to the video being processed
-(report item 10).
+"""Rescale pixel-, area- and frame-based settings to the video being processed.
 
-Without this, every pixel setting (jump distance, blob areas, kernels, edge
-margins) and every frame setting (occlusion budgets, pending expiry) silently
-assumes the resolution and frame rate it was tuned at, and has to be retuned
-for each camera. With `insect_tracking.reference_width` (and optionally
-`reference_fps`) set, a config tuned once is converted at run time:
+Pixel settings (jump distance, blob areas, kernels, edge margins) and frame
+settings (occlusion budgets, pending expiry) hold for the resolution and
+frame rate they were tuned at. With ``insect_tracking.reference_width``
+(and optionally ``reference_fps``) set, a config tuned once is converted at
+run time:
 
     k       = video_width / reference_width        (pixels)
     k_fps   = video_fps   / reference_fps          (frames)
@@ -18,13 +14,11 @@ for each camera. With `insect_tracking.reference_width` (and optionally
     pixel-per-frame speeds    x k / k_fps          (jump distance, gate growth)
     frame counts              x k_fps
 
-Both keys default to unset, which leaves every value untouched. The scaled
-values are recorded in run_summary.json so a run is reproducible from its
-own output.
+Both keys are unset by default, which leaves every value unchanged. The
+scaled values are written to run_summary.json.
 
-Not rescaled on purpose: detector image sizes (set by the model, not the
-camera), downscale_min_height (already a processing-resolution rule), and
-anything already in seconds.
+Not rescaled: detector image sizes (set by the model), downscale_min_height
+(already a processing-resolution rule) and settings given in seconds.
 """
 
 from __future__ import annotations

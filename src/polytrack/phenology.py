@@ -1,18 +1,12 @@
-"""
-phenology.py
-============
-Flower availability over time, from the flower positions every run writes
-(feature N12).
+"""Flower availability over time from the flower positions of each run.
 
-For each video: how many flowers were found, their mean radius and their
-total area. Flowers opening or closing, being picked, or wilting show up as
-a trend in these across a day or a season, and are the denominator any
-visits-per-flower rate needs.
+For each video it reports how many flowers were found, their mean radius
+and their total area. A trend across a day or season shows flowers opening,
+closing or wilting, and gives the denominator for visits-per-flower rates.
 
-Flower ids are assigned afresh in each video, so only aggregates (count,
-size) are compared across videos, never one flower's history: following a
-single flower through the season needs a cross-video flower registry,
-which this does not provide.
+Flower ids restart in each video, so only per-video aggregates are compared;
+use flower_registry.py to follow individual flowers across videos.
+``tools/flower_phenology.py`` is the command-line front end.
 """
 
 from __future__ import annotations

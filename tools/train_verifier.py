@@ -1,14 +1,15 @@
 #!/usr/bin/env python
-"""
-Train the track verifier on your labelled tracks, report how it does on
-tracks it has not seen, and score every track with accept / review / reject.
+"""Train a track verifier on your labelled tracks and score every track.
 
     python tools/train_verifier.py --tracks <run dir> [--labels labels.csv] \
         [--min-precision 0.95] [--max-reject-rate 0.02] [--model verifier.json] [--score scores.csv]
 
-Labels come from the Validation screen (default: the labels file beside the
-tracks). Numbers are cross-validated: the model never scores a track it was
-trained on. See polytrack/validation/verifier.py.
+Labels come from the Validation screen (default: the labels file in the
+tracks folder). Reported performance is cross-validated: the model never
+scores a track it was trained on. Each track is put in an accept, review or
+reject band. Set ``insect_tracking.verifier_model`` to the saved
+``--model`` file to use it during tracking. See
+polytrack/validation/verifier.py.
 """
 import argparse
 import csv

@@ -1,16 +1,14 @@
-"""
-roi_detection.py
-================
-Native-resolution detection on crops (report item 11).
+"""Native-resolution detection on crops of the frame.
 
 The DL detector resizes the whole frame to its input size (1024 px by
-default), so on a 1080p or 4K frame a distant insect that is 12 px across in
-the original is 5 px or less when the model sees it. Cropping a window at
-native resolution around where an insect is likely - motion candidates and
-the predicted position of tracks already being followed - keeps those pixels.
+default), so on 1080p or 4K footage a distant insect 12 px across can shrink
+to 5 px or less. Running the detector on native-resolution crops around
+likely insect positions (motion candidates and the predicted positions of
+tracked insects) keeps those pixels.
 
-Pure geometry and merging; the model call itself stays in InsectTracker.
-Boxes are rows [x1, y1, x2, y2, class, confidence].
+This module holds the crop geometry and the merging of crop detections back
+into frame coordinates; the model call itself is made by InsectTracker.
+Boxes are rows ``[x1, y1, x2, y2, class, confidence]``.
 """
 
 from __future__ import annotations

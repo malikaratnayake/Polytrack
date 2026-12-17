@@ -1,13 +1,11 @@
 #!/usr/bin/env python
-"""
-Check videos before a batch run.
+"""Check videos are readable before a batch run.
 
     python tools/check_videos.py <video or folder> [...] [--ext .mp4 .avi ...]
 
-Opens each video, reads its first frame, and reads near its reported last
-frame. Lists unreadable or possibly truncated files so they can be fixed or
-excluded before they use a cluster slot. Exit status is 1 if any video cannot
-be read at all.
+Opens each video, reads its first frame and a frame near its reported end,
+and lists unreadable or possibly truncated files. Exit status is 1 if any
+video cannot be read at all.
 """
 import argparse
 import sys

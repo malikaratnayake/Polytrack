@@ -9,7 +9,6 @@ import numpy as np
 import yaml
 
 from polytrack.main import relative_output_dirs
-from polytrack.validation import summary_compare, transfer
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,9 +74,8 @@ def test_the_output_has_the_same_folders_as_the_input(tmp_path):
     assert (root / "N01" / "day1" / "clip" / "run_summary.json").exists()
     assert (root / "N02" / "clip" / "run_summary.json").exists()
     assert not (root / "clip").exists()              # no flat folder, and no collision between the two
-    # the readers find both, under distinct keys
-    assert len(summary_compare.load_summaries(root)) == 2
-    assert set(transfer.load_run(root)) == {"N01/day1/clip", "N02/clip"}
+    found = sorted(str(p.parent.relative_to(root)) for p in root.rglob("run_summary.json"))
+    assert found == ["N01/day1/clip", "N02/clip"]
 
 
 def test_resume_works_on_the_nested_layout(tmp_path):

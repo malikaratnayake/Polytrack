@@ -4,7 +4,7 @@ Generated from `src/polytrack/config/schema.py` - do not hand-edit; regenerate w
 
 Every key below can be set in a Polytrack YAML config (see `config/default.yaml` for an annotated starting point, or `config/example.yaml` for a complete real-world configuration). Fields marked *optional* may be omitted entirely - the code falls back to a documented default.
 
-Every field carries a tier (see `docs/config-ux-plan.md`), which is also what the desktop Setup screen uses to decide how prominently to show it:
+Every field carries a tier, which is also what the desktop Setup screen uses to decide how prominently to show it:
 
 - **essential** - a run cannot produce correct results until this is set. Always shown.
 - **tuning** - has a sensible default, but is what you legitimately change after looking at your first run's output.

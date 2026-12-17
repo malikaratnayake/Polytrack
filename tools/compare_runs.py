@@ -1,13 +1,13 @@
 #!/usr/bin/env python
-"""
-Compare two runs of the same video (e.g. v5.2 vs v6.0, or two configs).
+"""Compare two runs of the same video, for example with two different configs.
 
-    python tools/compare_runs.py <run dir A> <run dir B> [--names v5.2 v6.0] [--distance 15]
+    python tools/compare_runs.py <run dir A> <run dir B> [--names A B] [--distance 15]
 
-Prints track counts, verified counts, DL calls per 1,000 frames and how far
-the two runs' paths agree. Agreement is not accuracy: it shows where the runs
-differ, not which is right. Each run dir is the per-video output folder
-(the one holding the track CSVs and *_verification_Info.csv).
+Prints track counts, verified counts, DL calls per 1,000 frames and how
+closely the two runs' paths agree. Agreement is not accuracy: it shows
+where the runs differ, not which is right. Each run dir is a per-video
+output folder (the one holding the track CSVs and
+``*_verification_Info.csv``).
 """
 import argparse
 

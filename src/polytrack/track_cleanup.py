@@ -1,20 +1,16 @@
-"""
-track_cleanup.py
-================
-Offline clean-up of finished tracks (report item 19, offline half).
+"""Offline clean-up of finished tracks.
 
-  find_duplicates   two tracks that sit within `max_distance` of each other
-                    on at least `min_overlap_frames` shared frames, and for
-                    at least `min_overlap_fraction` of the shorter one's
-                    frames, are the same insect recorded twice (typically a
-                    shadow or a track that was re-started beside itself).
+  find_duplicates   two tracks within ``max_distance`` of each other on at
+                    least ``min_overlap_frames`` shared frames, covering at
+                    least ``min_overlap_fraction`` of the shorter track, are
+                    the same insect recorded twice.
   smooth_path       centred moving median then mean over detected frames
-                    only, gaps left as gaps; reports per-point displacement
-                    from the raw position so jitter and real turns can be
-                    told apart afterwards.
+                    (gaps stay gaps), with each point's displacement from
+                    its raw position so jitter and real turns can be told
+                    apart.
 
-Pure functions over {frame: (x, y)} paths; tools/clean_tracks.py applies
-them to a Polytrack output directory and writes a report without touching
+Pure functions over ``{frame: (x, y)}`` paths; ``tools/clean_tracks.py``
+applies them to an output directory and writes a report without changing
 the original CSVs.
 """
 

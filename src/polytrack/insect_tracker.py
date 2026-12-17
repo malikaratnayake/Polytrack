@@ -1,24 +1,20 @@
-"""
-insect_tracker.py
-=================
-Insect detection and multi-frame tracking for Polytrack.
+"""Insect detection and multi-frame tracking.
 
 Classes
 -------
 DL_Detector
-    Runs deep-learning inference through a configurable detection backend
-    (Ultralytics YOLO or RF-DETR - see detection_backends.py), applies
-    per-class confidence thresholds, and optionally verifies new detections
-    with a secondary model.
+    Runs the deep-learning detector (YOLO or RF-DETR, see
+    detection_backends.py), applies per-class confidence thresholds, and
+    can confirm new detections with a secondary model.
 
 FGBG_Detector
-    Foreground/background segmentation (MOG2 or frame difference) that
-    produces fast blob candidates without a deep-learning model.
+    Foreground/background segmentation (MOG2 or frame differencing) that
+    finds moving blobs without a deep-learning model.
 
 InsectTracker
-    Inherits from both DL_Detector and FGBG_Detector.  On each frame it
-    combines both detection sources, associates detections with existing
-    tracks via a configurable assignment algorithm, and returns structured
+    Combines both detectors. On each frame it merges their candidates,
+    associates them with existing tracks (Hungarian or ABP assignment with
+    Kalman-filter prediction), decides when new tracks start, and returns
     arrays ready for the Recorder.
 """
 
@@ -89,7 +85,7 @@ class DL_Detector():
             floor < conf for floor, conf in zip(self.dl_detection_confidence_floor, self.dl_detection_confidence)
         ):
             self.min_detector_confidence = min(self.dl_detection_confidence_floor)
-        # Kept for reporting/back-compat; each backend applies half precision
+        # Kept for reporting; each backend applies half precision
         # itself (CUDA-only on both, see detection_backends.py).
         self.use_fp16 = bool(use_fp16) and str(self.device).startswith("cuda")
         self.model_insects_large = None
@@ -160,8 +156,8 @@ class DL_Detector():
     def _dl_needed(self, nframe: int, fgbg_wants_it: bool, has_unverified: bool, wind_mode: bool) -> bool:
         """Should the detector run on this frame? Always when motion found
         something unexplained or lost a track, in wind mode, with no motion
-        detector, while recording, or on the periodic sweep. Unverified tracks
-        alone ask for it every frame in v6.0; with dl_unverified_interval > 1
+        detector, while recording, or on the periodic sweep. By default unverified
+        tracks alone ask for it every frame; with dl_unverified_interval > 1
         they only get a detector look every Nth frame (when nothing else
         needs one), which is most of the detector cost on busy footage."""
         cache = getattr(self, "det_cache", None)
@@ -203,7 +199,7 @@ class DL_Detector():
             LOGGER.debug(f"Wind mode (frame {nframe}): {blobs} FGBG blobs vs {tracks} tracked insects")
 
     def _add_native_crop_detections(self, frame: np.ndarray, detections, fg_detections) -> np.ndarray:
-        """Report item 11: re-run the detector at native resolution on
+        """Re-run the detector at native resolution on
         windows around motion candidates and tracked insects' predicted
         positions, then merge with the full-frame result. Skipped when the
         frame is no larger than the model input - there is nothing to gain."""
@@ -284,7 +280,7 @@ class DL_Detector():
         
         mb = getattr(self, "motion_builder", None)
         if mb is not None:
-            frame = mb.build(frame)         # feature N1: carry motion in the channels
+            frame = mb.build(frame)         # Carry motion in the channels
         detections = self.insect_detector.predict(
             frame,
             confidence=self.min_detector_confidence,
@@ -322,9 +318,7 @@ class DL_Detector():
             insect_image = frame[max(mid_y-50,1):min(mid_y+50,frame_height-1), max(mid_x-50,1):min(mid_x+50,frame_width-1)]
 
             # Calculate black pixels in the image
-            # A pixel is black only if every channel is 0. The old count
-            # summed individual channel values, so the "percentage" divided
-            # by pixels could reach 3 on a colour crop (report B13).
+            # A pixel is black only if every channel is 0.
             is_black = insect_image == 0
             if is_black.ndim == 3:
                 is_black = is_black.all(axis=-1)
@@ -379,8 +373,7 @@ class DL_Detector():
 
 class FGBG_Detector(TrackingMethods):
 
-    # v6.1 item 3 (off by default = v6.0 behaviour); set from the config in
-    # InsectTracker.__init__.
+    # Optional, off by default; set from the config in InsectTracker.__init__.
     local_activity = False          # per-grid-cell activity scale for motion candidates
     wind_local = False              # in wind mode, motion blobs in calm cells may still start tracks
     wind_local_cell_blobs = 3       # blobs in a cell (or beside it) that make it "windy"
@@ -444,9 +437,9 @@ class FGBG_Detector(TrackingMethods):
         # string "auto" - resolving "auto" needs the frame's own shape,
         # which isn't known until the first real frame arrives, so
         # resolution is deferred to _ensure_downscale_resolved() (called
-        # from preprocess_frame) rather than done here. See
-        # docs/low-res-fgbg-plan.md §3 for why this can't be a closed-form
-        # calculation and has to be a calibration instead.
+        # from preprocess_frame) rather than done here. The
+        # factor is found by calibration against the frame size, not by a
+        # closed-form calculation.
         self._downscale_resolved = False
         self.downscale_max = downscale_max
         self.downscale_min_height = downscale_min_height
@@ -485,9 +478,8 @@ class FGBG_Detector(TrackingMethods):
 
         # Graceful degradation for max_fgbg_candidates: escalate the area
         # threshold on the already-computed candidate set (cheap, no
-        # recompute) instead of the old behaviour of discarding every FGBG
-        # detection for the frame - including any real insect - the moment
-        # the count exceeded the cap.
+        # recompute) rather than discarding every FGBG detection for the
+        # frame, real insects included, when the count exceeds the cap.
         self._candidate_thin_growth: float = 1.5
         self._candidate_thin_max_steps: int = 5
 
@@ -497,8 +489,8 @@ class FGBG_Detector(TrackingMethods):
         """Finish setting up everything that depends on the downscale
         factor once it's known: the dilation kernel and majority-filter
         window (both derived together - see fgbg_resolution.derive_
-        stage_params for why scaling the kernel alone, the old behaviour,
-        silently let the minimum detectable insect balloon) and the resize
+        stage_params for why scaling the kernel alone would let the minimum
+        detectable insect grow) and the resize
         ratio preprocess_frame uses."""
         self.downscale_factor = int(factor)
         dilate_s, ksize_s = fgbg_resolution.derive_stage_params(
@@ -513,8 +505,7 @@ class FGBG_Detector(TrackingMethods):
         """Runs the "auto" calibration exactly once, on the first frame -
         deferred this late (rather than at __init__) because it needs the
         frame's own resolution, which InsectTracker's constructor is never
-        given (see docs/low-res-fgbg-plan.md §6 phase 2 for why threading
-        video_resolution through __init__ instead was rejected). A manual
+        given. A manual
         int factor is already resolved in __init__ and never re-enters
         here."""
         if self._downscale_resolved:
@@ -550,7 +541,7 @@ class FGBG_Detector(TrackingMethods):
         self._ensure_downscale_resolved(frame.shape)
 
         gray_full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        # Remove camera shake and exposure steps first (report items 16, 17).
+        # Remove camera shake and exposure steps first.
         if getattr(self, "stabiliser", None) is not None:
             gray_full = self.stabiliser.apply(gray_full)
         if getattr(self, "illumination", None) is not None:
@@ -613,7 +604,7 @@ class FGBG_Detector(TrackingMethods):
         # @1080p); at a larger factor it is derive_stage_params's own
         # scaled-down window - see that function for why this MUST shrink
         # with the frame instead of staying fixed at 21 processing-
-        # resolution pixels (docs/low-res-fgbg-plan.md §1.2).
+        # resolution pixels.
         ksize = self._majority_ksize
         dilated_mask = cv2.dilate(threshed_diff, kernel=self.dilation_kernel)
         window_sum = cv2.boxFilter(dilated_mask, cv2.CV_32S, (ksize, ksize), normalize=False, borderType=cv2.BORDER_REPLICATE)
@@ -788,11 +779,10 @@ class FGBG_Detector(TrackingMethods):
     def _thin_excess_candidates(self, detections: np.ndarray) -> np.ndarray:
         """
         Bound worst-case FGBG candidate count without ever blacking out a
-        frame's detections outright. The old behaviour discarded EVERY
-        FGBG detection - including any real insect - the instant the count
-        exceeded max_fgbg_candidates, which is precisely the wrong response
-        during a wind gust (the moment real insects most need to still be
-        found). Escalates the area threshold on the already-computed set
+        frame's detections outright. Discarding every FGBG detection, real
+        insects included, once the count exceeds max_fgbg_candidates would be
+        the wrong response during a wind gust, when real insects most need
+        to still be found. Escalates the area threshold on the already-computed set
         first (cheap, no recompute); if that alone can't bring the count
         under the cap, falls back to keeping the largest-area candidates
         (real insects are more likely to survive than the smallest noise).
@@ -823,7 +813,7 @@ class FGBG_Detector(TrackingMethods):
 
     def _refine_candidates_full_res(self, detections: np.ndarray) -> np.ndarray:
         """
-        Tier-1 full-resolution refinement (docs/low-res-fgbg-plan.md §2.2):
+        Full-resolution refinement:
         re-measures each coarse, low-resolution candidate against the two
         most recent FULL-resolution grey frames, inside a small ROI padded
         around the coarse detection's own full-res box. This restores the
@@ -858,7 +848,7 @@ class FGBG_Detector(TrackingMethods):
         # an insect that moved since the previous frame. Under MOG2 the
         # coarse detection can come from the background model instead (an
         # insect that has just paused), so failing the double-check must not
-        # discard it - the coarse candidate is kept (report B7).
+        # discard it - the coarse candidate is kept.
         keep_coarse_on_fail = self.fgbf_model == "MOG2"
 
         for cx, cy, _area, species, confidence, box_w, box_h in detections:
@@ -953,7 +943,6 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         # insect_tracking.detection_interval: a periodic full DL sweep that
         # runs even when motion detection has nothing to report, so an
         # insect that never moves enough to appear in FGBG is still found.
-        # The setting was documented but never read before (report B4).
         _interval = getattr(config, "detection_interval", None)
         self.dl_sweep_interval = int(_interval) if _interval and int(_interval) > 0 else None
         
@@ -987,7 +976,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         self.native_crop_size = int(getattr(_dl, "native_crop_size", 640))
         self.native_crop_max = int(getattr(_dl, "native_crop_max", 6))
         self.scene_log = SceneLog()
-        # v6.1 item 4: while a track is missed by both detectors, accept a
+        # While a track is missed by both detectors, accept a
         # low-confidence detector box (between detection_confidence_floor
         # and detection_confidence) right beside where it should be as that
         # frame's position, written as "dl_low".
@@ -1335,9 +1324,8 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         else:
             dl_associated_detections = []
             dl_missing_insects = fgbg_missing_insects
-            # FGBG-only: new motion candidates go out as new_insects_fgbg. They
-            # used to be returned here too, so the recorder stamped them
-            # "dl" with confidence 0 and counted a DL hit that never ran (B16).
+            # FGBG-only: new motion candidates go out as new_insects_fgbg only, so
+            # the recorder never records them as DL hits.
             new_insects = []
             low_conf_associated_detections = np.zeros((0, self.associated_columns))
 
@@ -1383,7 +1371,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         )
 
     def _apply_lowconf_fill(self, missing_ids, fgbg_associated, dl_associated):
-        """Item 4: for a track both detectors missed, take the nearest
+        """For a track both detectors missed, take the nearest
         low-confidence detector box within a tight gate as its position this
         frame. Such boxes never become tracks or count as confirmed hits;
         the recorder writes them as "dl_low" (listed in self.lowconf_ids).
@@ -1434,7 +1422,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         return [m for m in missing_ids if int(m) not in filled], fgbg_associated
 
     def _apply_patch_flow(self, frame, missing_ids, fgbg_associated, dl_associated):
-        """Feature N5: for tracks both detectors missed this frame, follow the
+        """For tracks both detectors missed this frame, follow the
         pixels inside the last box (patch_flow.flow_step) and, if they can be
         followed, report the track as seen at the moved position. Those
         tracks are listed in self.flow_ids so the recorder writes them as
@@ -1513,7 +1501,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
 
     def _apply_wind_hold(self, windy_now: bool) -> bool:
         """Hysteresis: after a windy frame, stay in wind mode for
-        wind_hold_frames more frames (report item 12). Gusts flicker; a mode
+        wind_hold_frames more frames. Gusts flicker; a mode
         that flips every few frames lets foliage through in the gaps."""
         hold = int(getattr(self, "wind_hold_frames", 0) or 0)
         if windy_now:
@@ -1539,7 +1527,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
             return False
 
         excess = len(fg_detections) - len(predictions)
-        # Rolling quiet baseline (report item 12): at a site that always has a
+        # Rolling quiet baseline: at a site that always has a
         # few blobs of background shimmer, a fixed margin calls wind all day.
         # The 20th percentile of recent excess counts is what "calm" looks
         # like here; the margin applies on top of it.
@@ -1816,7 +1804,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         return int(detection[3]) == predicted_species
 
     def _species_from_track_id(self, track_id) -> int | None:
-        # Authoritative map shared by the recorder (report B2); the id's
+        # Authoritative map shared by the recorder; the id's
         # first digit is only a fallback for callers that never set it.
         known = getattr(self, "track_species", None)
         if known:
@@ -2062,7 +2050,7 @@ class InsectTracker(DL_Detector, FGBG_Detector):
         return filtered_detections
 
     def _remove_by_real_boxes(self, detections: np.ndarray, associated: np.ndarray):
-        """Report item 20: drop a detection only when its real box overlaps an
+        """Drop a detection only when its real box overlaps an
         already-associated box by more than max(iou_threshold, 0.2). The
         default test inflates both boxes to 2.5x an equal-area circle and
         treats any overlap as a duplicate, which also swallows a second

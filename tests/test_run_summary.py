@@ -3,14 +3,14 @@ from polytrack.run_summary import health_flags
 
 def test_flags_cover_the_obvious_failures():
     assert "no tracks were saved" in health_flags({"frames_processed": 100, "tracks_saved": 0})
-    # DL runs on nearly every frame in a normal site A run (99.6%); the old flag fired on all 33 videos.
+    # DL runs on nearly every frame in a normal run, so that alone is not flagged.
     assert health_flags({"frames_processed": 100, "tracks_saved": 1, "dl_calls": 99, "dl_enabled": True}) == []
     assert any("wind" in f for f in health_flags(
         {"frames_processed": 100, "tracks_saved": 1, "wind_mode_frames": 40}))
     assert health_flags({"frames_processed": 100, "tracks_saved": 2, "dl_calls": 10, "dl_enabled": True}) == []
 
 
-# --- provenance: which code and which settings produced a run (audit A2, A17) ---
+# --- provenance: which code and which settings produced a run ---
 
 import shutil
 import subprocess
@@ -157,7 +157,7 @@ def test_build_run_summary_records_code_and_the_per_video_config(tmp_path):
     assert summary["flags"] == []          # provenance warnings are logged, not run-health flags
 
 
-# --- audit A5: the end of the video, and the pre-run check's off-by-one ---
+# --- the end of the video, and the pre-run check's off-by-one ---
 
 CUT = "frame 26549 of 26550 cannot be read: the file may be cut short"
 
@@ -224,7 +224,7 @@ def test_without_the_variables_the_info_stays_empty(monkeypatch, tmp_path):
     assert git_info(None) == {"git_commit": None, "git_branch": None, "git_dirty": None}
 
 
-# --- audit A1: when is a video's output folder finished? ---
+# --- when is a video's output folder finished? ---
 
 from polytrack.run_summary import (INTERRUPTED_FILENAME, SUMMARY_FILENAME, mark_interrupted,
                                    output_is_finished)

@@ -1,26 +1,18 @@
 #!/usr/bin/env python3
-"""
-run_trait_scoring.py
-=====================
-Runs the TRAIT classifier (src/polytrack/trait_classifier.py) over every track CSV
-under a tracks directory - independent of whether the original Polytrack
-run had insect_config.trait.enabled set - and writes the results to a new
-CSV. Useful for scoring a dataset retroactively, without re-running
-tracking.
+"""Score every track under a folder with TRAIT, without re-running tracking.
 
-Track files are discovered the same way tools/evaluate_annotations.py
-does (via *_verification_Info.csv), so the "file" column here lines up
-exactly with the "file" column in a Validation-style annotations CSV.
+    python tools/run_trait_scoring.py TRACKS_DIR [--out PATH] [--fps 30] [--annotations PATH]
 
-Usage
------
-    python tools/run_trait_scoring.py TRACKS_DIR [--out PATH] [--fps 30]
-                                       [--annotations PATH]
+Runs the TRAIT classifier (polytrack/trait_classifier.py) over every track
+CSV listed in the ``*_verification_Info.csv`` files under TRACKS_DIR,
+whether or not the original run had ``insect_tracking.trait.enabled`` set,
+and writes the scores to a new CSV. The "file" column matches the
+Validation screen's labels file.
 
---out defaults to <TRACKS_DIR>/<TRACKS_DIR.name>-trait_scores.csv
---annotations defaults to <TRACKS_DIR>/<TRACKS_DIR.name>-annotations.csv
-  and, if present, is used to print a TRAIT-vs-human-label agreement
-  summary after scoring.
+``--out`` defaults to ``<TRACKS_DIR>/<TRACKS_DIR name>-trait_scores.csv``.
+``--annotations`` defaults to
+``<TRACKS_DIR>/<TRACKS_DIR name>-annotations.csv``; when that file exists,
+an agreement summary between TRAIT and the human labels is printed.
 """
 
 from __future__ import annotations

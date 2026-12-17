@@ -1,18 +1,14 @@
-"""
-appearance.py
-=============
-A cheap appearance signature per track, for the stitcher (feature N4).
+"""Colour-histogram appearance signature for each track.
 
-The stitcher has long accepted an appearance cost but nothing supplied one.
-This module does: while a track is followed, a small colour histogram of the
-patch around it is taken every few frames and averaged; two track segments
-whose averages are far apart (a dark bee and a pale fly, a green leaf blob
-and a yellow bee) are less likely to be the same insect.
+While a track is followed, a small HSV histogram of the patch around the
+insect is sampled every few frames and averaged. The offline stitcher uses
+the distance between two tracks' averages as an optional cost term
+(``stitching.w_appearance``): segments that look very different (a dark bee
+and a pale fly, a green leaf and a yellow bee) are less likely to be the
+same insect.
 
-An HSV histogram is a deliberately modest start. It separates species,
-sizes of colour pattern, and insect-from-leaf; it will not tell two
-honeybees apart. A learned embedding can replace descriptor() without
-changing anything else here.
+The histogram separates species, colour patterns and insects from leaves;
+it cannot tell two individuals of the same species apart.
 """
 
 from __future__ import annotations

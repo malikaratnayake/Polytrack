@@ -46,7 +46,7 @@ def setup_screen_cls():
 
 
 def test_untouched_optional_field_is_not_written_on_save(setup_screen_cls):
-    """The regression this fix (docs/refactor-plan.md §3.3) exists for:
+    """An untouched optional field is not written on save:
     new_track_pending_match_distance is absent from config/default.yaml
     (an optional field, meant to fall back to jump_distance[0] in the
     tracker) - loading it and saving without touching that field must
@@ -81,9 +81,8 @@ def test_explicitly_changed_optional_field_is_written_on_save(setup_screen_cls):
 
 def test_optional_field_already_present_on_load_round_trips_unchanged(setup_screen_cls):
     """A config that already sets the optional key (config/example.yaml's
-    deliberate 220, see docs/refactor-plan.md §3.3) must keep it on an
-    untouched save - the fix only changes behaviour for fields that were
-    absent, not ones the config author set on purpose."""
+    deliberate 220) must keep it on an untouched save: only fields that
+    were absent are left out, not ones the config author set on purpose."""
     from polytrack.validation.configpath import get_path
 
     screen = setup_screen_cls(on_continue=lambda *a: None)
@@ -117,8 +116,7 @@ def test_every_shipped_config_round_trips_through_setup_screen_unchanged(setup_s
     richest real config - multi-class, RF-DETR on both detectors,
     class_id_offset, a deliberate optional-field value) and every schema
     field not handled by dedicated custom UI (tags/detector-list editors)
-    must survive an untouched save unchanged. This is the regression test
-    for docs/refactor-plan.md phase 5 as a whole: every schema field is
+    must survive an untouched save unchanged: every schema field is
     reachable from the Setup screen and round-trips correctly."""
     import yaml
     from polytrack.config.schema import SCHEMA
@@ -150,11 +148,8 @@ def test_every_shipped_config_round_trips_through_setup_screen_unchanged(setup_s
 
 
 def test_absent_bool_field_keeps_its_widgets_own_default_not_forced_unchecked(setup_screen_cls):
-    """Regression test for a bug docs/refactor-plan.md phase 5 found while
-    verifying the fix above: _populate()'s "bool" branch was the only kind
-    that didn't guard `if val is not None`, so ANY bool field's widget
-    constructor default was silently ignored whenever its key was absent -
-    ToggleSwitch(True) would still display unchecked. allow_fgbg_new_tracks
+    """When a bool key is absent, _populate() must keep the widget's own
+    constructor default (ToggleSwitch(True) stays checked). allow_fgbg_new_tracks
     (schema default True, absent from config/default.yaml) is the concrete
     case this was first caught on."""
     from polytrack.validation.configpath import get_path
@@ -172,7 +167,7 @@ def test_absent_bool_field_keeps_its_widgets_own_default_not_forced_unchecked(se
 
 
 def test_every_schema_field_has_a_setup_screen_binding(setup_screen_cls):
-    """The coverage ratchet for docs/refactor-plan.md phase 5: every field
+    """Coverage ratchet: every field
     in schema.SCHEMA must be reachable from the Setup screen, either via a
     generic _add()/_bind() binding or one of the five paths handled by
     dedicated custom widgets (tags editor for labels/classes, the
@@ -209,7 +204,7 @@ def test_every_schema_field_has_a_setup_screen_binding(setup_screen_cls):
 
 
 def test_num_workers_and_gpu_ids_flow_from_setup_to_processing_args(setup_screen_cls, monkeypatch):
-    """docs/refactor-plan.md phase 6: --num-workers/--gpu-ids are CLI flags,
+    """--num-workers/--gpu-ids are CLI flags,
     not YAML config, so they're threaded through the same on_continue
     callback SetupScreen already uses for --skip-existing rather than
     stored on self._config. Only appended when num_workers > 1 (the
@@ -295,10 +290,8 @@ def test_no_group_shows_a_heading_with_nothing_under_it(setup_screen_cls):
 
 
 def test_every_bound_row_has_help_text(setup_screen_cls):
-    """Every row's subtitle now comes from schema.Field.help; a binding
-    whose path resolves to no help renders a bare label with no
-    explanation, which is what phase 2 of docs/config-ux-plan.md set out
-    to remove."""
+    """Every row's subtitle comes from schema.Field.help; a binding whose
+    path resolves to no help would render a bare label with no explanation."""
     from polytrack.config.schema import help_for
 
     screen = setup_screen_cls(on_continue=lambda *a: None)
@@ -308,10 +301,9 @@ def test_every_bound_row_has_help_text(setup_screen_cls):
 
 
 # ---------------------------------------------------------------------------
-# Detector membership (docs/config-ux-plan.md §4.2). insect_tracking.detectors
+# Detector membership. insect_tracking.detectors
 # is list membership over dl_detection / fgbg_detection /
-# secondary_verification; before this only the last was reachable from the
-# Setup screen.
+# secondary_verification; all three are switchable from the Setup screen.
 # ---------------------------------------------------------------------------
 
 def _click(screen, member):
@@ -329,7 +321,7 @@ def test_all_three_detectors_are_reachable_from_the_setup_screen(setup_screen_cl
 
 
 def test_turning_off_motion_detection_writes_it_out_of_the_detectors_list(setup_screen_cls):
-    """The capability that previously required hand-editing YAML."""
+    """Motion detection can be switched off from the Setup screen."""
     from polytrack.validation.configpath import get_path
 
     screen = setup_screen_cls(on_continue=lambda *a: None)
@@ -374,7 +366,7 @@ def test_the_last_detector_cannot_be_switched_off(setup_screen_cls):
 
 
 # ---------------------------------------------------------------------------
-# Field dependencies (docs/config-ux-plan.md §4.3): a setting that is
+# Field dependencies: a setting that is
 # meaningless under the current settings is hidden; one that is legal but
 # silently ignored by the code is greyed with the reason shown.
 # ---------------------------------------------------------------------------
@@ -551,7 +543,7 @@ def test_hidden_rows_still_round_trip_their_values(expanded_screen):
 
 
 # ---------------------------------------------------------------------------
-# Presets and run-time cost warnings (docs/config-ux-plan.md §4.3, §4.5)
+# Presets and run-time cost warnings
 # ---------------------------------------------------------------------------
 
 def test_preset_sources_are_discovered_not_invented(setup_screen_cls):
@@ -568,9 +560,8 @@ def test_preset_sources_are_discovered_not_invented(setup_screen_cls):
 
 def test_new_template_seeds_from_default_not_an_arbitrary_site_config(setup_screen_cls, tmp_path,
                                                                        monkeypatch):
-    """Regression guard: "New template" used to seed from whichever
-    config/sites/*.yaml sorted first, silently handing a new user another
-    deployment's tuned thresholds and real paths."""
+    """"New template" always starts from config/default.yaml, never from a
+    site config that happens to sort first in config/sites/."""
     from PySide6.QtWidgets import QFileDialog
 
     dest = tmp_path / "fresh.yaml"
@@ -617,7 +608,7 @@ def test_parallel_run_with_a_preview_window_asks_first(setup_screen_cls, monkeyp
 
 def test_frame_counts_are_annotated_with_a_real_time_equivalent(setup_screen_cls, monkeypatch):
     """"detection_interval: 300" means nothing until it says "10 s at
-    30 fps" (docs/config-ux-plan.md §3.5)."""
+    30 fps"."""
     screen = setup_screen_cls(on_continue=lambda *a: None)
     screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
     monkeypatch.setattr(type(screen), "_probe_fps", lambda self, src: 30.0)

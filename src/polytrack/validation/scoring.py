@@ -1,26 +1,14 @@
-"""
-scoring.py
-==========
-Combines TRAIT's trajectory-shape score and Polytrack's DL detection
-confidence into one track-level ranking score for the Validation queue.
+"""Ranking score for the Validation queue.
 
-The DL confidence Polytrack records per track used to be a single max
-figure (insect_recorder.py's old _max_dl_confidence) - a single
-high-confidence false-positive detection could inflate an otherwise weak
-track's ranking. Since confidence_mean/confidence_median/
-dl_detection_count were added alongside it (save_track in
-insect_recorder.py), this module derives the ranking score from those
-aggregates - and does so here, downstream of tracking, so the formula can
-be retuned without re-running the tracker.
+``combined_confidence()`` combines a track's DL confidence statistics
+(mean, median and number of DL detections, from verification_Info.csv) and,
+when available, its trajectory-shape score into one number used to order
+the review queue. It is computed after tracking, so the formula can change
+without re-running the tracker.
 
-Design constraint: combined_confidence() and uncertainty() are total
-functions - they never return None or NaN for a well-formed row. The
-annotator this module supersedes (Polytrack_Annotator's app_v3.py)
-computed uncertainty as `(trait_score - threshold).abs()` directly on a
-pandas column, which is NaN whenever trait_score is missing; pandas'
-sort_values() then puts NaN rows *last* regardless of `ascending` - a
-silent trap for a "most uncertain first" sort. Every unscored/no-evidence
-row here sorts to an explicit, documented place instead.
+``combined_confidence()`` and ``uncertainty()`` always return a number for a
+well-formed row (never None or NaN), so tracks with missing evidence sort to
+a defined place in every sort mode (Confidence, Uncertain, Random).
 """
 
 from __future__ import annotations

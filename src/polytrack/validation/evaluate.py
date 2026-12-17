@@ -1,18 +1,14 @@
-"""
-evaluate.py
-===========
-Turns human labels (from the Validation queue, or historically from
-Polytrack_Annotator) into real precision/recall numbers for Polytrack's
-track-level false-positive signals: the "verified" (DL-confirmation)
-flag, dl_confirmed_ratio, and TRAIT's trait_score, if enabled. Also
-surfaces the raw FGBG blob-area facts (evaluate_blob_area) that
-feedback.propose_config_changes turns into a min_blob_area/max_blob_area
-proposal.
+"""Precision and recall of the tracker's track-level signals against labels.
 
-Moved here from tools/evaluate_annotations.py, which becomes a thin
-argparse/print wrapper around this module (see that file for the CLI).
-stdlib-only, like discovery.py, so it stays importable from a machine
-with no pandas/Qt install.
+Given human labels from the Validation screen, measures how well each
+signal separates real insects from false tracks: the "verified" flag,
+``dl_confirmed_ratio`` and, when present, ``trait_score``. For each
+continuous signal it sweeps thresholds and reports the best one at a
+required minimum recall. It also collects the FGBG blob-area facts that
+feedback.py turns into a min/max blob-area proposal.
+
+Standard library only. Used by the Validation screen's "Evaluate & tune"
+dialog and by ``tools/evaluate_annotations.py``.
 """
 
 from __future__ import annotations
@@ -24,8 +20,8 @@ from polytrack.validation.stats import wilson_interval
 from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
 
 DEFAULT_MIN_RECALL = 0.99
-# 0.000, 0.005, ..., 1.000. The old 0.025 step could not resolve the
-# verified_confidence_ratio_threshold values that fit real labels (~0.006-0.03).
+# 0.000, 0.005, ..., 1.000: fine enough to resolve the small
+# verified_confidence_ratio_threshold values that often fit real labels.
 DEFAULT_THRESHOLD_STEPS = 201
 
 
@@ -42,7 +38,7 @@ def _confusion(predicted_positive: list[bool], actual_positive: list[bool]) -> d
     return {
         "n": n, "tp": tp, "fp": fp, "tn": tn, "fn": fn,
         "precision": precision, "recall": recall, "f1": f1, "accuracy": accuracy,
-        # 95% Wilson intervals (report item 15): "precision 1.00" on twelve
+        # 95% Wilson intervals: "precision 1.00" on twelve
         # tracks is not the same claim as on twelve hundred.
         "precision_ci": wilson_interval(tp, tp + fp),
         "recall_ci": wilson_interval(tp, tp + fn),

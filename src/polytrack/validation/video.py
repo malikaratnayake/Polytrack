@@ -1,19 +1,9 @@
-"""
-video.py
-========
-Cropped video playback with a track's path drawn on top, for the
-Validation queue. Ported from Polytrack_Annotator's app_v3.py
-VideoOverlayWidget, restyled onto the Polytrack UI's PAL/ThemeManager
-system (see uikit.py) and re-architected to decode off the Qt event loop.
+"""Cropped video playback with the track's path drawn on top.
 
-The original widget called cv2's cap.read()/cap.set(CAP_PROP_POS_FRAMES)
-synchronously inside a QTimer tick on the GUI thread. Standalone that's
-merely janky; embedded next to Processing's live preview and console it
-would stutter both. A labelled track is a few seconds of cropped video -
-small enough to decode once and hold in memory (_PrefetchWorker) - so
-playback becomes "index into an already-decoded list" instead of
-"decode a frame every tick", which also makes seeking/looping instant
-instead of a fresh cap.set() each time.
+Used by the Validation queue. A labelled track is a few seconds of cropped
+video, so a background worker decodes the whole clip once and holds it in
+memory; playback, seeking and looping then index into decoded frames and
+never block the GUI thread.
 """
 
 from __future__ import annotations

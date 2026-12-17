@@ -1,19 +1,11 @@
-"""
-discovery.py
-============
-Reads the *_verification_Info.csv files Polytrack's Recorder already
-writes (see VERIFICATION_COLUMNS in insect_recorder.py) and the labels CSV
-Validation writes back, and joins the two. stdlib-only (csv, pathlib) so
-this module can be imported from tools/evaluate_annotations.py on a
-machine with no pandas/Qt install, and from src/polytrack/validation/scoring.py and
-screen.py without pulling in a second implementation of either.
+"""Find saved tracks and join them with human labels.
 
-This supersedes two previously-separate, drifting implementations:
-tools/evaluate_annotations.py's discover_verification_rows (stdlib) and
-Polytrack_Annotator's app_v3.py _discover_tracks_from_verification
-(pandas) - the pandas version is not ported; any pandas-shaped view a
-caller wants, it builds from the rows returned here (e.g.
-pd.DataFrame(discover_verification_rows(d))).
+Reads the ``*_verification_Info.csv`` files the Recorder writes (columns in
+``insect_recorder.VERIFICATION_COLUMNS``) and the labels CSV the
+Validation screen writes (default
+``<tracks dir>/<tracks dir name>-annotations.csv``), and joins the two.
+Standard library only, so command-line tools can use it on a machine with
+no pandas or Qt.
 """
 
 from __future__ import annotations
@@ -46,7 +38,7 @@ def norm_path(p: str) -> str:
     """Absolute, symlink-resolved path string - the join key between a
     *_verification_Info.csv row's filename and a labels-CSV row's file, so
     labelling survives being run from a different cwd or via a symlinked
-    mount. Matches Polytrack_Annotator's own _norm_path exactly."""
+    mount."""
     try:
         return str(Path(p).expanduser().resolve(strict=False))
     except Exception:
@@ -228,8 +220,8 @@ def write_human_label_to_info(info_path: str, filename: str, label: str | None) 
     Polytrack wrote, as a `human_label` column, so downstream tooling
     (evaluate.py, or a future retraining pass) can read ground truth
     straight off the file Polytrack already produces, without a separate
-    join against the labels CSV. label=None clears a previously-written
-    value (used by undo). Any failure here is non-fatal - the
+    join against the labels CSV. label=None clears a value written
+    earlier (used by undo). Any failure here is non-fatal - the
     authoritative label always lives in the labels CSV via append_label.
     """
     path = Path(info_path)

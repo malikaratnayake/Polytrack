@@ -1,12 +1,9 @@
-"""
-presets.py
-==========
-Named partial configs layered on top of a full one (report item 21).
+"""Named partial configs layered on top of a full config.
 
-A preset is a YAML file containing only the keys it changes, found in
-config/presets/<name>.yaml or given as a path. Values merge recursively;
-lists are replaced whole. The merged result goes through the usual schema
-validation, so a preset cannot smuggle in an invalid value.
+A preset is a YAML file holding only the keys it changes, found in
+``config/presets/<name>.yaml`` or given as a path. Values merge
+recursively; lists are replaced whole. The merged result goes through the
+normal schema validation.
 """
 
 from __future__ import annotations

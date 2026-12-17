@@ -1,4 +1,4 @@
-"""Audit A1: --skip-existing finishes unfinished videos; SIGTERM stops a run cleanly."""
+"""--skip-existing finishes unfinished videos; SIGTERM stops a run cleanly."""
 import os
 import signal
 import threading

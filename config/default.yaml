@@ -126,7 +126,7 @@ insect_tracking:
   # reference_width: 1920                # Optional: the video width (px) that the pixel/area settings below were tuned at.
                                         # Set it and every pixel distance, blob area and kernel is rescaled to each video's width.
   # reference_fps: 30                     # Optional: the frame rate the frame-count settings were tuned at; same idea for frame counts.
-  dl_unverified_interval: 1            # Detector runs every Nth frame for unverified tracks alone (1 = every frame, v6.0). Motion events, wind mode and the sweep still trigger it.
+  dl_unverified_interval: 1            # Detector runs every Nth frame for unverified tracks alone (1 = every frame). Motion events, wind mode and the sweep still trigger it.
   slow_frame_warn_seconds: 20.0        # Log a warning with stage timings for any frame slower than this (0 = off).
   lowconf_fill: False                  # Fill a missed frame with a weak detector box right beside the expected position (recorded as dl_low).
   lowconf_fill_gate_scale: 0.6         # How close, as a fraction of the normal detector gate.
@@ -330,11 +330,9 @@ flower_tracking:
 
   # Association gate between a raw detection and an existing flower
   # prediction at re-detection time: max(match_distance, match_radius_scale
-  # x that flower's last-known radius). Replaces a previously hardcoded
-  # 10px constant that was too tight for realistic drift between
-  # infrequent re-detection cycles - a flower that drifted further than
-  # that was silently treated as a brand new flower (doubling the count and
-  # splitting its visits across two ids).
+  # x that flower's last-known radius). Too tight a gate makes a flower that
+  # drifted between re-detections count as a new flower, splitting its
+  # visits across two ids.
   match_distance: 40.0                                # Floor gate (px) for a flower with no recorded radius yet.
   match_radius_scale: 2.0                             # Gate grows with the flower's own last-known radius.
 
@@ -343,8 +341,8 @@ flower_tracking:
   # (kills a single jittery/interpolated frame that happens to land inside
   # a radius); once confirmed, a brief excursion outside the radius doesn't
   # immediately end the visit (bridges boundary jitter instead of
-  # fragmenting one real visit into several). Set both to 0 to reproduce
-  # the old single-frame point-in-circle behaviour.
+  # fragmenting one real visit into several). Set both to 0 for a plain
+  # single-frame point-in-circle test.
   visit_dwell_open_seconds: 0.3
   visit_dwell_close_seconds: 0.5
 
@@ -381,21 +379,12 @@ flower_tracking:
 # written to OUTPUT_DIR/stitched (raw output is left untouched). Every
 # value below is also overridable by an equivalent --flag on that CLI.
 #
-# Defaults tuned via tools/stitch_eval.py against ~50-100 real, long
-# insect tracks (Motion-Classification dataset) synthetically fragmented
-# with a known-good ground truth - see that script's docstring. Two
-# findings drove the values below away from a naive copy of this file's
-# own insect_tracking gate parameters: (1) jump_distance=50 (tuned for
-# frame-to-frame association) is measurably looser than optimal for
-# stitching tracklet endpoints - 35 gave better precision at no recall
-# cost; (2) a tight *hard* heading-angle cutoff (an initial guess of 60
-# degrees) rejected most true reconnections outright, because real insect
-# flight turns/hovers enough near a fragmentation seam that a strict cliff
-# discards them - and that *also* hurt precision, since the assignment then
-# had to settle for a worse alternative link instead of leaving the
-# tracklet unmatched. Loosening the hard cutoff to 150 degrees and letting
-# w_heading (a soft cost, not a gate) rank plausibility instead roughly
-# doubled recall at every gap size tested while also improving precision.
+# The defaults were tuned on long, labelled insect tracks cut into pieces
+# with known gaps. Two choices differ from the insect_tracking gates above:
+# (1) jump_distance is 35, tighter than frame-to-frame association needs,
+# which gave better precision at no recall cost; (2) the hard heading
+# cutoff is a generous 150 degrees, because insects turn and hover near a
+# gap; w_heading (a soft cost, not a gate) ranks plausibility instead.
 stitching:
   enabled: False                     # When True, the desktop UI (Processing screen) automatically runs
                                       # tools/stitch_tracks.py after a successful tracking run. Has no

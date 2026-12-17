@@ -1,8 +1,5 @@
-"""
-stats.py
-========
-Small interval and sampling helpers shared by the validation tools
-(report item 15). numpy only.
+"""Confidence intervals and sampling helpers shared by the evaluation code.
+numpy only.
 """
 
 from __future__ import annotations

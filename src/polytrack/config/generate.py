@@ -1,15 +1,11 @@
-"""
-generate.py
-===========
-Renders schema.SCHEMA into human-facing documents: a YAML template
-(`--emit-template`, for comparing against config/default.yaml - see that
-module's own docstring for why default.yaml stays hand-maintained rather
-than being overwritten by this output) and a Markdown reference
-(`--emit-docs`, the source of docs/configuration.md - see README.md's
-Configuration section).
+"""Render the config schema as a YAML template or a Markdown reference.
 
-    python -m polytrack.config.generate --emit-template > /tmp/check.yaml
+    python -m polytrack.config.generate --emit-template > template.yaml
     python -m polytrack.config.generate --emit-docs > docs/configuration.md
+
+``--emit-docs`` produces docs/configuration.md. ``--emit-template`` is for
+comparison with config/default.yaml, which is maintained by hand so its
+comments and layout can be richer than the generated template.
 """
 
 from __future__ import annotations
@@ -23,8 +19,7 @@ from polytrack.config.schema import SCHEMA, sections, fields_in, Field
 def _type_name(f: Field) -> str:
     """Display name for f.type, whether it's declared as a single type or
     a union of types (e.g. downscale_factor's `(int, str)` - a manual
-    factor OR the literal string "auto"; see docs/low-res-fgbg-plan.md
-    §5.1). Mirrors polytrack.config.loader's own _type_name."""
+    factor or the literal string "auto"). Mirrors polytrack.config.loader's own _type_name."""
     types = f.type if isinstance(f.type, tuple) else (f.type,)
     return " or ".join(t.__name__ for t in types)
 
@@ -79,7 +74,7 @@ def emit_docs() -> str:
              "`config/example.yaml` for a complete real-world configuration). "
              "Fields marked *optional* may be omitted entirely - the code falls "
              "back to a documented default.", "",
-             "Every field carries a tier (see `docs/config-ux-plan.md`), which is "
+             "Every field carries a tier, which is "
              "also what the desktop Setup screen uses to decide how prominently to "
              "show it:", "",
              "- **essential** - a run cannot produce correct results until this is "

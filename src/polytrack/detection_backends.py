@@ -1,79 +1,43 @@
-"""
-detection_backends.py
-=====================
-One detector interface over the two object-detection architectures
-Polytrack can run: Ultralytics YOLO (YOLOv8 through YOLO26) and RF-DETR
-(Roboflow's real-time DETR).
+"""A common detector interface for Ultralytics YOLO and RF-DETR.
 
-Everything downstream of detection - association, tracking, recording -
-only ever sees a plain ``(N, 6)`` float array of
-``[xmin, ymin, xmax, ymax, class_id, confidence]`` rows in source-frame
-pixels, so swapping architectures is a config change rather than a code
-change.  ``insect_tracker.DL_Detector`` and
-``flower_tracker.DL_Flower_Detector`` both build their detector through
-:func:`load_detector` and never import ultralytics or rfdetr themselves.
+Everything downstream of detection only ever sees a plain ``(N, 6)`` float
+array of ``[xmin, ymin, xmax, ymax, class_id, confidence]`` rows in
+source-frame pixels, so switching architecture is a config change.
+``insect_tracker.DL_Detector`` and ``flower_tracker.DL_Flower_Detector``
+both build their detector through :func:`load_detector`.
 
 Architecture selection
 ----------------------
 ``architecture: auto`` (the default) infers the backend from the weights
-file extension - ``.onnx``/``.engine``/``.torchscript``/``.mlpackage`` are
-always Ultralytics, ``.pth`` is always RF-DETR. ``.pt`` is ambiguous in
-practice (RF-DETR's own trainer writes ``.pth``, but a renamed/exported
-RF-DETR checkpoint saved as ``.pt`` is common) and is disambiguated by
-peeking at the checkpoint's contents - see :func:`_sniff_pt_checkpoint` -
-rather than assumed to be YOLO, which previously sent a ``.pt`` RF-DETR
-checkpoint into ``ultralytics.YOLO()`` and failed with an opaque
-``'collections.OrderedDict' object has no attribute 'float'``. Set
-``architecture`` explicitly to ``yolo`` or ``rfdetr`` to skip the guess
-entirely.
+file: ``.onnx``/``.engine``/``.torchscript``/``.mlpackage`` are Ultralytics,
+``.pth`` is RF-DETR, and ``.pt`` is resolved by inspecting the checkpoint's
+contents (:func:`_sniff_pt_checkpoint`). Set ``architecture`` to ``yolo`` or
+``rfdetr`` to skip the inference.
 
 RF-DETR variant selection
 -------------------------
-RF-DETR loads via ``rfdetr.RFDETR.from_checkpoint``, which infers the
-model size (Nano/Small/Medium/Base/Large) from metadata the checkpoint
-carries - fine for anything saved through RF-DETR's own training/export
-path. A checkpoint assembled some other way (e.g. a bare
-``{"model": state_dict, "args": {...}}`` with no ``model_name`` and no
-usable ``pretrain_weights``/filename hint) can't be inferred that way and
-``from_checkpoint`` raises "Could not infer model class...". Set
-``variant`` (``nano``/``small``/``medium``/``base``/``large``, matching
-whatever size the checkpoint was actually trained as) to skip inference
-entirely and construct that class directly. Ignored by the Ultralytics
-backend, and ignored on RF-DETR too when the checkpoint's own metadata is
-already sufficient.
+RF-DETR loads through ``rfdetr.RFDETR.from_checkpoint``, which reads the
+model size (Nano/Small/Medium/Base/Large) from the checkpoint's metadata.
+For a checkpoint without that metadata, set ``variant`` to the size it was
+trained as. ``variant`` is ignored by the Ultralytics backend.
 
-Behavioural differences worth knowing
--------------------------------------
-* **NMS.** RF-DETR is set-prediction based and does no NMS, so the
-  ``iou_threshold`` config value is ignored on that backend (it is still
-  used by the flower detector's own same-class box merging, which happens
-  after detection and is architecture-independent).
-* **Inference resolution.** RF-DETR requires the inference resolution to
-  be divisible by ``patch_size * num_windows`` (32 for the Nano/Small/
-  Medium/Large variants, 56 for Base).  A configured ``image_size`` that
-  isn't is snapped to the nearest valid multiple, once, with a warning -
-  rather than failing mid-video.
-* **Class filtering.** Ultralytics filters classes inside ``predict``;
-  RF-DETR has no such argument, so this module filters its output.  A
-  fine-tuned RF-DETR checkpoint emits 0-based contiguous class ids, the
-  same convention as a custom YOLO model, so ``classes:`` in the config
-  means the same thing on both backends.
-* **FP16.** Ultralytics takes ``half=True`` per call.  RF-DETR casts once
-  at load time via ``optimize_for_inference(dtype=float16)``; both are
-  CUDA-only and are ignored elsewhere.
-* **Class id offset.** Some RF-DETR checkpoints - notably ones trained
-  from a Roboflow-exported COCO dataset - come out with their real class(es)
-  shifted up by one: a single-class checkpoint's detections all carry
-  ``class_id=1`` (the slot RF-DETR's own postprocessing treats as
-  "no object"/background), rather than the 0-based ``class_id=0`` a
-  ``classes:`` filter of ``[0]`` expects. This isn't a bug in this module -
-  it's a property of how the checkpoint was trained - so it can't be
-  auto-detected reliably. ``class_id_offset`` (RF-DETR only; a signed int,
-  default 0) is subtracted from every raw class id before the ``classes``
-  filter is applied; set it to ``1`` for a checkpoint exhibiting this
-  symptom (every high-confidence detection lands one class id above what
-  ``classes:`` lists). Ignored by the Ultralytics backend, which has no
-  such shift.
+Differences between the backends
+--------------------------------
+* **NMS.** RF-DETR does no NMS, so ``iou_threshold`` is ignored there (the
+  flower detector's own same-class box merging still uses it).
+* **Inference resolution.** RF-DETR needs an image size divisible by
+  ``patch_size * num_windows`` (32 for Nano/Small/Medium/Large, 56 for
+  Base). Another value is snapped to the nearest valid size once, with a
+  warning.
+* **Class filtering.** Ultralytics filters classes inside ``predict``; for
+  RF-DETR this module filters the output. Both use 0-based class ids, so
+  ``classes:`` means the same thing on either backend.
+* **FP16.** Ultralytics takes ``half=True`` per call; RF-DETR is cast once at
+  load time. Both are CUDA-only and ignored elsewhere.
+* **Class id offset.** Some RF-DETR checkpoints, typically ones trained on a
+  Roboflow COCO export, report every class one id too high.
+  ``class_id_offset`` (RF-DETR only, default 0) is subtracted from each raw
+  class id before the ``classes`` filter; set it to 1 for such a checkpoint.
 """
 
 from __future__ import annotations
@@ -256,9 +220,8 @@ def parse_image_size(image_size) -> tuple[int, int | None] | None:
 
     One number - written `image_size: 1280` or `[1280]` - means "resize so the
     longer side is this and keep the picture's shape". Two numbers - `[1280,
-    736]` - fix the width and height. Before v6.0 a single number was
-    silently ignored and the model fell back to its own default size, which
-    on a model trained at 1280 means every frame was detected at 640.
+    736]` - fix the width and height. Set it to the size the model was trained
+    at; otherwise the backend's own default (often 640) is used.
     """
     if image_size is None or isinstance(image_size, bool):
         return None

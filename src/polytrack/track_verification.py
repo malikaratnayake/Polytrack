@@ -1,22 +1,17 @@
-"""
-track_verification.py
-=====================
-The single definition of a "verified" track, shared by the live recorder and
-the offline stitcher (report B5: before this module the recorder, the
-stitcher and the validation overlay each used a different rule).
+"""The definition of a "verified" track, shared by the recorder and the stitcher.
 
 A track is verified when
-  1. it has at least one confirmed DL hit,
-  2. the share of its detected frames that came from DL is at least the
-     configured ratio threshold, and
-  3. it is not a "stationary, almost fully DL" track - a flower, leaf or
-     other static object the detector keeps finding (report B10: the
-     old rule fired only at a ratio of exactly 1.0, so one FGBG frame
-     defeated it), and
-  4. when a minimum spread is configured, it is not a track that stayed
-     inside a few pixels of one spot whatever its ratio (audit A9: spent
-     blueberry flowers the detector keeps boxing at ratios of 0.3-0.8, which
-     the ratio-based rule in 3 never catches).
+  1. it has at least one confirmed DL detection,
+  2. the share of its detected frames that came from the DL detector is at
+     least ``verified_confidence_ratio_threshold``,
+  3. it is not a stationary track detected almost entirely by the DL
+     detector (typically a flower, leaf or other static object), and
+  4. when ``stationary_verified_min_spread`` is set, it moves more than that
+     many pixels (over the whole track, or in every window of detections
+     when ``stationary_verified_spread_window`` is set), whatever its DL
+     ratio.
+
+Tracks that fail are saved to ``unverified/`` instead of the main folder.
 """
 
 from __future__ import annotations
@@ -26,7 +21,7 @@ from typing import Iterable
 import numpy as np
 
 # A track counts as "almost fully DL" for the stationary rule at or above
-# this ratio. Was exactly 1.0 before v6.0.
+# this ratio, so a few FGBG frames do not exempt a static object.
 STATIONARY_RATIO_FLOOR = 0.9
 
 

@@ -1,20 +1,15 @@
-"""
-patch_flow.py
-=============
-Follow an insect through a missed detection by tracking the pixels inside
-its last box (feature N5).
+"""Follow an insect through a missed detection with optical flow.
 
-When both detectors miss for a frame or two, the insect is usually still
-visible. Pyramidal Lucas-Kanade follows corner features inside the last
-box into the next frame; the median shift of the points that survive a
-forward-backward check moves the track. The result is a position estimate,
-not a detection: callers must label such rows with their own
-detection_method (e.g. "flow"), cap consecutive flow-only frames, and not
-count them as verification evidence.
+When both detectors miss an insect for a frame or two, it is usually still
+visible. Pyramidal Lucas-Kanade follows corner features inside the last box
+into the next frame, and the median shift of the points that pass a
+forward-backward check moves the track.
 
-On a swaying flower the flow follows the flower. That is right for an
-insect that stayed and wrong for one that left, which is why flow rows
-must never verify a track.
+The result is a position estimate, not a detection: such rows are recorded
+with their own ``detection_method`` ("flow"), consecutive flow-only frames
+are capped, and they never count as verification evidence (on a swaying
+flower the flow follows the flower, whether or not the insect is still
+there).
 """
 
 from __future__ import annotations

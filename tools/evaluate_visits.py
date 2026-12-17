@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""
-Score predicted flower visits against event-level ground truth.
+"""Score predicted flower visits against event-level ground truth.
 
     python tools/evaluate_visits.py --truth truth.csv --pred pred.csv [--min-iou 0.3] [--json out.json]
 
-Both files need columns flower,start,end (same time unit in both).
-See polytrack/validation/visits.py for what each number means.
+Both files need the columns flower, start, end (in the same time unit).
+``tools/export_run.py`` writes a suitable ``visits.csv`` for the
+predictions. See polytrack/validation/visits.py for definitions.
 """
 import argparse
 import json

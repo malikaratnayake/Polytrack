@@ -1,30 +1,26 @@
-"""
-verifier.py
-===========
-A track verifier trained on your own labels, with accept / review / reject
-bands (report items 14 and N13).
+"""A track verifier trained on your own labels, with accept / review / reject
+bands.
 
-Why: the shipped "verified" flag is one number (the share of a track's
-frames the DL detector confirmed) compared with one threshold. It cannot
-use how long the track is, how far it travelled, how straight it went, or
-whether DL actually looked (item 8). A small logistic regression on those
-facts, trained on the tracks you already labelled in the Validation screen,
-can.
+The built-in "verified" flag compares one number (the share of a track's
+frames the DL detector confirmed) with one threshold. This module fits a
+small logistic regression on more track facts (length, frame coverage,
+distance and displacement, straightness, DL hit rate, DL confidence and
+detection count) using the tracks labelled in
+the Validation screen, and outputs a probability that a track is a real
+insect plus a band:
 
-The output is a probability that the track is a real insect and a band:
+  accept   high enough that, on held-out labels, at least
+           ``min_accept_precision`` of accepted tracks are real (judged by
+           the lower end of a Wilson interval, so a small lucky sample
+           cannot set a loose threshold)
+  reject   low enough that at most ``max_reject_positive_rate`` of rejected
+           tracks are real (upper end of the interval)
+  review   everything in between: the tracks worth a person's time
 
-  accept   probability high enough that, on held-out labels, at least
-           `min_accept_precision` of accepted tracks are real - judged by
-           the lower end of a Wilson interval, so a lucky small sample
-           cannot set a loose threshold
-  reject   probability low enough that at most `max_reject_positive_rate`
-           of rejected tracks are real (upper end of the interval)
-  review   everything between: the tracks worth a person's time
-
-Bands are chosen on cross-validated probabilities, not on the training
-fit, so they reflect how the model does on tracks it has not seen.
-
-numpy only (no scikit-learn dependency).
+Bands are chosen on cross-validated probabilities, so they reflect
+performance on tracks the model has not seen. numpy only.
+``tools/train_verifier.py`` trains a model; set
+``insect_tracking.verifier_model`` to use it during tracking.
 """
 
 from __future__ import annotations
@@ -197,7 +193,7 @@ def load(path) -> tuple[dict, dict]:
 
 
 def review_queue(model: dict, unlabelled_rows: list[dict], n: int = 50, per_video_cap: int | None = None) -> list[dict]:
-    """The tracks most worth labelling next (feature N14): those the model is
+    """The tracks most worth labelling next: those the model is
     least sure about, closest to probability 0.5 first. `per_video_cap`
     keeps one busy video from filling the queue, so labels cover more
     conditions. Each returned row carries `probability`."""

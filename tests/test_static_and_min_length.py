@@ -1,5 +1,5 @@
-"""Audit A12 (min_track_length counts detections, not weak-box fills) and
-A9 (a track that never leaves a few pixels is not verified)."""
+"""min_track_length counts detections, not weak-box fills; a track that never
+leaves a few pixels is not verified."""
 import csv
 from pathlib import Path
 
@@ -30,7 +30,7 @@ def _moving(n, method="dl", conf=0.9, start=1, x0=10):
             for i in range(n)]
 
 
-# ---- A12 -----------------------------------------------------------------------
+# ---- minimum length counts real detections ---------------------------------------
 
 def test_weak_box_fills_do_not_count_towards_the_minimum_length(tmp_path):
     r = _make_recorder(tmp_path)
@@ -61,7 +61,7 @@ def test_a_short_track_without_fills_is_dropped_as_before_and_not_counted(tmp_pa
 
 
 def test_flow_rows_still_count(tmp_path):
-    """Only dl_low is excluded: flow rows were not measured and flow is off in the site A config."""
+    """Only dl_low is excluded: flow rows were not measured and flow is off by default."""
     r = _make_recorder(tmp_path)
     r.min_track_length = 10
     _track(r, _moving(5, method="fgbg") + _moving(5, method="flow", start=6, x0=50))
@@ -69,7 +69,7 @@ def test_flow_rows_still_count(tmp_path):
     assert len(_saved_csvs(r)) == 1
 
 
-# ---- A9 ------------------------------------------------------------------------
+# ---- static tracks are not verified --------------------------------------------
 
 def _static(n=12):
     """A spent flower: boxed on half its frames, never more than 2 px from (50, 50)."""

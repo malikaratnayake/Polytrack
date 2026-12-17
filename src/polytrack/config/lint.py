@@ -1,17 +1,14 @@
-"""
-lint.py
-=======
-Plain-language warnings about a config that is legal but probably not what
-its author meant (report item 21). validate_schema() rejects what is
-impossible; this module flags what is merely suspicious: settings that do
-nothing in the chosen mode, ranges that contradict each other, and options
-that need something else switched on.
+"""Warnings about a config that is valid but probably not what was intended.
+
+Schema validation rejects impossible values; this module flags suspicious
+ones: settings that have no effect in the chosen mode, ranges that
+contradict each other, and options that need another option switched on.
 
     python -m polytrack.config.lint my_config.yaml
 
-Each finding is (level, dotted.path, message). "warn" means the run will
-not do what the setting says; "info" means the setting is harmless but
-inert. Nothing here changes a config.
+Each finding is ``(level, dotted.path, message)``. "warn" means the run will
+not do what the setting says; "info" means the setting is harmless but has
+no effect. The config is never changed.
 """
 
 from __future__ import annotations

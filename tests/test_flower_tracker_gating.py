@@ -56,12 +56,10 @@ def test_gate_never_narrower_than_match_distance_floor():
 
 def test_flower_drifted_beyond_old_fixed_10px_still_associates():
     """
-    The association distance used to be a hardcoded 10px module constant.
     A flower that drifted 25px since its last detection (plausible after a
-    long detection_interval, or a wind gust) would have been treated as a
-    brand new flower under the old code - silently doubling the flower
-    count and splitting one flower's visits across two ids. With the
-    adaptive, radius-scaled gate it should still associate correctly.
+    long detection_interval, or a wind gust) must not be treated as a
+    brand new flower, which would double the flower count and split its
+    visits across two ids. The radius-scaled gate keeps the association.
     """
     ft = _make_flower_tracker(match_distance=40.0, match_radius_scale=2.0)
     ft.last_known_radius[3] = 15.0

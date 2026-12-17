@@ -1,6 +1,6 @@
 """
 End-to-end tests for FGBG_Detector's downscale_factor "auto" mode and
-Tier-1 full-resolution refinement (docs/low-res-fgbg-plan.md), pushing
+Tier-1 full-resolution refinement, pushing
 synthetic frames through the real run_fgbg_detector()/preprocess_frame()/
 detect_foreground_blobs() pipeline rather than mocking any of it.
 """
@@ -67,7 +67,7 @@ def test_auto_resolves_to_a_concrete_int_on_first_frame():
 
 
 def test_auto_stays_at_1_when_min_blob_area_is_below_the_detection_floor():
-    """Self-limiting property from docs/low-res-fgbg-plan.md §3: the
+    """Self-limiting property: the
     shipped default min_blob_area=5 sits below the s=1 detection floor, so
     "auto" must be a no-op until min_blob_area is raised."""
     detector = _make_detector(downscale_factor="auto", min_blob_area=5)
@@ -90,7 +90,7 @@ def test_manual_int_factor_resolves_eagerly_without_a_frame():
 
 
 # ---------------------------------------------------------------------------
-# Dilation kernel / majority window never degenerate (docs/low-res-fgbg-plan.md §1.3)
+# Dilation kernel / majority window never degenerate
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("factor", [1, 2, 3, 4, 5, 8])
@@ -112,7 +112,7 @@ def test_refinement_recovers_the_area_the_same_detector_reports_at_scale_1():
     definition of "area", not something refinement should undo). It's
     "matches what running the exact same detector at downscale_factor 1
     would report" - i.e. downscale_factor stops changing what area a
-    given insect is measured at. See docs/low-res-fgbg-plan.md §2.2."""
+    given insect is measured at."""
     base = _blank_frame(960, 720)
     side = 60
 
@@ -166,11 +166,10 @@ def test_refinement_is_a_noop_at_downscale_factor_1():
 
 def test_refinement_drops_a_candidate_that_fails_the_full_res_area_gate():
     """A candidate whose coarse box UNDER-estimates its true area (the
-    normal direction of error at downscale_factor > 1 - see
-    docs/low-res-fgbg-plan.md §1.2's area-gain table) must be dropped once
+    normal direction of error at downscale_factor > 1) must be dropped once
     refinement re-measures it at full resolution, if that accurate area
-    fails max_blob_area even though the coarse estimate did not - the
-    scale-invariance property from §2.2. max_blob_area here is set between
+    fails max_blob_area even though the coarse estimate did not.
+    max_blob_area here is set between
     the coarse stage's own (empirically ~3249) and refinement's own
     (~4225) area for this 60x60 test blob at downscale_factor 3."""
     base = _blank_frame(960, 720)

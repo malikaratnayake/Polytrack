@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""
-Score a Polytrack run against frame-level ground truth.
+"""Score a Polytrack run against frame-level ground truth.
 
     python tools/evaluate_tracking.py --gt gt.txt --tracks <video output dir> [--distance 15] [--json out.json]
 
---gt is MOTChallenge text (frame,id,left,top,w,h,...) or frame,id,x,y rows.
-See polytrack/validation/mot.py for what each number means.
+``--gt`` is MOTChallenge text (frame,id,left,top,w,h,...) or frame,id,x,y
+rows. Reports recall, precision, ID switches, fragmentations, MOTA, IDF1
+and mostly-tracked; see polytrack/validation/mot.py for definitions.
 """
 import argparse
 import json

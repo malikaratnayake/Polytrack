@@ -1,16 +1,15 @@
-"""
-outputs.py
-==========
-Analysis-ready outputs derived from finished track CSVs (report features
-N8, N10, N11, N17). Pure functions over a track DataFrame with the columns
-Polytrack writes (nframe, x, y, flower, ...), so they apply equally to a
-fresh run, a stitched run, or an old one.
+"""Analysis-ready tables derived from finished track CSVs.
 
-  parse_start_time        absolute video start from a filename or override
-  to_real_units           pixels -> mm and mm/s, or body lengths and BL/s
-  visit_events            contiguous stays on one flower -> visit table
+Pure functions over a track DataFrame with Polytrack's columns (nframe, x,
+y, flower, ...), so they apply equally to a raw or a stitched run:
+
+  parse_start_time        absolute video start from a file name or override
+  to_real_units           pixels to mm and mm/s, or body lengths and BL/s
+  visit_events            continuous stays on one flower as a visit table
   behaviour_segments      stationary / slow / fast stretches with hysteresis
   to_motchallenge         frame,id,x,y rows for standard MOT tooling
+
+``tools/export_run.py`` is the command-line front end.
 """
 
 from __future__ import annotations

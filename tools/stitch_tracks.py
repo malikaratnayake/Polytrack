@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
-"""
-stitch_tracks.py
-================
-CLI wrapper around src/polytrack/track_stitching.py: reconstructs full insect
-trajectories from the tracklets a Polytrack run left fragmented after
-occlusion timeouts (see track_stitching.py's module docstring for why).
+"""Reconnect tracks that an occlusion split into several ids.
 
-Reads a Polytrack output directory's per-track CSVs (and any
-*_verification_Info.csv present, for species/DL-confirmation), stitches
-tracklets, and writes the result to a subdirectory alongside the raw
-output - the raw output is never modified, so tools/analyze_run.py
---compare TRACKS_DIR TRACKS_DIR/<out-subdir> reports the before/after
-fragmentation delta, and evaluate_annotations.py / the Validation UI can
-be pointed at either directory unchanged.
+Reads a Polytrack output folder's track CSVs (and ``*_verification_Info.csv``
+for species and DL confirmation), links tracklets whose motion and species
+are consistent across the gap, and writes the stitched tracks to a
+sub-folder. The raw output is never modified, so
+``tools/analyze_run.py --compare TRACKS_DIR TRACKS_DIR/stitched`` shows the
+effect, and the Validation screen can load either folder.
 
 Usage
 -----
@@ -21,9 +15,9 @@ Usage
     python tools/stitch_tracks.py TRACKS_DIR --max-gap-frames 60 --jump-distance 35
     python tools/stitch_tracks.py TRACKS_DIR --config path/to/your_config.yaml
 
---config reads that Polytrack config's top-level `stitching:` block (see
-config/config.yaml) as defaults; any --flag passed on the command line
-overrides the corresponding config value.
+``--config`` takes defaults from the config's ``stitching:`` block; flags
+given on the command line override them. The desktop app runs this script
+after tracking when ``stitching.enabled`` is set.
 """
 
 from __future__ import annotations

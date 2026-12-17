@@ -55,7 +55,7 @@ def test_constant_velocity_prediction_extrapolates_through_missing_rows():
     predicted = tm.predict_next([[1, 20.0, 0.0, 10.0, 0.0, 0]])
     assert predicted[0][1:] == pytest.approx([30.0, 0.0])
 
-    # Report B3: while missing, the frozen last position keeps moving along
+    # while missing, the frozen last position keeps moving along
     # the stored velocity (10 px/frame), damped by 0.9 per missed frame.
     predicted = tm.predict_next([[1, 20.0, 0.0, 20.0, 0.0, 1]])
     assert predicted[0][1:] == pytest.approx([29.0, 0.0])
@@ -121,7 +121,7 @@ def test_assign_by_proximity_scalar_threshold_is_backward_compatible():
 
 
 def test_hungarian_gating_never_loses_matches_and_sometimes_gains_them():
-    """Report item 13: gate before solving. Over random scenes the gated
+    """gate before solving. Over random scenes the gated
     solver returns at least as many in-gate matches as solve-then-filter,
     and more in at least one of them."""
     from scipy.optimize import linear_sum_assignment
@@ -146,7 +146,7 @@ def test_hungarian_gating_never_loses_matches_and_sometimes_gains_them():
 
 
 def test_prediction_steps_by_the_real_frame_gap():
-    """Report item 13: on compressed video the next processed frame is dt
+    """on compressed video the next processed frame is dt
     real frames away, and every predictor must advance by dt."""
     for method in ("ConstantVelocity", "Kalman", "ExtendedKalman"):
         tm = _tm(method)
@@ -165,7 +165,7 @@ def test_prediction_steps_by_the_real_frame_gap():
     ("ConstantVelocity", "ConstantVelocity"),
 ])
 def test_every_documented_spelling_of_the_prediction_method_activates_the_filter(spelling, expected):
-    """B17: the UI/schema spelling used to fall through to ConstantVelocity."""
+    """The UI/schema spelling of the method name selects that filter, not ConstantVelocity."""
     from polytrack.tracking_methods import TrackingMethods
     tm = TrackingMethods([spelling])
     assert tm.prediction_method == expected
@@ -188,7 +188,7 @@ def _noisy_errors(method, sigma, seeds=20):
 
 
 def test_switching_model_predicts_a_resting_insect_better_under_detection_noise():
-    """Feature N6. Measured over 20 noisy runs: while the insect sits, the
+    """Measured over 20 noisy runs: while the insect sits, the
     constant-velocity guess jitters with the noise (it reads noise as
     motion); the switching model learns it is hovering. Flight is about the
     same, a few percent worse."""

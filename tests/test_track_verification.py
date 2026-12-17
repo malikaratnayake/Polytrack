@@ -9,14 +9,14 @@ def test_verified_needs_a_confirmed_hit_and_enough_ratio():
 
 
 def test_stationary_rule_fires_just_below_ratio_one():
-    # B10: used to need a ratio of exactly 1.0.
+    # A few FGBG frames do not exempt a static track.
     assert is_stationary_dl_track(0.95, 2.0, 6.0)
     assert not is_stationary_dl_track(0.95, 50.0, 6.0)
     assert not is_stationary_dl_track(0.5, 2.0, 6.0)
     assert not is_verified(True, 0.95, 2.0, 0.25, 6.0)
 
 
-# --- audit A9: static tracks (spent flowers) are never verified -------------------
+# --- static tracks (spent flowers) are never verified -------------------
 
 import pytest
 
@@ -43,7 +43,7 @@ def test_static_track_needs_a_configured_limit_and_a_known_spread():
 def test_a_static_track_with_a_modest_dl_ratio_is_no_longer_verified():
     """The old rule needs a ratio of 0.9: a flower boxed on half its frames got through."""
     args = (True, 0.5, 2.0, 0.25, 6.0)
-    assert is_verified(*args)                                   # old behaviour, rule off
+    assert is_verified(*args)                                   # rule off (min_spread 0)
     assert is_verified(*args, spread=2.0, min_spread=0.0)
     assert not is_verified(*args, spread=2.0, min_spread=5.0)
     assert is_verified(*args, spread=30.0, min_spread=5.0)      # a moving track is unaffected

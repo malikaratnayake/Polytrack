@@ -1,16 +1,16 @@
 #!/usr/bin/env python
-"""
-Export a YOLO training dataset from your Validation labels, from the command line.
+"""Export a YOLO training dataset from your Validation labels.
 
     python tools/export_dataset.py --tracks <run dir> --videos <video dir> --out dataset \
-        [--sample-rate 5] [--keep-species] [--hard-negatives 500]
+        [--sample-rate 5] [--keep-species] [--hard-negatives 500] [--motion-out DIR]
 
-Insect-labelled tracks become boxes (one class per species with --keep-species);
---hard-negatives N adds up to N background images, with empty label files, from
-tracks you marked not_insect (only from frames that contain no labelled insect).
-A manifest.json records what went in. Add --motion-out DIR to also write the
-motion-aware version (see tools/export_motion_dataset.py). Keep a test set
-that is never exported for training.
+Tracks labelled insect become boxes (one class per species with
+``--keep-species``). ``--hard-negatives N`` adds up to N background images,
+with empty label files, from tracks labelled not_insect (only frames that
+contain no labelled insect). A manifest.json records what went in.
+``--motion-out DIR`` also writes the motion-aware version (see
+tools/export_motion_dataset.py). Keep a test set that is never used for
+training. Same as the Validation screen's "Create dataset" dialog.
 """
 import argparse
 from pathlib import Path

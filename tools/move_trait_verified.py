@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
-"""
-move_trait_verified.py
-=======================
-Promotes tracks that TRAIT scored as "insect" but Polytrack's own
-DL-confirmation left in a station's unverified/ subdirectory: moves the
-track CSV back into the main station directory and updates the matching
-row in that station's *_verification_Info.csv (filename path stripped of
-its unverified/ prefix, verification flag set True, trait_score/
-trait_label backfilled) so the physical layout and the CSV bookkeeping
-stay consistent.
+"""Promote tracks scored as insects by TRAIT out of ``unverified/``.
 
-Input is the trait_scores.csv written by tools/run_trait_scoring.py.
-Tracks with a human_label of "not_insect" in the annotations are never
-moved, even if TRAIT disagrees - human ground truth wins.
-
-Usage
------
     python tools/move_trait_verified.py TRAIT_SCORES_CSV [--dry-run]
+
+Input is the CSV written by ``tools/run_trait_scoring.py``. For each track
+scored "insect" that sits in a video's ``unverified/`` folder, moves the
+track CSV into the video's main output folder and updates the matching row
+of ``*_verification_Info.csv`` (path without the ``unverified/`` prefix,
+verification set to True, TRAIT score and label filled in). Tracks a person
+labelled "not_insect" are never moved.
 """
 
 from __future__ import annotations

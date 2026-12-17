@@ -1,10 +1,9 @@
 #!/usr/bin/env python
-"""
-Give flowers stable ids across all the videos of one camera position.
+"""Give flowers stable ids across all the videos of one camera position.
 
     python tools/register_flowers.py --runs <folder holding the video output folders> --out site_registry [--distance 40]
 
-Writes site_flowers.csv (one row per site flower) and flower_map.csv
+Writes ``site_flowers.csv`` (one row per site flower) and ``flower_map.csv``
 (video, flower_num -> site_flower). Assumes the camera did not move between
 these videos. See polytrack/flower_registry.py.
 """

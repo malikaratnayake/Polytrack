@@ -323,11 +323,10 @@ def test_candidate_near_active_track_is_dropped_at_staging(tmp_path):
 
 def test_pending_match_distance_defaults_to_jump_distance_not_new_track_distance_thresh(tmp_path):
     """
-    Regression test: new_track_pending_match_distance used to default to
-    new_track_distance_thresh (a tight duplicate-suppression radius, e.g.
-    5px), which meant a genuinely moving insect could outrun its own
-    pending candidate before ever accumulating enough hits to graduate.
-    It should default to the DL jump_distance budget instead.
+    new_track_pending_match_distance defaults to the DL jump_distance, not
+    to new_track_distance_thresh (a tight duplicate-suppression radius, e.g.
+    5px), so a moving insect cannot outrun its own pending candidate before
+    it has enough hits to graduate.
     """
     recorder = _make_recorder(tmp_path, jump_distance=[50, 50])
     assert recorder.new_track_pending_match_distance == 50.0
@@ -416,7 +415,7 @@ def test_reversal_check_is_off_by_default_and_only_judges_fgbg_candidates():
     assert r._reverses_too_often({"source": "dl", "history": hist}) is False
 
 
-# ---- v6.1 item 1: size-scaled duplicate suppression ---------------------------------
+# ---- size-scaled duplicate suppression ---------------------------------
 
 def _track(recorder, track_id, x, y, area, missed=0):
     """A track with one detection at (x, y), then `missed` empty rows."""
@@ -459,7 +458,7 @@ def test_a_track_that_missed_this_frame_still_blocks_a_duplicate(tmp_path):
 def test_coasting_tracks_are_ignored_when_the_feature_is_off(tmp_path):
     recorder = _make_recorder(tmp_path)
     _track(recorder, 1, 100, 100, area=1000, missed=3)
-    assert recorder._is_near_existing_track(101, 100) is False      # v6.0 behaviour preserved
+    assert recorder._is_near_existing_track(101, 100) is False      # scale 0: fixed radius only
 
 
 def test_a_track_lost_for_a_long_time_stops_blocking(tmp_path):

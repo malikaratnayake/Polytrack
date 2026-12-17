@@ -1,33 +1,23 @@
-"""
-dataset.py
-==========
-Turns the video snippets behind insect-labelled tracks into a YOLO-format
-image/label dataset: one .jpg per sampled frame plus a matching .txt of
-normalised `class cx cy w h` lines, ready to hand to a YOLO trainer.
+"""Build a YOLO-format training dataset from labelled tracks.
 
-Sits at the same dependency tier as tracks.py (+pandas, cv2 - see
-validation/__init__.py's module boundary comment); no Qt here, so this
-stays independently testable and callable from a future CLI. screen.py
-wraps generate_yolo_dataset() in a QRunnable for the "Create dataset"
-dialog's background job.
+For tracks labelled "insect", sampled video frames are written as .jpg
+images with a matching .txt of normalised ``class cx cy w h`` lines.
+Optionally, frames from tracks labelled "not_insect" are added as
+background images with empty label files (hard negatives).
 
-Bounding boxes come from two possible sources per detection:
-  - yolo_x/y/w/h, already normalised to the source frame, if Polytrack
-    was run with insect_tracking.record_yolo_bbox enabled;
-  - otherwise a square approximated from insect_area (side = sqrt(area)),
-    which is the only per-detection size signal every run has, since
-    min_blob_area/max_blob_area only look at area (see feedback.py).
-A detection with neither is skipped, not zero-padded - a wrong bbox
-would poison the dataset more than a missing one.
+Box sources, per detection:
+  - the normalised ``yolo_x/y/w/h`` columns, when the run had
+    ``insect_tracking.record_yolo_bbox`` enabled;
+  - otherwise a square approximated from ``insect_area``.
+A detection with neither is skipped rather than given a wrong box.
 
-Frames are sampled per-track by stride over that track's own
-*detected* frames (occlusion frames, which carry no position, are
-already absent - see tracks.track_points_by_frame's twin behaviour).
-Once a frame is selected for one track, every other insect-labelled
-track that also has a detection on that exact (video, frame) contributes
-its own bbox to the same image - otherwise a second, uncropped insect
-sharing the frame would sit in the image unlabelled, which is worse for
-training than not sampling that frame at all.
+Frames are sampled per track by stride over that track's detected frames.
+When a frame is chosen, every other insect-labelled track detected on the
+same frame adds its box to the same image, so no labelled insect appears
+unboxed. A manifest.json records what went into the dataset.
+
+Used by the Validation screen's "Create dataset" dialog and by
+``tools/export_dataset.py``. No Qt dependency.
 """
 
 from __future__ import annotations
@@ -120,7 +110,7 @@ def generate_yolo_dataset(
     """
     keep_species: give each species its own class (named from the track
     filenames, numbered in alphabetical order, listed in classes.txt)
-    instead of collapsing everything to one "insect" class (feature N3).
+    instead of collapsing everything to one "insect" class.
     Tracks whose species cannot be read from the filename fall back to
     "insect".
 
@@ -242,7 +232,7 @@ def generate_yolo_dataset(
 
 
 def write_manifest(output_dir: Path, **fields) -> Path:
-    """Version stamp for an exported dataset (feature N3): when, from which
+    """Version stamp for an exported dataset: when, from which
     tracks, with what settings. Two exports are only comparable if you can
     tell them apart."""
     import json
@@ -267,7 +257,7 @@ def generate_hard_negatives(
     Background images with EMPTY label files, taken from tracks a reviewer
     marked not_insect - the things the detector or motion stage wrongly
     followed (leaves, shadows, flower movement). Training on them teaches
-    the detector what to ignore (feature N3).
+    the detector what to ignore.
 
     A frame is exported only if no insect-labelled track has a detection on
     it: an empty label file asserts "no insect here", and a real insect
@@ -331,7 +321,7 @@ def generate_hard_negatives(
 
 def convert_to_motion_dataset(dataset_dir: Path, output_dir: Path, videos_dir: Path) -> DatasetResult:
     """Re-render an exported YOLO dataset as motion-aware training images
-    (feature N1): each image <video>_<frame>.jpg becomes the three-channel
+   : each image <video>_<frame>.jpg becomes the three-channel
     input built from that frame and the two before it (see motion_input.py),
     labels copied unchanged. Images whose video cannot be found or whose
     frames cannot be read are skipped and counted. Hard-negative images

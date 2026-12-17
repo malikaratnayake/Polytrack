@@ -1,18 +1,14 @@
-"""
-uikit.py
-========
-Theme system (PAL palette + ThemeManager) and the generic, reusable
-PySide6 chrome (GlassPanel, PolyButton, StatusPill, Segmented, PathPicker,
-etc.) for the Polytrack UI. Extracted out of polytrack_ui.py so it can be
-shared with src/polytrack/validation/{video,screen}.py without a circular import:
-polytrack_ui.py imports ValidationScreen from validation.screen, so
-validation.screen (and video.py) must not import polytrack_ui back - both
-sides instead import this module, which imports neither.
+"""Theme and reusable widgets for the Polytrack desktop app.
 
-THEME is a module-level global, constructed once in polytrack_ui.main()
-(`uikit.THEME = ThemeManager(app)`, not a local rebind) and read here by
-track_theme()/register_style() - any caller elsewhere needs `import uikit`
-and `uikit.THEME`, not `from uikit import THEME`, to see that assignment.
+Provides the colour palette (``PAL``), the ``ThemeManager`` (Auto / Light /
+Dark) and generic PySide6 widgets: GlassPanel, PolyButton, StatusPill,
+Segmented, PathPicker, Stepper, ToggleSwitch and form rows. Both
+polytrack_ui.py and validation/{video,screen}.py import this module, and it
+imports neither, which avoids a circular import.
+
+``THEME`` is a module-level global set once in ``polytrack_ui.main()``
+(``uikit.THEME = ThemeManager(app)``). Read it as ``uikit.THEME``; a
+``from uikit import THEME`` made before that assignment would see ``None``.
 """
 
 from __future__ import annotations
@@ -807,10 +803,10 @@ def form_row(title: str, desc: str, control: QWidget) -> QWidget:
     h.setSpacing(16)
     # The description label is kept on the row so a caller can swap it for
     # an explanation of why the row is greyed out and restore it again -
-    # see SetupScreen._set_row_reason (docs/config-ux-plan.md §4.3), which
+    # see SetupScreen._set_row_reason, which
     # needs the original text back once the condition clears.
     #
-    # Descriptions are now up to three sentences (what it does / what
+    # Descriptions are up to three sentences (what it does / what
     # moving it does / when to touch it), which is too tall to show in
     # full on every one of ~140 rows. Only the first sentence is shown
     # inline; the whole thing is on the tooltip, flagged by a small "i"

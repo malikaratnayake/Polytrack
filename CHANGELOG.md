@@ -25,6 +25,38 @@ was being developed. They map to releases as follows:
 | v6.0 | 6.1.0 |
 | v6.1 | 6.2.0 |
 
+## [Unreleased]
+
+Documentation and repository clean-up. Tracking results are unchanged.
+
+### Added
+- `docs/gui.md`: a guide to the desktop app (Setup, Processing and Validation
+  screens, buttons and keyboard shortcuts).
+- `docs/tools.md`: what each post-processing tool reads and writes, with a
+  typical workflow; `docs/development.md`: code layout, tests and adding a
+  config key.
+- README sections on releases and tags (how to check out or install a given
+  version), badges and topics; `keywords` in `pyproject.toml`.
+
+### Changed
+- Every module and tool docstring now describes what the code does.
+- `run_tracking.slurm` moved to `examples/run_tracking.slurm` and no longer
+  names a specific cluster's partition or environment.
+- The `run_summary.json` counter `cand_suppressed_<source>_by_v61_rule` is
+  renamed `cand_suppressed_<source>_by_suppress_scale`.
+
+### Removed
+- Development and site-specific scripts: `run_tracking_array.slurm`,
+  `tools/make_video_list.py`, `tools/stitch_eval.py`,
+  `tools/compare_run_summaries.py`, `tools/transfer_labels.py`,
+  `tools/promote_overlay_verified.py`, `tools/fgbg_keyimage.py`,
+  `utils/organize_agc_media.sh`, and the library modules only they used
+  (`polytrack.validation.summary_compare`, `polytrack.validation.transfer`).
+  They remain available in the `v6.2.0` tag.
+- Internal design notes in `docs/` (`refactor-plan.md`, `config-ux-plan.md`,
+  `low-res-fgbg-plan.md`, `tuning-plan.md`, `v6-changes.md`). They remain in
+  the `v6.2.0` tag.
+
 ## [6.2.0] - 2026-12-17
 
 New tracking options in this release are **off by default**, so a 6.1.0 config
@@ -122,7 +154,7 @@ unchanged 6.0.0 config.
 - Detector `image_size` accepts one number (the long side) or a width and a
   height.
 
-See [docs/v6-changes.md](docs/v6-changes.md) for each option in detail.
+See [docs/v6-changes.md](https://github.com/malikaratnayake/Polytrack/blob/v6.2.0/docs/v6-changes.md) (in the v6.2.0 tag) for each option in detail.
 
 ## [6.0.0] - 2026-09-09
 

@@ -1,17 +1,15 @@
-"""
-trait_classifier.py
-====================
-Wraps the vendored TRAIT feature extractor (trait_features.py) and a bundled
-XGBoost model to score a saved insect track for how much its trajectory
-shape looks like a real insect versus noise (wind-blown debris, shadows,
-etc). Trained on honeybee trajectories from TRAIT's own camera-trap
-dataset (see models/trait/xgboost_prauc_results.json) - a different domain
-to any given Polytrack deployment, so treat the score as informational
-until validated against Polytrack's own verified tracks.
+"""Trajectory-shape score for a saved insect track (TRAIT).
 
-Recorder scores every saved track and appends the result to
-verification_Info.csv (see Recorder._trait_score in insect_recorder.py).
-It never influences whether a track is kept.
+Wraps the vendored TRAIT feature extractor (trait_features.py) and the
+bundled XGBoost model to score how much a track's trajectory looks like a
+real insect rather than noise (wind-blown debris, shadows). The model was
+trained on honeybee trajectories from another camera-trap dataset (see
+models/trait/xgboost_prauc_results.json), so treat the score as
+informational until checked against labelled tracks from your own site.
+
+When ``insect_tracking.trait.enabled`` is set, the Recorder adds the score
+to ``verification_Info.csv``. The score never decides whether a track is
+kept.
 """
 
 import logging

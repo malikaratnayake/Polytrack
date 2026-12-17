@@ -1,6 +1,6 @@
 """
 Tests for polytrack.fgbg_resolution - the calibration/parameter-derivation
-helpers behind FGBG's downscale_factor: "auto" mode (docs/low-res-fgbg-plan.md).
+helpers behind FGBG's downscale_factor: "auto" mode.
 
 These are deterministic and video-free by design (see that module's own
 docstring), so they run against synthetic masks only.
@@ -30,7 +30,7 @@ def test_derive_stage_params_is_identity_at_scale_1():
 
 def test_derive_stage_params_dilation_kernel_never_collapses_to_a_noop():
     """The old int(k/s) path silently became a 1x1 no-op at s=3/4 and an
-    empty kernel at s>=5 (docs/low-res-fgbg-plan.md §1.3). round()+floor-of-1
+    empty kernel at s>=5. round()+floor-of-1
     must never repeat that for any factor this module could plausibly be
     asked to try."""
     for s in range(1, 9):
@@ -63,7 +63,7 @@ def test_derive_stage_params_rejects_sub_1_factor():
 
 def test_reported_area_is_zero_for_a_blob_too_small_to_survive():
     # An 8x8 blob at scale 1 (shipped defaults) doesn't clear the majority
-    # filter at all - see docs/low-res-fgbg-plan.md §1.2's measured table.
+    # filter at all.
     assert reported_full_res_area(8, downscale_factor=1, dilate_kernel_size=4) == 0.0
 
 
@@ -78,7 +78,7 @@ def test_reported_area_grows_with_blob_size_at_fixed_scale():
 
 
 def test_probe_detection_floor_matches_scale_1_measured_value():
-    """Regression pin for the §1.2 table: a solid blob needs to be roughly
+    """A solid blob needs to be roughly
     9-10px across (area in the 30-100 range) before it survives at all at
     downscale_factor 1 with the shipped dilate_kernel_size of 4 - anything
     smaller (an 8x8 blob, area 64) doesn't clear the majority filter."""
@@ -94,8 +94,7 @@ def test_probe_detection_floor_returns_zero_when_nothing_in_range_survives():
 
 
 def test_probe_detection_floor_does_not_improve_with_unscaled_ksize():
-    """The bug this whole module exists to fix (§1.2/§1.3): scaling ONLY
-    the dilation kernel (not the majority window) makes the detection floor
+    """Scaling ONLY the dilation kernel (not the majority window) makes the detection floor
     at downscale_factor=2 dramatically worse than at 1, not merely
     different. With both scaled together, factor 2's floor stays within a
     reasonable multiple of factor 1's."""
@@ -110,7 +109,7 @@ def test_probe_detection_floor_does_not_improve_with_unscaled_ksize():
 # ---------------------------------------------------------------------------
 
 def test_select_downscale_stays_at_1_when_min_blob_area_is_below_the_floor():
-    """The self-limiting property docs/low-res-fgbg-plan.md §3 relies on:
+    """Self-limiting property:
     the shipped default min_blob_area=5 is far below the s=1 detection
     floor (~81), so "auto" must be a no-op until min_blob_area is raised."""
     chosen, table = select_downscale(

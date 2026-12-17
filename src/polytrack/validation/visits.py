@@ -1,19 +1,17 @@
-"""
-visits.py
-=========
-Visit-level evaluation (report item 9, tuning-plan item 1): the numbers a
-pollination study reports, computed against event-level ground truth.
+"""Flower-visit evaluation against event-level ground truth.
 
-A visit is (flower_id, start, end) in any consistent time unit (frames or
-seconds). Predicted and true visits on the same flower are matched one to one
-by temporal IoU (Hungarian), keeping pairs at or above `min_iou`.
+A visit is ``(flower_id, start, end)`` in any consistent time unit (frames
+or seconds). Predicted and true visits on the same flower are matched one
+to one by temporal IoU (Hungarian), keeping pairs at or above ``min_iou``.
 
 Reported:
-  precision / recall / f1   - over matched visits
-  duration_bias             - mean(predicted - true duration) over matched pairs
-  limits_of_agreement       - bias +/- 1.96 SD (Bland-Altman)
-  per_flower                - true count, predicted count, error
-  count_mae                 - mean absolute per-flower count error
+  precision / recall / f1   over matched visits
+  duration_bias             mean(predicted - true duration) over matches
+  limits_of_agreement       bias +/- 1.96 SD (Bland-Altman)
+  per_flower                true count, predicted count, error
+  count_mae                 mean absolute per-flower count error
+
+``tools/evaluate_visits.py`` is the command-line front end.
 """
 
 from __future__ import annotations

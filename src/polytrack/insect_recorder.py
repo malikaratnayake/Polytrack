@@ -1,21 +1,19 @@
-"""
-insect_recorder.py
-==================
-Track persistence, data recording, and video visualisation for Polytrack.
+"""Insect track storage, output files and video annotation.
 
 Classes
 -------
 VideoWriter
-    Manages an OpenCV VideoWriter, the trajectory overlay frame, and all
-    visualisation helpers (flower shading, track colours, boundary edges).
+    Manages the OpenCV video writer, the trajectory overlay and the drawing
+    helpers (flower shading, track colours, boundary edges).
 
 Recorder
-    Inherits from VideoWriter.  Accepts per-frame detection arrays from
-    InsectTracker and writes:
-      - Per-insect CSV files (position, method, confidence per frame)
-      - A verification-info CSV with per-track summary statistics
-      - A track-trajectory plot (JPEG)
-      - Optional per-insect snapshot images
+    Extends VideoWriter. Receives per-frame detections from InsectTracker
+    and writes:
+      - one CSV per saved insect track (position, detection method and
+        confidence per frame), unverified tracks into ``unverified/``;
+      - ``<video>_verification_Info.csv`` with one summary row per track;
+      - a trajectory plot of all saved tracks (JPEG);
+      - optional per-insect snapshot images.
 """
 
 import collections
@@ -48,9 +46,9 @@ LOGGER = logging.getLogger()
 # Column contract for <video_name>_verification_Info.csv, one row per saved
 # track. Shared with src/polytrack/validation/discovery.py (which reads these files
 # back for the Validation UI/evaluate_annotations.py) - keep both in sync.
-# confidence is the historical max-DL-confidence figure, kept for back-compat
-# with tools/analyze_run.py and the track-plot code in this module; the
-# three trailing columns are the richer aggregates a max alone can't give.
+# confidence is the maximum DL confidence of the track (read by
+# tools/analyze_run.py and the track-plot code in this module); the
+# confidence_mean/median and dl_detection_count columns give the fuller picture.
 VERIFICATION_COLUMNS = (
     "filename",
     "verification",
@@ -65,7 +63,7 @@ VERIFICATION_COLUMNS = (
     "confidence_mean",
     "confidence_median",
     "dl_detection_count",
-    # Report item 8: frames on which the DL detector ran while this track
+    # Frames on which the DL detector ran while this track
     # was alive (attempts) and the subset where it found the track (hits).
     # dl_confirmed_ratio alone cannot tell "DL looked and missed" from
     # "DL never looked".
@@ -76,7 +74,7 @@ VERIFICATION_COLUMNS = (
     # never changes which tracks are kept or the verified flag.
     "verifier_probability",
     "verifier_band",
-    # Audit A9: how far the track strays from its own centre (90th percentile
+    # How far the track strays from its own centre (90th percentile
     # of the distance of its positions from their median, pixels). Static
     # false positives (spent flowers) sit under about 5 px, so the
     # stationary_verified_min_spread rule can be re-tuned after a batch
@@ -98,7 +96,8 @@ def _ensure_verification_header(info_path: str, columns: tuple) -> None:
     shifts every field after the old header's last column - csv.DictReader
     dumps them into the None key and every downstream reader (this module,
     analyze_run.py, evaluate_annotations.py) sees garbage. Fires whenever a
-    run resumes into a pre-upgrade output directory (e.g. --skip-existing).
+    run resumes into an output directory written by an earlier version
+    (e.g. --skip-existing).
 
     Only reads the first line unless a mismatch is found, so the common
     (already-current) case costs one readline(), not a full file parse.
@@ -597,7 +596,7 @@ class Recorder(VideoWriter):
             insect_config, "stationary_verified_max_displacement", 6.0
         )
         # A track that stays within this many pixels of its own centre (90th
-        # percentile) is never verified, whatever its DL ratio (audit A9).
+        # percentile) is never verified, whatever its DL ratio.
         # 0 = rule off.
         self.stationary_verified_min_spread = float(
             getattr(insect_config, "stationary_verified_min_spread", 0.0) or 0.0
@@ -613,7 +612,7 @@ class Recorder(VideoWriter):
         self.dl_hits: dict[int, int] = {}
         # track id -> class index. The tracker reads this instead of decoding
         # the id's first digit, which breaks for 10+ classes and for tracks
-        # whose species changed on DL confirmation (report B2).
+        # whose species changed on DL confirmation.
         self.track_species: dict[int, int] = {}
         self.species_votes: dict[int, dict[int, float]] = {}
         self.appearance = AppearanceAccumulator() if bool(getattr(insect_config, "track_appearance", False)) else None
@@ -655,16 +654,16 @@ class Recorder(VideoWriter):
         self.new_track_min_hits_fgbg = getattr(insect_config, "new_track_min_hits_fgbg", 2)
         self.new_track_activity_hit_growth = getattr(insect_config, "new_track_activity_hit_growth", 3.0)
         self.new_track_reversal_max = float(getattr(insect_config, "new_track_reversal_max", 0.0) or 0.0)
-        # v6.1 item 1: widen "a track is already here" by the insect's own
+        # Widen "a track is already here" by the insect's own
         # size (multiples of its blob diameter, added to
         # new_track_distance_thresh) and also count tracks that missed this
-        # frame. 0 = off, the v6.0 behaviour (a fixed few-pixel radius, and
-        # only tracks detected this very frame).
+        # frame. 0 = off (a fixed few-pixel radius, and only tracks detected
+        # this very frame).
         self.new_track_suppress_scale = float(getattr(insect_config, "new_track_suppress_scale", 0.0) or 0.0)
-        # v6.1 item 3: with False, a confident detector box starts a track on
+        # With False, a confident detector box starts a track on
         # its own sighting count regardless of how busy the scene is; only
         # motion-only candidates face the activity-raised bar.
-        # v6.1 item 4: drop the empty rows a track carries after its last
+        # Drop the empty rows a track carries after its last
         # detection (the occlusion allowance) when it is saved.
         self.trim_trailing_missing = bool(getattr(insect_config, "trim_trailing_missing", False))
         self.new_track_activity_applies_to_dl = bool(getattr(insect_config, "new_track_activity_applies_to_dl", True))
@@ -676,7 +675,7 @@ class Recorder(VideoWriter):
         # or lost, so two runs with different settings can be compared.
         self.track_stats: collections.Counter = collections.Counter()
         self._birth_header_written = False
-        # Report item 19 (online half): hold a finished track for this many
+        # Hold a finished track for this many
         # frames before writing it, so a track that restarts nearby can be
         # rejoined to it instead of becoming a second fragment. 0 = off.
         self.online_relink_frames = int(getattr(insect_config, "online_relink_frames", 0) or 0)
@@ -1035,9 +1034,8 @@ class Recorder(VideoWriter):
         return None
 
     def _vote_species(self, insect_num: int, insect_position: int, species: int, confidence: float) -> None:
-        """Track-level species by confidence-weighted vote over every DL hit
-        (feature N9). One early misclassification no longer fixes a track's
-        species for life: the class with the most accumulated confidence
+        """Track-level species by confidence-weighted vote over every DL hit.
+        One early misclassification does not fix a track's species for life: the class with the most accumulated confidence
         wins, and the tracker's species map follows it. The id encoded in
         the filename keeps the species it was born with."""
         votes = self.species_votes.setdefault(insect_num, {})
@@ -1236,7 +1234,7 @@ class Recorder(VideoWriter):
             if (self.active_tracks or self.missing_tracks) and self._is_near_existing_track(_x, _y):
                 self.track_stats[f"cand_suppressed_{source}"] += 1
                 if self.new_track_suppress_scale > 0 and not (self.active_tracks and self._is_near_existing_track(_x, _y, legacy=True)):
-                    self.track_stats[f"cand_suppressed_{source}_by_v61_rule"] += 1
+                    self.track_stats[f"cand_suppressed_{source}_by_suppress_scale"] += 1
                 continue
 
             hit = self._candidate_hit_from_detection(detection, nframe, mapped_frame_num, source)
@@ -1531,7 +1529,7 @@ class Recorder(VideoWriter):
             LOGGER.debug(f"Could not write track birth row: {exc}")
 
     def settings_snapshot(self) -> dict:
-        """The v6.1 tracking options in force, for run_summary.json."""
+        """The optional tracking rules in force, for run_summary.json."""
         return {
             "new_track_suppress_scale": self.new_track_suppress_scale,
             "new_track_activity_applies_to_dl": self.new_track_activity_applies_to_dl,
@@ -1561,7 +1559,7 @@ class Recorder(VideoWriter):
                     self.save_track(position, _force=True)
 
     def _try_relink_to_deferred(self, mapped_frame_num: int, candidate: dict, history_rows: list) -> list | None:
-        """Report item 19 (online half): if a track that just ended is close
+        """If a track that just ended is close
         enough to where this new candidate starts (same species, within the
         window, within roughly one and a half jump distances), carry on that
         track instead of starting a new one. The gap becomes missing rows,
@@ -1644,8 +1642,9 @@ class Recorder(VideoWriter):
         return radius
 
     def _is_near_existing_track(self, x: int, y: int, legacy: bool = False) -> bool:
-        """legacy=True applies the v6.0 rule (fixed radius, tracks detected
-        this frame only), used to count what the v6.1 widening changed."""
+        """legacy=True applies the basic rule (fixed radius, tracks detected
+        this frame only), used to count how many candidates the wider
+        new_track_suppress_scale rule suppressed on top of it."""
         scale = 0.0 if legacy else self.new_track_suppress_scale
         for insect_id in self.active_tracks:
             insect_position = self._find_track_position(insect_id)
@@ -1757,8 +1756,7 @@ class Recorder(VideoWriter):
         # min_track_length counts frames something actually detected the insect.
         # A "dl_low" row (lowconf_fill) is a position carried by a weak box
         # beside the expected spot, not evidence: at most lowconf_fill_max_frames
-        # of them in a row let a short blip reach the minimum (audit A12: 547
-        # tracks on site A day 1, 79 verified, one labelled insect).
+        # of them in a row could otherwise let a short blip reach the minimum.
         real_detections = sum(1 for record in insect_track
                               if record[1] is not None and not (len(record) > 5 and record[5] == "dl_low"))
         if self.trim_trailing_missing and detected_positions:
@@ -1856,8 +1854,7 @@ class Recorder(VideoWriter):
             # unconfirmed FGBG-sourced track (a) is empty (fgbg records
             # carry confidence=None); for an unconfirmed DL-sourced track
             # (source can be "dl" - see graduate_new_track/track_sources)
-            # (a) holds real confidences that the old verified-only branch
-            # discarded. dl_detection_count therefore means "DL detections
+            # (a) also holds real confidences. dl_detection_count therefore means "DL detections
             # associated with this track", on every path.
             conf_values = self._dl_confidence_values(insect_track)
             conf_values += self.low_confidence_hits.pop(track_id, None) or []
@@ -1922,7 +1919,7 @@ class Recorder(VideoWriter):
 
         else:
             if detected_positions >= self.min_track_length:
-                # Long enough only because weak-box fills counted (audit A12).
+                # Long enough only because weak-box fills counted.
                 self.track_stats["dropped_short_without_fills"] += 1
             LOGGER.info(f'Insect {insect_species}_{insect_num} was not tracked long enough. Insect track not saved')
             image_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory))+'_'+(str(insect_species)+'_'+str(insect_num)+'_img.png')
@@ -2252,7 +2249,7 @@ class Recorder(VideoWriter):
 
             # Velocity comes from the last two *detected* rows, scaled to
             # one frame, so a track re-acquired after a dropout keeps its
-            # speed instead of restarting at zero (report B3).
+            # speed instead of restarting at zero.
             if _x0 is not None:
                 prev = None
                 for earlier in range(len(rows) - 2, -1, -1):
@@ -2314,7 +2311,7 @@ class Recorder(VideoWriter):
         # Saved (finished) tracks are excluded: insect_tracks and
         # track_sources are never pruned, so without this check every FGBG
         # track that ended unverified would keep forcing the DL detector to
-        # run on every later frame for the rest of the video (report B1).
+        # run on every later frame for the rest of the video.
         return [track_id for track_id, source in self.track_sources.items()
                 if source == "fgbg"
                 and track_id not in self.dl_confirmed_tracks
@@ -2322,8 +2319,7 @@ class Recorder(VideoWriter):
                 and track_id not in self.deferred_saves]
 
     def get_tracking_stats(self) -> tuple[int, int, int, int]:
-        # Tracks still being followed, not every track ever created: the
-        # progress line used to report a cumulative total as "active" (B14).
+        # Tracks still being followed, not every track ever created.
         tracking_count = len(set(self.active_tracks) | set(self.missing_tracks))
         verified_count = len(self.dl_confirmed_tracks & (set(self.active_tracks) | set(self.missing_tracks)))
         saved_count = len(self.saved_track_ids)

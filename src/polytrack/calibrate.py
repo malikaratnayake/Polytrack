@@ -1,21 +1,17 @@
-"""
-calibrate.py
-============
-Propose scale-dependent settings from what the detector actually sees in a
-video (report item 10; tuning-plan item 7).
+"""Propose scale-dependent tracking settings from detector output.
 
-Given the boxes the DL detector finds on a sample of frames, and how far
-those insects move between consecutive frames, derive:
+Given the boxes the DL detector finds on sampled pairs of consecutive
+frames, this module derives:
 
-  reference_width   the frame width this calibration describes
-  min_blob_area     below the smallest confident insect
-  max_blob_area     above the largest
+  reference_width   the frame width the proposal describes
+  min_blob_area     just below the smallest confident insect
+  max_blob_area     just above the largest
   jump_distance     the per-frame reach needed to follow a fast insect
-  body_length_px    median box length - the natural unit for distances
+  body_length_px    median box length, a natural unit for distances
 
-Pure functions here; tools/calibrate.py supplies the boxes by running the
-configured model over sampled frames. The proposals are starting points
-taken from percentiles, not a substitute for looking at a run.
+The functions are pure; ``tools/calibrate.py`` runs the configured model
+over a video and prints the result as a paste-ready config block. The
+values are percentile-based starting points to check against a real run.
 """
 
 from __future__ import annotations

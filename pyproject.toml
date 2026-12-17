@@ -8,6 +8,11 @@ version = "6.2.0"
 description = "Insect tracking and pollination monitoring for outdoor video footage."
 readme = "README.md"
 requires-python = ">=3.10"
+keywords = [
+    "insect tracking", "pollination", "pollinator monitoring", "computer vision",
+    "multi-object tracking", "object detection", "yolo", "rf-detr", "ecology",
+    "precision agriculture",
+]
 authors = [{ name = "Malika Ratnayake" }]
 classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
@@ -49,13 +54,8 @@ Changelog = "https://github.com/malikaratnayake/Polytrack/blob/main/CHANGELOG.md
 [project.scripts]
 polytrack = "polytrack.main:cli_main"
 polytrack-ui = "polytrack.polytrack_ui:main"
-# tools/*.py (stitch_tracks, stitch_eval, analyze_run, evaluate_annotations,
-# run_trait_scoring, move_trait_verified, fgbg_keyimage) each have their own
-# main() and argparse CLI, but live outside src/ and are not part of the
-# installed `polytrack` package - run them directly, e.g.
-# `python tools/stitch_tracks.py --help`. Promoting them to console_scripts
-# would mean moving them under src/polytrack/, which is a bigger structural
-# change than this pass makes (see docs/refactor-plan.md phase 7).
+# The scripts in tools/ are not part of the installed package: run them from
+# a clone, e.g. `python tools/stitch_tracks.py --help` (see docs/tools.md).
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -69,16 +69,15 @@ target-version = "py310"
 extend-exclude = ["src/polytrack/trait_features.py"]  # vendored, see its module docstring
 
 [tool.ruff.lint]
-# Deliberately narrow for now: catches real bugs (undefined names, bad
-# f-strings, etc.) without failing CI on pre-existing style choices this
-# codebase already made on purpose. Two categories excluded for reasons,
-# not oversight - re-enable in a dedicated cleanup pass, not silently:
+# Deliberately narrow: catches real bugs (undefined names, bad f-strings,
+# etc.) without failing CI on this codebase's deliberate style choices.
+# Two categories are excluded on purpose:
 #   F401/F841 (unused import/variable): several tools/*.py and
 #     validation/*.py modules deliberately re-export names for tests/
 #     other callers written against them (e.g. tools/evaluate_annotations.py
 #     re-exports validation.evaluate/discovery symbols) - a blanket enable
 #     needs each flagged case checked for cross-module consumers first.
-#   E701/E702/E741, I001: conflict with this codebase's existing compact
+#   E701/E702/E741, I001: conflict with this codebase's compact
 #     single-line-statement style (uikit.py, polytrack_ui.py) and the
 #     sys.path-insert-then-import pattern tools/*.py and tests/conftest.py
 #     use (late imports need # noqa: E402, not import reordering).

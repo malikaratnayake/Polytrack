@@ -1,11 +1,8 @@
-"""
-flower_recorder.py
-==================
-Persists flower tracks and monitors insect-flower visitations.
+"""Flower track storage and insect-flower visit recording.
 
-FlowerRecorder stores per-flower position histories, writes them to CSV,
+``FlowerRecorder`` keeps each flower's position history, writes it to CSV,
 computes flower-coverage statistics for the output directory, and records
-which insects visited which flowers on each frame.
+which insects were on which flowers in each frame.
 """
 
 import numpy as np

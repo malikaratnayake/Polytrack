@@ -1,32 +1,26 @@
-"""
-track_stitching.py
-===================
-Offline post-processing that reconstructs full insect trajectories from the
-tracklets Polytrack's online tracker leaves fragmented after an occlusion
-timeout (see insect_recorder.save_track / max_occlusions). Once a track's
-occlusion budget is exceeded it is saved and its id leaves the active pool;
-relink_missing_tracks (insect_tracker.py) only rescues a track still inside
-that budget, so a later re-detection of the same insect graduates as a brand
-new id instead. This module bridges that seam after the fact: it reads the
-per-track CSVs a Polytrack run already wrote, links tracklets that are
-motion/species-consistent across the gap between them, and re-emits merged
-tracks in the same on-disk schema so downstream tooling (analyze_run.py,
-evaluate_annotations.py, the Validation UI) works on the result unchanged.
+"""Offline reconstruction of insect trajectories from fragmented tracklets.
 
-This module never runs the tracker or opens a video; it is a disk-to-disk
-(or in-memory, for tools/stitch_eval.py) transform of tracker output.
+When an insect is occluded or missed for longer than ``max_occlusions``,
+the online tracker closes its track; when the insect reappears it gets a
+new id. This module reads the per-track CSVs of a finished run, links
+tracklets whose motion and species are consistent across the gap, and
+writes the merged tracks in the same CSV format, so every downstream tool
+and the Validation screen work on the result unchanged. It never runs the
+tracker or opens a video.
 
 Pipeline
 --------
-1. build_tracklet / load_tracklets_from_dir - load a tracklet's trajectory
-   and derive its endpoint position/velocity, species, and DL-confirmation.
-2. generate_candidate_links - directed A->B link proposals gated on timing,
-   motion prediction (mirrors insect_tracker._build_gate_vector), heading
-   consistency, and species.
-3. resolve_chains - global one-predecessor/one-successor assignment via
-   scipy.optimize.linear_sum_assignment over the candidate links.
-4. merge_tracklets / write_stitched_run - concatenate each chain's rows in
-   frame order, linearly bridging the gap between consecutive members.
+1. build_tracklet / load_tracklets_from_dir: load each tracklet and derive
+   its endpoint position and velocity, species and DL confirmation.
+2. generate_candidate_links: directed A->B link proposals gated on timing,
+   motion prediction, heading consistency and species.
+3. resolve_chains: global one-predecessor / one-successor assignment with
+   scipy.optimize.linear_sum_assignment.
+4. merge_tracklets / write_stitched_run: concatenate each chain in frame
+   order, bridging each gap by linear interpolation.
+
+``tools/stitch_tracks.py`` is the command-line front end; the desktop app
+runs it after tracking when ``stitching.enabled`` is set.
 """
 
 from __future__ import annotations
@@ -61,13 +55,10 @@ _NON_TRACK_SUFFIXES = ("-post_processed", "_verification_Info", "_stitch_map", "
 
 @dataclass
 class StitchConfig:
-    # Base association distance (px/frame gap of 0). Tuned via
-    # tools/stitch_eval.py against the Motion-Classification ground-truth
-    # harness: config.yaml's own jump_distance[0]=50 (tuned for frame-to-
-    # frame association) is measurably looser than optimal for stitching
-    # tracklet endpoints - 35 gave better precision at no recall cost,
-    # since the heading term below (not the spatial gate) was the binding
-    # constraint on recall in every configuration tested.
+    # Base association distance (px at a gap of 0 frames). Tighter than the
+    # tracker's frame-to-frame jump_distance: on labelled trajectories with
+    # artificial gaps, 35 gave better precision than 50 at no recall cost,
+    # because the heading term below limits recall more than this gate does.
     jump_distance: float = 35.0
     # Same adaptive-gate shape as insect_tracker._build_gate_vector: widen
     # with the tracklet's own exit speed and with the gap length, capped.
@@ -78,15 +69,10 @@ class StitchConfig:
     # Longest gap (frames) between tracklets worth even considering.
     max_gap_frames: int = 60
     # Hard reject: max angle (degrees) between a tracklet's own heading and
-    # the bridging vector to the next tracklet's start. 150, not the
-    # initially-assumed 60, per stitch_eval evidence: real insect flight
-    # turns/hovers enough near a fragmentation seam that a tight hard cutoff
-    # rejected most true pairs outright, which *also* hurt precision (the
-    # assignment then had to settle for a worse alternative link instead of
-    # leaving the tracklet unmatched). A generous hard bound plus the soft
-    # w_heading cost below let the global assignment rank plausibility
-    # instead of using a binary cliff - this alone roughly doubled recall at
-    # every gap size tested while also improving precision.
+    # the bridging vector to the next tracklet's start. Deliberately generous:
+    # insects turn and hover near a gap, so a tight cutoff rejects most true
+    # links and forces worse alternatives. The soft w_heading cost below
+    # ranks plausibility within the assignment instead.
     heading_max_deg: float = 150.0
     # Soft cost weights (tie-breakers within the assignment, not hard gates
     # except where noted above).

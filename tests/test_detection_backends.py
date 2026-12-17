@@ -210,7 +210,7 @@ def test_decode_rfdetr_detections_empty():
     assert decoded.shape == (0, 6)
 
 
-# --- image_size: one number or both (v6.0) ---------------------------------
+# --- image_size: one number or both ----------------------------------------
 
 import pytest
 

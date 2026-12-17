@@ -1,30 +1,23 @@
-"""
-detection_cache.py
-==================
-Record per-frame detector output once, replay it many times (report item 9,
-tuning-plan item 3).
+"""Record per-frame detector output once and replay it.
 
 Detection (FGBG blobs and the DL model) is the slow part of a run; tracking,
-association and recording are cheap. Recording the detector output once lets
-a parameter sweep re-run only the cheap part, in seconds instead of hours.
+association and recording are fast. Recording detector output once lets a
+parameter sweep re-run only the fast part.
 
-Enable from the command line (set per run, inherited by worker processes):
+    polytrack --config cfg.yaml --record-detections cache_dir
+    polytrack --config cfg.yaml --replay-detections cache_dir
 
-    python -m polytrack.main --config cfg.yaml --record-detections cache_dir
-    python -m polytrack.main --config cfg.yaml --replay-detections cache_dir
+One file is written per video: ``<cache_dir>/<video stem>.detcache.npz``.
 
-One file per video: <cache_dir>/<video stem>.detcache.npz.
+Record mode runs the DL detector on every frame so the cache is complete,
+which makes the recording run slower than a normal one. During replay a
+missing frame returns an empty detection and is counted in
+``stats["cache_misses"]``.
 
-Record mode runs the DL detector on every frame, so the cache is dense and a
-replay never meets a frame the live run skipped. That makes the recording run
-slower than a normal one. Replay returns an empty detection for any frame or
-kind that is missing and counts the misses (stats["cache_misses"]).
-
-What replay can and cannot vary: anything downstream of detection (gates,
-association, persistence, verification rules, recorder settings) is free to
-change. Settings that change what a detector sees (downscale, blob area
-limits, MOG2 sensitivity, DL confidence or image size) are baked into the
-cache and need a fresh recording.
+Replay can vary anything downstream of detection: gates, association,
+persistence, verification rules and recorder settings. Settings that change
+what a detector sees (downscale, blob area limits, MOG2 sensitivity, DL
+confidence or image size) are fixed in the cache and need a new recording.
 """
 
 from __future__ import annotations

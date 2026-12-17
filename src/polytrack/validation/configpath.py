@@ -1,13 +1,9 @@
-"""
-configpath.py
-=============
-Nested get/set for the YAML-loaded config dict (supports list indices via
-integer path segments, e.g. ["insect_tracking", "detector_properties",
-"dl_detection", "detection_confidence", 0]).
+"""Nested get/set for a YAML-loaded config dict.
 
-Factored out of polytrack_ui.py so stdlib-only consumers (feedback.py, and
-anything under tools/) can read config paths without importing Qt. Kept
-free of any Polytrack-specific keys - it's pure dict/list traversal.
+Paths are lists of keys, with integers indexing into lists, e.g.
+``["insect_tracking", "detector_properties", "dl_detection",
+"detection_confidence", 0]``. Pure dict/list traversal with no Qt import,
+so command-line code can use it too.
 """
 
 from __future__ import annotations

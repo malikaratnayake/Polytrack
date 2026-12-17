@@ -1,25 +1,19 @@
-"""
-scene_compensation.py
-=====================
-Remove camera shake and exposure steps before motion detection (report
-items 16 and 17).
+"""Remove camera shake and sudden exposure changes before motion detection.
 
-Both are global effects: the whole frame moves or brightens at once. Left
-alone they make every textured pixel look like movement, which the wind
-rules then have to explain away. Compensating first removes the cause
-instead of filtering the symptom.
+Both affect the whole frame at once and would otherwise make every textured
+pixel look like movement.
 
   StabiliseGlobalMotion   phase-correlates each frame against a reference
-                          and shifts it back. Handles translation only;
-                          rotation and zoom are out of scope.
-  IlluminationNormaliser  scales brightness so the frame median matches a
-                          slowly tracked reference, and counts abrupt
-                          steps as lighting events. Slow daylight drift is
-                          left to the background model.
+                          and shifts it back (translation only; rotation
+                          and zoom are not corrected).
+  IlluminationNormaliser  scales brightness so the frame median follows a
+                          slowly updated reference, and counts abrupt steps
+                          as lighting events. Slow daylight drift is left
+                          to the background model.
 
-Both work on single-channel uint8 frames and are no-ops on a frame they
-cannot judge (low correlation, implausible shift), so a bad estimate never
-makes things worse than doing nothing.
+Both work on single-channel uint8 frames and leave a frame unchanged when
+they cannot estimate a correction reliably (low correlation, implausible
+shift).
 """
 
 from __future__ import annotations

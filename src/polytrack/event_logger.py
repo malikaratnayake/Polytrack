@@ -1,17 +1,13 @@
-"""
-event_logger.py
-===============
-Logging initialisation for Polytrack.
+"""Logging set-up for a Polytrack run.
 
-EventLogger sets up the root logger with:
-  - A *console handler* whose level is set above CRITICAL (i.e. silent) so
-    that Polytrack's progress output is not mixed with log lines.
-  - A *file handler* that writes to <output_dir>/<output_dir>.log at the
-    level specified by ``output.log_level`` in the YAML config.
+``EventLogger`` configures the root logger with:
+  - a console handler set above CRITICAL, so log lines do not mix with
+    Polytrack's progress output;
+  - a file handler writing ``<output_dir>/<output_dir>.log`` at the level
+    given by ``output.log_level``.
 
-The class-level ``pre_logger_messages`` list acts as a temporary buffer for
-calls made before the output directory exists (e.g. during argument parsing).
-These are flushed to the configured handlers on the first ``__init__`` call.
+Messages logged before the output directory exists are buffered in
+``pre_logger_messages`` and written out when the logger is first created.
 """
 
 import logging

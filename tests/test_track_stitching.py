@@ -174,7 +174,7 @@ def test_appearance_cost_extra_term_can_reject_link():
     assert links == []
 
 
-# --- audit A9: the stitched verification row applies the same spread rule ------------
+# --- the stitched verification row applies the same spread rule ------------
 
 def _static_flower_track(n=20):
     rows = [{"nframe": i + 1, "x": 50 + (i % 3), "y": 50 + (i % 2),

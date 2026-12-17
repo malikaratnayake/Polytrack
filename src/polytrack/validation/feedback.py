@@ -1,19 +1,10 @@
-"""
-feedback.py
-===========
-Turns an evaluate.evaluate() result into concrete, reviewable config
-changes - closing the loop tools/evaluate_annotations.py used to leave
-open: it computed a recommended TRAIT threshold but nothing wrote it back
-anywhere, and no code read a tuned threshold back in.
+"""Turn an evaluation result into reviewable config changes.
 
-propose_config_changes() never mutates its `config` argument - it only
-reads via configpath.get_path and returns proposals. The caller (the
-Validation screen's "Evaluate & tune" panel) shows each change as
-current -> proposed with its rationale behind a checkbox; only an
-explicit Apply click writes it into the in-memory config, which the user
-then reviews and saves through Setup like any other config change (see
-PolytrackApp._apply_config_changes / SetupScreen.apply_changes in
-polytrack_ui.py).
+``propose_config_changes()`` reads the current config (never modifies it)
+and returns proposed changes, each with the current value, the proposed
+value and the reason. The Validation screen's "Evaluate & tune" dialog
+shows each proposal with a checkbox; "Apply selected" writes the chosen
+ones into the config open in Setup, where the user reviews and saves them.
 """
 
 from __future__ import annotations

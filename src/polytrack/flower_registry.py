@@ -1,18 +1,15 @@
-"""
-flower_registry.py
-==================
-Stable flower ids across the videos of one camera position.
+"""Stable flower ids across the videos of one camera position.
 
-Every video numbers its flowers from scratch, so "flower 3" in one video and
-"flower 3" in the next are unrelated, and per-flower visit counts cannot be
-added up beyond one file. The registry matches each video's flowers to the
-ones already known by position (nearest within the larger of
-`match_distance` and the two radii, one-to-one) and gives new ones the next
-id. Positions are a running mean, so small drift averages out.
+Each video numbers its flowers from 1, so "flower 3" in two videos are
+unrelated and per-flower visit counts cannot be summed across files. The
+registry matches each video's flowers to the known ones by position
+(nearest within the larger of ``match_distance`` and the two radii,
+one-to-one) and gives unmatched flowers the next free id. Positions are a
+running mean, so small drift averages out.
 
-Assumes the camera does not move between the videos registered together.
-Run it per site and per camera session; a camera that was re-aimed needs a
-fresh registry, or every flower will be registered again as a new one.
+The camera must not move between the videos registered together: build one
+registry per site and camera session. ``tools/register_flowers.py`` is the
+command-line front end.
 """
 
 from __future__ import annotations
