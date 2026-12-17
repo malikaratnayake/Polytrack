@@ -6,7 +6,7 @@ Polytrack is designed to track multiple species of insect pollinators in diverse
 
 ### About this version
 
-This version of Polytrack (v5) will be continuously monitored and updated to incorporate new features and implement bug fixes. For previous versions of this software associated with publications, please refer to the repositories [Polytrack2.0](https://github.com/malikaratnayake/Polytrack2.0) and [Polytrack v1](https://github.com/malikaratnayake/Polytrack_v1).
+This is Polytrack **6.2.0**. The `main` branch always holds the latest release; every release is tagged (`v<major>.<minor>.<patch>`) and listed in [CHANGELOG.md](CHANGELOG.md) and on the [Releases](https://github.com/malikaratnayake/Polytrack/releases) page. To reproduce published results, use the release named in the publication (see [Versions and citing](#versions-and-citing)). For earlier versions of this software associated with publications, see the repositories [Polytrack2.0](https://github.com/malikaratnayake/Polytrack2.0) and [Polytrack v1](https://github.com/malikaratnayake/Polytrack_v1).
 
 ### What's New
 
@@ -24,8 +24,9 @@ This version of Polytrack (v5) will be continuously monitored and updated to inc
 Polytrack utilizes OpenCV for image processing, and either Ultralytics YOLO or RF-DETR for deep learning-based object detection.
 
 ```bash
-git clone <this repository>
-cd Polytrack-OptiPoll
+git clone https://github.com/malikaratnayake/Polytrack.git
+cd Polytrack
+# optional: a specific release, e.g. git checkout v6.2.0
 python3 -m venv .venv && source .venv/bin/activate   # or your environment manager of choice
 pip install -e .              # headless: main.py + tools/*.py (a cluster node running batch jobs)
 pip install -e ".[ui]"        # + the desktop UI
@@ -128,12 +129,29 @@ config/                  default.yaml (template) + example.yaml (real config);
                          config/sites/ is a gitignored scratch space for your own
                          run configs
 docs/                    configuration.md (generated - see Configuration above)
-                         and refactor-plan.md (design record for this v5.2 pass)
+                         and refactor-plan.md (design record for the 6.0.0
+                         restructure)
 ```
 
 `pip install -e ".[ui,dev]"` then `ruff check .` and `pytest -q` (see `.github/workflows/ci.yml` for what CI runs on every push/PR - `pyproject.toml`'s `[tool.ruff.lint]` explains what's deliberately excluded and why, not just left unconfigured).
 
 **Adding a config key**: declare one `Field(...)` in `src/polytrack/config/schema.py`, add it to `config/default.yaml` (commented out if optional, matching the existing convention), and add its Setup-screen binding in `polytrack_ui.py`. `tests/test_config_schema.py::test_every_config_getattr_read_matches_a_schema_field` and `tests/test_ui_config_save.py::test_every_schema_field_has_a_setup_screen_binding` fail the build if any of the three is missed.
+
+## Versions and citing
+
+Releases follow [semantic versioning](https://semver.org/): a new major version means an existing setup (install, command line or config) may need changes; a new minor version adds features without breaking existing configs.
+
+| Version | Highlights |
+|---|---|
+| 6.2.0 | Duplicate-track suppression, weak-detection fill, static-track rules, label transfer, batch and resume tooling, about 2x faster |
+| 6.1.0 | Bug fixes from a full code review, run summaries and provenance, wind and camera-shake handling, learned verifier, config lint and presets |
+| 6.0.0 | Installable `polytrack` package and commands, config schema and validation, `config/default.yaml` replaces `config/config.yaml` |
+| 5.2.0 | `start_frame`, new-track persistence gate, stationary-track rules |
+| 5.1.0 | RF-DETR and YOLO detection backends, offline track stitching, validation tools, TRAIT scoring |
+| 5.0.0 | TRAIT classifier, desktop UI, unverified tracks, include/exclude zones |
+| 4.0.0 | Previous public release |
+
+See [CHANGELOG.md](CHANGELOG.md) for details and upgrade notes. If you use Polytrack in your research, please cite the software (GitHub's "Cite this repository" button uses [CITATION.cff](CITATION.cff)) and the relevant paper from the [References](#references) below.
 
 ## Contact
 

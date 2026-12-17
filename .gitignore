@@ -15,3 +15,7 @@ build/
 dist/
 .venv/
 venv/
+
+# Local editor settings and old site configs
+.vscode/
+config/custom/

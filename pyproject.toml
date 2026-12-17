@@ -8,7 +8,13 @@ version = "6.2.0"
 description = "Insect tracking and pollination monitoring for outdoor video footage."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+authors = [{ name = "Malika Ratnayake" }]
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+license = { file = "LICENSE" }  # GNU GPL v3, as in LICENSE
 
 dependencies = [
     "matplotlib==3.9.4",  # >=3.9 required for numpy 2.x compatibility (matplotlib 3.8.0 pins numpy<2)
@@ -35,6 +41,10 @@ ui = ["PySide6==6.11.1"]
 # Test-only, on top of the base install (+ [ui] for the pytest-qt-marked
 # GUI tests).
 dev = ["pytest==9.0.3", "pytest-qt>=4.2", "ruff>=0.6"]
+
+[project.urls]
+Repository = "https://github.com/malikaratnayake/Polytrack"
+Changelog = "https://github.com/malikaratnayake/Polytrack/blob/main/CHANGELOG.md"
 
 [project.scripts]
 polytrack = "polytrack.main:cli_main"

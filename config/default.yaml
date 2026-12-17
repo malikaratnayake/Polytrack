@@ -6,7 +6,7 @@
 # fix (missing model files, a missing source directory, etc.) rather than
 # crashing deep inside a YOLO/cv2 call.
 #
-# To use: copy this file (or one of config/custom/*.yaml) and point the
+# To use: copy this file (or config/example.yaml) and point the
 # paths below at your own videos and trained models, or pass a custom file
 # with: python main.py --config /path/to/your_config.yaml
 

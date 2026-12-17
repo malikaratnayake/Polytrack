@@ -16,7 +16,7 @@ per 15 minutes, but it can ship a handful of PNGs that say where insects
 went and what the scene looked like.
 
 Usage:
-    python tools/fgbg_keyimage.py VIDEO --config config/custom/foo.yaml --output DIR
+    python tools/fgbg_keyimage.py VIDEO --config path/to/your_config.yaml --output DIR
     python tools/fgbg_keyimage.py VIDEO --stride 3 --max-frames 3000   # quick look
 """
 

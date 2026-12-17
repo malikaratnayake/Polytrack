@@ -1,4 +1,8 @@
-# Polytrack 6.0 - what changed and how to use it
+# Polytrack 6.1.0 and 6.2.0 - what changed and how to use it
+
+> **Version numbers:** this file was written during development, when the work was
+> labelled "v6.0" and "v6.1". Those were released as **6.1.0** and **6.2.0**
+> ("v5.2" in the text is release **6.0.0**). See [CHANGELOG.md](../CHANGELOG.md).
 
 Everything here follows the gap-analysis report ("Polytrack v5.2 - Gap Analysis and
 Proposed Improvements"). Item numbers (1-21), bug ids (B1-B16) and feature ids (N1-N17)

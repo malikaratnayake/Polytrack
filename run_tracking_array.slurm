@@ -44,7 +44,7 @@
 # finishes the batch; python tools/make_video_list.py ... --done-in $OUT_ROOT lists what is left.
 # Videos that finish without a summary are appended to $OUT_ROOT/incomplete_videos.txt.
 
-REPO_DIR=${REPO_DIR:-/path/to/Polytrack-OptiPoll}
+REPO_DIR=${REPO_DIR:-/path/to/Polytrack}
 CONFIG_FILE=${CONFIG_FILE:-$REPO_DIR/path/to/your_config.yaml}
 CONDA_ENV=${CONDA_ENV:-yolov8}
 PYTHON=${PYTHON:-python}

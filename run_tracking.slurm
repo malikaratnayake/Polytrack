@@ -14,7 +14,7 @@
 #SBATCH --error=logs/%x-%j.err
 
 # ── Job config — edit these for your run ────────────────────────────────────
-REPO_DIR=/path/to/Polytrack-OptiPoll
+REPO_DIR=/path/to/Polytrack
 CONFIG_FILE=$REPO_DIR/path/to/your_config.yaml
 # ─────────────────────────────────────────────────────────────────────────
 

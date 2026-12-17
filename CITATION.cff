@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "If you use Polytrack, please cite the version of the software you used, and the relevant paper listed in the README."
+type: software
+title: "Polytrack"
+abstract: >-
+  Polytrack tracks unmarked, freely foraging insect pollinators in outdoor
+  video and records their flower visits. It combines foreground-background
+  segmentation with deep-learning object detection (Ultralytics YOLO or
+  RF-DETR).
+authors:
+  - family-names: Ratnayake
+    given-names: Malika
+version: 6.2.0
+date-released: 2026-12-17
+repository-code: "https://github.com/malikaratnayake/Polytrack"
+keywords:
+  - insect tracking
+  - pollination
+  - computer vision
+  - object detection
+  - behavioural ecology
+references:
+  - type: article
+    title: "Spatial monitoring and insect behavioural analysis using computer vision for precision pollination"
+    authors:
+      - family-names: Ratnayake
+        given-names: M. N.
+      - family-names: Amarathunga
+        given-names: D. C.
+      - family-names: Zaman
+        given-names: A.
+      - family-names: Dyer
+        given-names: A. G.
+      - family-names: Dorin
+        given-names: A.
+    journal: "International Journal of Computer Vision"
+    year: 2023
+    volume: 131
+    issue: 3
+    start: 591
+    end: 606
+    doi: "10.1007/s11263-022-01715-4"
