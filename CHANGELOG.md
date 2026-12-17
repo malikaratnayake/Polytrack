@@ -25,7 +25,7 @@ was being developed. They map to releases as follows:
 | v6.0 | 6.1.0 |
 | v6.1 | 6.2.0 |
 
-## [Unreleased]
+## [6.3.0] - 2026-12-18
 
 Documentation and repository clean-up. Tracking results are unchanged.
 

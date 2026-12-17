@@ -62,7 +62,7 @@ Polytrack needs Python 3.10 or later.
 ```bash
 git clone https://github.com/malikaratnayake/Polytrack.git
 cd Polytrack
-git checkout v6.2.0                 # optional: a specific release (see Releases and tags)
+git checkout v6.3.0                 # optional: a specific release (see Releases and tags)
 python3 -m venv .venv && source .venv/bin/activate
 
 pip install -e .                    # command line only (for example on a cluster node)
@@ -251,6 +251,7 @@ a new minor version adds features and keeps existing configs working. The
 
 | Tag | Highlights |
 |---|---|
+| `v6.3.0` | Desktop app guide and tool documentation, repository clean-up (development scripts removed) |
 | `v6.2.0` | Duplicate-track suppression, weak-detection gap filling, static-track rules, batch and resume tooling, about 2x faster |
 | `v6.1.0` | Run summaries and provenance, wind and camera-shake handling, learned verifier, config lint and presets |
 | `v6.0.0` | Installable `polytrack` package and commands, config schema and validation |
@@ -265,12 +266,12 @@ To use a specific release:
 git clone https://github.com/malikaratnayake/Polytrack.git
 cd Polytrack
 git tag --list                      # show all releases
-git checkout v6.2.0                 # check out one of them
+git checkout v6.3.0                 # check out one of them
 pip install -e ".[ui]"
 ```
 
 or install a tag directly with
-`pip install "polytrack[ui] @ git+https://github.com/malikaratnayake/Polytrack@v6.2.0"`
+`pip install "polytrack[ui] @ git+https://github.com/malikaratnayake/Polytrack@v6.3.0"`
 (the `polytrack` command only: `tools/`, `config/` and the desktop app's
 automatic stitching need a clone). To reproduce published results, use the
 release named in the publication. Earlier versions associated with

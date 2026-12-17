@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polytrack"
-version = "6.2.0"
+version = "6.3.0"
 description = "Insect tracking and pollination monitoring for outdoor video footage."
 readme = "README.md"
 requires-python = ">=3.10"

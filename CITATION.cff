@@ -10,8 +10,8 @@ abstract: >-
 authors:
   - family-names: Ratnayake
     given-names: Malika
-version: 6.2.0
-date-released: 2026-12-17
+version: 6.3.0
+date-released: 2026-12-18
 repository-code: "https://github.com/malikaratnayake/Polytrack"
 keywords:
   - insect tracking
