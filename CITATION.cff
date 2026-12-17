@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "This is the version of Polytrack used for the AGRICAM paper analysis. If you use it, please cite this software version and the paper."
+type: software
+title: "Polytrack"
+abstract: >-
+  Polytrack tracks unmarked, freely foraging insect pollinators in outdoor
+  video and records their flower visits. Version 5.1.0 is the version used to
+  analyse the AGRICAM videos; see REPRODUCING_AGRICAM.md.
+authors:
+  - family-names: Ratnayake
+    given-names: Malika
+version: 5.1.0
+repository-code: "https://github.com/malikaratnayake/Polytrack"
+keywords:
+  - insect tracking
+  - pollination
+  - computer vision
+  - object detection
+  - AGRICAM

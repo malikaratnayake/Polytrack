@@ -1,5 +1,7 @@
 # Polytrack
 
+> **Polytrack 5.1.0: the AGRICAM paper version.** This release is the version of Polytrack used for the AGRICAM paper analysis. `config/config.yaml` holds the paper's settings. See [REPRODUCING_AGRICAM.md](REPRODUCING_AGRICAM.md) to reproduce the results. For the current version of Polytrack, use the [`main` branch](https://github.com/malikaratnayake/Polytrack) and its latest release.
+
 ## Introduction
 
 Polytrack is designed to track multiple species of insect pollinators in diverse natural habitats or outdoor agricultural settings, monitoring their pollination behaviour in real-time. To achieve this, Polytrack uses a combination of foreground-background segmentation and deep learning-based object detection for accurate tracking.
