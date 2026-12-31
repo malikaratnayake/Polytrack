@@ -19,16 +19,18 @@ Pipeline
 4. merge_tracklets / write_stitched_run: concatenate each chain in frame
    order, bridging each gap by linear interpolation.
 
-``tools/stitch_tracks.py`` is the command-line front end; the desktop app
-runs it after tracking when ``stitching.enabled`` is set.
+Each video is stitched on its own, into ``<video folder>/stitched``. A run does
+this after tracking when ``stitching.enabled`` is set; ``polytrack stitch`` and
+``tools/stitch_tracks.py`` do it on finished results.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import warnings
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +40,7 @@ from scipy.optimize import linear_sum_assignment
 from polytrack.track_verification import is_verified, track_spread
 from polytrack.validation.discovery import discover_verification_rows, norm_path
 from polytrack.validation.tracks import load_track_csv, track_points_by_frame
-from polytrack.videos import find_result_files
+from polytrack.videos import STITCH_MAP, find_result_files
 
 STITCH_METHOD = "stitch"
 
@@ -51,7 +53,9 @@ _TRACK_NAME_RE = re.compile(r"^(?P<prefix>.+)_(?P<species>[^_]+)_(?P<insect_num>
 
 # Other CSVs Polytrack/this module writes alongside per-track CSVs under the
 # same directory - never treated as a tracklet to load.
-_NON_TRACK_SUFFIXES = ("-post_processed", "_verification_Info", "_stitch_map", "_flower_positions")
+_NON_TRACK_SUFFIXES = ("-post_processed", "_verification_Info", "stitch_map", "_flower_positions", "_flower_tracks",
+                       "_track_birth", "scene_index", "-annotations")
+STITCHED_DIRNAME = "stitched"
 
 
 @dataclass
@@ -163,7 +167,13 @@ def build_tracklet(
     )
 
 
-def _parse_species(stem: str) -> str | None:
+def _parse_species(stem: str, prefix: str = "") -> str | None:
+    """Species in a track's file name. With the output folder's name as
+    `prefix`, a species that contains an underscore is read whole."""
+    if prefix and stem.startswith(prefix + "_"):
+        species, _, number = stem[len(prefix) + 1:].rpartition("_")
+        if species and number.isdigit():
+            return species
     match = _TRACK_NAME_RE.match(stem)
     return match.group("species") if match else None
 
@@ -173,8 +183,31 @@ def discover_track_csvs(tracks_dir: Path) -> list[Path]:
     for path in find_result_files(tracks_dir, "*.csv"):
         if any(path.stem.endswith(suffix) for suffix in _NON_TRACK_SUFFIXES):
             continue
-        paths.append(path)
+        if _has_track_header(path):
+            paths.append(path)
     return paths
+
+
+def _has_track_header(path: Path) -> bool:
+    """Tables such as visits.csv sit beside the tracks; only a track has a frame
+    number and a position in every row."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            columns = {c.strip().strip('"').lower() for c in re.split(r"[,;\t]", f.readline())}
+    except OSError:
+        return False
+    return bool(columns & {"nframe", "frame", "frame_idx"}) and {"x", "y"} <= columns
+
+
+def video_folder(track: Path) -> Path:
+    """The output folder of the video a track CSV belongs to."""
+    folder = Path(track).parent
+    return folder.parent if folder.name == "unverified" else folder
+
+
+def video_folders(tracks_dir: Path) -> list[Path]:
+    """Every folder below (or at) `tracks_dir` that holds one video's tracks."""
+    return sorted({video_folder(p) for p in discover_track_csvs(tracks_dir)})
 
 
 def load_tracklets_from_dir(tracks_dir: Path, velocity_window: int = 5) -> list[Tracklet]:
@@ -186,16 +219,23 @@ def load_tracklets_from_dir(tracks_dir: Path, velocity_window: int = 5) -> list[
     # unverified tracks record a relative "unverified/<name>.csv" filename
     # (see Recorder.save_track), which collides with nothing when matched
     # against a bare path.name.
+    # Frame numbers start again in every video, so tracks of different videos
+    # must never be linked.
+    folders = video_folders(tracks_dir)
+    if len(folders) > 1 and tracks_dir not in folders:
+        raise ValueError(f"{tracks_dir} holds several videos; stitch one at a time (see stitch_results)")
     verification_by_path = {row["file"]: row for row in discover_verification_rows(tracks_dir)}
 
     tracklets = []
     for path in discover_track_csvs(tracks_dir):
+        if len(folders) > 1 and video_folder(path) != tracks_dir:
+            continue
         df = load_track_csv(path)
         info = verification_by_path.get(norm_path(str(path)))
         tracklet = build_tracklet(
             key=path.stem,
             df=df,
-            species=_parse_species(path.stem),
+            species=_parse_species(path.stem, video_folder(path).name),
             dl_confirmed=bool(info and info.get("verified")),
             source_path=path,
             velocity_window=velocity_window,
@@ -492,12 +532,25 @@ def _infer_video_name(tracklets: list[Tracklet], out_dir: Path) -> str:
     for t in tracklets:
         if t.source_path is None:
             continue
-        parent = t.source_path.parent
+        parent = video_folder(t.source_path)
         existing = sorted(parent.glob("*_verification_Info.csv"))
         if existing:
             return existing[0].name[: -len("_verification_Info.csv")]
         return parent.name
     return out_dir.parent.name or out_dir.name
+
+
+def _remove_earlier_stitching(out_dir: Path) -> None:
+    """Delete the tracks an earlier stitching wrote here, listed in its map, and
+    nothing else: labels given to stitched tracks stay."""
+    old_map = out_dir / STITCH_MAP
+    if not old_map.exists():
+        return
+    for new_id in set(pd.read_csv(old_map, dtype=str)["new_id"].dropna()):
+        (out_dir / f"{Path(new_id).name}.csv").unlink(missing_ok=True)
+    for path in out_dir.glob("*_verification_Info.csv"):
+        path.unlink()
+    old_map.unlink()
 
 
 def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path,
@@ -515,6 +568,7 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
     path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _remove_earlier_stitching(out_dir)
     by_key = {t.key: t for t in tracklets}
     link_by_pair = {(link.a_key, link.b_key): link for link in accepted}
     video_name = _infer_video_name(tracklets, out_dir)
@@ -546,6 +600,66 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
         out_dir / f"{video_name}_verification_Info.csv", index=False
     )
 
-    map_path = out_dir / "stitch_map.csv"
+    map_path = out_dir / STITCH_MAP
     pd.DataFrame(map_rows).to_csv(map_path, index=False)
     return map_path
+
+
+def stitch_settings(config: dict) -> tuple[StitchConfig, dict]:
+    """(settings for linking, keyword arguments for write_stitched_run) from a
+    complete Polytrack config, so stitched tracks are confirmed by the same
+    limits as the tracker's own."""
+    known = {f.name for f in fields(StitchConfig)}
+    cfg = StitchConfig(**{k: v for k, v in (config.get("stitching") or {}).items() if k in known and v is not None})
+    insects = config.get("insect_tracking") or {}
+    names = {"verified_ratio_threshold": "verified_confidence_ratio_threshold",
+             "stationary_max_displacement": "stationary_verified_max_displacement",
+             "stationary_min_spread": "stationary_verified_min_spread"}
+    return cfg, {k: float(insects[v]) for k, v in names.items() if insects.get(v) is not None}
+
+
+@dataclass
+class StitchResult:
+    folder: Path
+    tracklets: int
+    tracks: int
+    chains: list
+    accepted: list
+    candidates: int
+    map_path: Path | None = None
+
+
+def stitch_video(folder: Path, cfg: StitchConfig, rules: dict | None = None,
+                 out: str = STITCHED_DIRNAME, dry_run: bool = False) -> StitchResult:
+    """Stitch the tracks of one video into ``<folder>/<out>``."""
+    from polytrack.appearance import load_appearance_fn
+    folder = Path(folder)
+    if (folder / out).resolve() == folder.resolve():
+        raise ValueError("stitched tracks need a folder of their own, or they would replace the originals")
+    tracklets = load_tracklets_from_dir(folder)
+    links = generate_candidate_links(tracklets, cfg, load_appearance_fn(folder) if cfg.w_appearance else None)
+    chains, accepted = resolve_chains(tracklets, links)
+    result = StitchResult(folder, len(tracklets), len(chains), chains, accepted, len(links))
+    if tracklets and not dry_run:
+        result.map_path = write_stitched_run(tracklets, chains, accepted, folder / out, **(rules or {}))
+        (folder / out / _SETTINGS).write_text(json.dumps({**asdict(cfg), **(rules or {})}, sort_keys=True))
+    return result
+
+
+_SETTINGS = "stitch_settings.json"
+
+
+def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:
+    """True when `folder` was stitched with these settings since it was tracked."""
+    out = Path(folder) / STITCHED_DIRNAME
+    try:
+        same = json.loads((out / _SETTINGS).read_text()) == json.loads(json.dumps({**asdict(cfg), **rules}))
+        newest = max((p.stat().st_mtime for p in Path(folder).glob("*_verification_Info.csv")), default=0)
+        return same and (out / STITCH_MAP).stat().st_mtime >= newest
+    except (OSError, ValueError):
+        return False
+
+
+def stitch_results(tracks_dir: Path, cfg: StitchConfig, rules: dict | None = None, **kwargs) -> list[StitchResult]:
+    """Stitch every video below (or at) `tracks_dir`, each on its own."""
+    return [stitch_video(folder, cfg, rules, **kwargs) for folder in video_folders(tracks_dir)]

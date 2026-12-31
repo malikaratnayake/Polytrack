@@ -7,8 +7,7 @@ A three-stage PySide6 workflow, shown as a stepper in the header bar:
                    Models, Flower Tracking and Stitching
     2. Processing  run ``polytrack`` on the config with a per-video queue,
                    progress and throughput cards, an optional live preview
-                   and a console; stitches the output afterwards when
-                   ``stitching.enabled`` is set
+                   and a console
     3. Validation  review the saved tracks, label them insect / not insect,
                    evaluate the tracker's signals against the labels, apply
                    suggested thresholds back to the config, and export a
@@ -42,12 +41,14 @@ from polytrack.config.schema import (  # noqa: E402
     SCHEMA, help_for, unit_for, GROUP_NOTES, GROUP_DEPS, FIELD_DEPS,
     TIER_ESSENTIAL, TIER_TUNING, TIER_EXPERT)
 from polytrack import __version__ as POLYTRACK_VERSION  # noqa: E402
-from polytrack import run_control  # noqa: E402
+from polytrack import resources, run_control  # noqa: E402
+from polytrack.config import project  # noqa: E402
+from polytrack.config.presets import deep_merge  # noqa: E402
 from polytrack.run_process import RunProcess  # noqa: E402
 from polytrack.videos import find_videos  # noqa: E402
 
 from PySide6.QtCore import (
-    Qt, QProcess, QTimer, QPointF, QRectF, QSize, QObject, Signal,
+    Qt, QTimer, QPointF, QRectF, QSize, QObject, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
@@ -388,6 +389,7 @@ class SetupScreen(BackgroundMixin, QWidget):
     def __init__(self, on_continue, parent=None):
         super().__init__(parent)
         self._on_continue = on_continue
+        self._is_project = False       # the open file holds only changes (config/project.py)
         self._config: dict = {}
         self._config_as_loaded: dict = {}
         self._config_path: str | None = None
@@ -1559,9 +1561,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         note = _label(
             "Polytrack's online tracker fragments one insect's trajectory into several "
             "short tracklets whenever an occlusion or a run of missed detections outlasts "
-            "Max occlusions (Insect Tracking). This block is read only by "
-            "tools/stitch_tracks.py, run as a separate offline post-process after "
-            "tracking - not by the online tracker itself.",
+            "Max occlusions (Insect Tracking). Stitching rejoins them once tracking has "
+            "finished. The original tracks are kept.",
             size=10, tone="text_dim")
         note.setWordWrap(True)
         v.addWidget(note)
@@ -1613,8 +1614,8 @@ class SetupScreen(BackgroundMixin, QWidget):
     # ---- config IO ----
     def _autoload(self):
         candidates = []
-        cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        candidates += sorted((cfg_dir / "sites").glob("*.yaml")) if (cfg_dir / "sites").exists() else []
+        cfg_dir = self._config_dir()
+        candidates += sorted(resources.user_config_dir().glob("*.yaml"))
         # example.yaml (a real, fully-populated config with placeholder paths)
         # is a better first-run default than default.yaml (which is mostly
         # REPLACE_WITH_... placeholders) once there's no site config yet.
@@ -1628,8 +1629,8 @@ class SetupScreen(BackgroundMixin, QWidget):
             self._refresh_validity()
 
     def _open_config(self):
-        cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        start_dir = self._config_path or str((cfg_dir / "sites") if (cfg_dir / "sites").exists() else cfg_dir)
+        sites = resources.user_config_dir()
+        start_dir = self._config_path or str(sites if sites.exists() else Path.home())
         path, _ = QFileDialog.getOpenFileName(
             self, "Load config", start_dir, "YAML files (*.yaml *.yml)")
         if not path:
@@ -1638,9 +1639,10 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     def _load_config(self, path: str):
         try:
-            with open(path, "r", encoding="utf-8") as fh:
-                self._config = yaml.safe_load(fh) or {}
-        except Exception as exc:
+            data = project.read_yaml(path)
+            self._is_project = project.is_project(data)
+            self._config = project.load_config(path) if self._is_project else data
+        except (Exception, SystemExit) as exc:
             QMessageBox.critical(self, "Load error", str(exc))
             return
         self._config_path = path
@@ -2003,8 +2005,8 @@ class SetupScreen(BackgroundMixin, QWidget):
                 return None
         path = _normalise_yaml_save_path(path)
         try:
-            _write_yaml_atomic(path, self._config)
-        except Exception as exc:
+            _write_yaml_atomic(path, project.to_project(self._config, Path(path).parent) if self._is_project else self._config)
+        except (Exception, SystemExit) as exc:
             QMessageBox.critical(self, "Save error", str(exc))
             return None
         self._config_path = path
@@ -2021,7 +2023,7 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     @staticmethod
     def _config_dir() -> Path:
-        return Path(__file__).resolve().parents[2] / "config"
+        return resources.config_dir()
 
     def _preset_sources(self) -> list[tuple[str, Path]]:
         """Real configs on this machine that make a sensible starting
@@ -2034,8 +2036,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         if (cfg_dir / "example.yaml").exists():
             found.append(("Example - a complete, annotated real-world config",
                           cfg_dir / "example.yaml"))
-        for sub in ("presets", "sites"):
-            d = cfg_dir / sub
+        for sub, d in (("presets", cfg_dir / "presets"), ("sites", resources.user_config_dir())):
             if not d.exists():
                 continue
             for path in sorted(d.glob("*.yaml")):
@@ -2065,20 +2066,21 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._new_config_from(src, "New config from preset")
 
     def _new_config_from(self, src: Path | None, dialog_title: str):
-        cfg_dir = self._config_dir()
         dest, _ = QFileDialog.getSaveFileName(
-            self, dialog_title, str(cfg_dir / "sites"), "YAML files (*.yaml *.yml)")
+            self, dialog_title, str(resources.user_config_dir()), "YAML files (*.yaml *.yml)")
         if not dest:
             return
         dest = _normalise_yaml_save_path(dest)
         try:
             if src and src.exists():
-                with open(src) as fh:
-                    data = yaml.safe_load(fh) or {}
+                data = project.read_yaml(src)
+                if not all(section in data for section in project.SECTIONS):
+                    # A preset holds only the settings it changes.
+                    data = deep_merge(project.read_yaml(resources.default_config()), data)
             else:
                 data = {"directories": {"source": "", "output": ""}}
             _write_yaml_atomic(dest, data)
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             QMessageBox.critical(self, "Template error", str(exc))
             return
         self._load_config(dest)
@@ -2317,7 +2319,6 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         self._run.event.connect(self._on_event)
         self._run.text.connect(self._log_line)
         self._run.finished.connect(self._on_finished)
-        self._stitch_process: QProcess | None = None
         self._config: dict = {}
         self._config_path: str | None = None
         self._frame_pipe: str | None = None
@@ -2481,8 +2482,7 @@ class ProcessingScreen(BackgroundMixin, QWidget):
     # ---- run lifecycle ----
     @property
     def busy(self) -> bool:
-        """A run, or the stitching that follows it, is in progress."""
-        return self._run.running or self._stitch_process is not None
+        return self._run.running
 
     def start_run(self, config_path: str, config: dict, skip_existing: bool = False,
                    num_workers: int = 1, gpu_ids: str = ""):
@@ -2726,53 +2726,8 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self._log("Finished.", "ok")
         else:
             self._log(f"Polytrack ended unexpectedly (exit code {exit_code}).", "err")
-        usable = self.count(run_control.DONE, run_control.INCOMPLETE, run_control.SKIPPED)
-        if (exit_code in (run_control.EXIT_OK, run_control.EXIT_SOME_FAILED) and usable
-                and get_path(self._config, ["stitching", "enabled"])):
-            self._run_stitching(exit_code)
-        else:
-            self._cleanup_tmp()
-            self.runFinished.emit(exit_code)
-
-    def _run_stitching(self, run_exit_code: int):
-        """Post-run offline reconstruction: tools/stitch_tracks.py reconnects
-        tracklets the online tracker left fragmented after occlusion
-        timeouts, writing to <output>/stitched without touching the raw
-        output. Runs only when stitching.enabled is set and the tracking
-        run itself succeeded."""
-        tracks_dir = get_path(self._config, ["directories", "output"])
-        if not tracks_dir or not Path(tracks_dir).is_dir():
-            self._log("[WARN] Stitching enabled but no output directory to stitch; skipping.", "warn")
-            self._cleanup_tmp()
-            self.runFinished.emit(run_exit_code)
-            return
-        script = Path(__file__).resolve().parents[2] / "tools" / "stitch_tracks.py"
-        self._log(f"[INFO] Stitching enabled - reconstructing tracklets in {tracks_dir}", "info")
-        self._stitch_process = QProcess(self)
-        self._stitch_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._stitch_process.readyReadStandardOutput.connect(
-            lambda: self._log(bytes(self._stitch_process.readAllStandardOutput()).decode(errors="replace").rstrip(), "text_dim"))
-
-        def _finish(code, _status=None):
-            if self._stitch_process is None:
-                return
-            self._stitch_process.deleteLater()
-            self._stitch_process = None
-            if code == 0:
-                self._log("[OK] Stitching complete.", "ok")
-            else:
-                self._log(f"[WARN] Stitching exited with code {code} - raw output is untouched.", "warn")
-            self._cleanup_tmp()
-            self.runFinished.emit(run_exit_code)
-
-        self._stitch_process.finished.connect(_finish)
-        # A process that cannot start never emits `finished`.
-        self._stitch_process.errorOccurred.connect(
-            lambda err: _finish(-1) if err == QProcess.ProcessError.FailedToStart else None)
-        args = [str(script), tracks_dir]
-        if self._config_path:
-            args += ["--config", self._config_path]
-        self._stitch_process.start(sys.executable, args)
+        self._cleanup_tmp()
+        self.runFinished.emit(exit_code)
 
     def _cleanup_tmp(self):
         # self._config_path is the mkstemp run-config SetupScreen._continue
@@ -2995,6 +2950,9 @@ class PolytrackApp(QMainWindow):
 
 
 def main():
+    # OpenCV's Linux package points Qt at its own, incompatible plugins.
+    if "cv2" in os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH", ""):
+        del os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"]
     app = QApplication(sys.argv)
     app.setApplicationName("Polytrack")
     app.setOrganizationName("Polytrack")

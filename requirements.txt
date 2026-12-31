@@ -4,15 +4,14 @@
 # code), also install requirements-ui.txt. For running the test suite,
 # also install requirements-dev.txt.
 #
-# pyproject.toml is the canonical dependency list (same pins, as [ui]/[dev]
-# optional-dependency groups) and additionally makes the package
+# pyproject.toml is the canonical dependency list (as version ranges; these are the
+# exact versions Polytrack is developed with) and additionally makes the package
 # pip-installable with console scripts - `pip install -e .` /
 # `-e ".[ui]"` / `-e ".[ui,dev]"` is equivalent to these three files and
 # is the recommended way to install for local development.
 matplotlib==3.9.4
 numpy==2.2.1
 opencv_python==4.10.0.84
-opencv_python_headless==4.10.0.84
 pandas==2.2.3
 PyYAML==6.0.2
 scipy==1.15.0

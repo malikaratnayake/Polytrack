@@ -427,7 +427,7 @@ Every field carries a tier, which is also what the desktop Setup screen uses to 
 
 ### General
 
-- **`stitching.enabled`** _(tuning)_ — After tracking finishes, automatically run the track-joining step that reconnects fragments of the same insect's path. Desktop app only - when running from the command line, run tools/stitch_tracks.py yourself.
+- **`stitching.enabled`** _(tuning)_ — After tracking finishes, automatically run the track-joining step that reconnects fragments of the same insect's path. The original tracks are kept.
   (type: `bool`; default: `False`)
 - **`stitching.max_gap_frames`** _(tuning)_ — The longest break between two track fragments that is worth trying to bridge. Longer gaps are left as separate tracks.
   (type: `int`; default: `60`; range: (1, None))

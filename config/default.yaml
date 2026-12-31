@@ -366,18 +366,17 @@ flower_tracking:
     # class_id_offset: 1                                 # RF-DETR only - see the same field under
                                                           # insect_tracking.detector_properties.dl_detection above.
 
-# Tracklet stitching (offline post-process - see tools/stitch_tracks.py).
+# Tracklet stitching (a separate step on finished tracks).
 #
 # Polytrack's online tracker fragments a single insect's trajectory into
 # several short tracklets whenever an occlusion or a run of missed
 # detections outlasts max_occlusions above - a saved track's id never gets
 # reused once that budget is exceeded, so the same insect reappearing later
 # graduates as a brand-new id (see src/polytrack/track_stitching.py's module
-# docstring). This block is NOT read by main.py / the online tracker; run
-# `python tools/stitch_tracks.py OUTPUT_DIR --config path/to/this-file.yaml`
-# after a Polytrack run to reconnect those tracklets into full tracks,
-# written to OUTPUT_DIR/stitched (raw output is left untouched). Every
-# value below is also overridable by an equivalent --flag on that CLI.
+# docstring). When enabled, a run reconnects those tracklets into full tracks
+# once tracking has finished, written to <video folder>/stitched (raw output is
+# left untouched). `polytrack stitch path/to/this-file.yaml` does the same on
+# finished results.
 #
 # The defaults were tuned on long, labelled insect tracks cut into pieces
 # with known gaps. Two choices differ from the insect_tracking gates above:
@@ -386,10 +385,7 @@ flower_tracking:
 # cutoff is a generous 150 degrees, because insects turn and hover near a
 # gap; w_heading (a soft cost, not a gate) ranks plausibility instead.
 stitching:
-  enabled: False                     # When True, the desktop UI (Processing screen) automatically runs
-                                      # tools/stitch_tracks.py after a successful tracking run. Has no
-                                      # effect on the CLI/headless path - main.py never reads this block;
-                                      # run tools/stitch_tracks.py yourself there.
+  enabled: False                     # When True, reconnect split tracks after each run.
   max_gap_frames: 60                 # Longest tracklet-to-tracklet gap (frames) worth even considering.
   jump_distance: 35                  # Base association distance (px, gap of 0 frames). See tuning note above.
   gate_speed_multiplier: 2.0         # Gate growth per px/frame of a tracklet's own exit speed.

@@ -6,7 +6,7 @@
 
 Writes into ``--out``:
   visits.csv       one row per stay on a flower (track, flower, start, end,
-                   frames, duration_s [, start_time, site_flower])
+                   frames, duration_s, confirmed [, start_time, site_flower])
   behaviour.csv    stationary / slow / fast segments per track
                    (needs --body-length-px)
   tracks_units.csv every detected point with mm and speed columns
@@ -25,7 +25,8 @@ from pathlib import Path
 import pandas as pd
 
 from polytrack import outputs
-from polytrack.videos import find_result_files
+from polytrack.track_stitching import discover_track_csvs, video_folders
+from polytrack.validation.discovery import discover_verification_rows, norm_path
 
 
 def main() -> None:
@@ -44,8 +45,11 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     start = outputs.parse_start_time(Path(args.tracks).name, args.start)
 
-    files = [p for p in find_result_files(args.tracks, "*.csv")
-             if "verification_Info" not in p.name and "post_processed" not in p.name]
+    files = discover_track_csvs(Path(args.tracks))
+    if len(video_folders(Path(args.tracks))) > 1:
+        ap.error("--tracks holds several videos; give one video's output folder "
+                 "(polytrack export makes one table for all of them)")
+    confirmed = {r["file"]: "yes" if r["verified"] else "no" for r in discover_verification_rows(Path(args.tracks))}
     site_id = {}
     if args.flower_map:
         video = args.video or Path(args.tracks).name
@@ -58,6 +62,7 @@ def main() -> None:
             continue
         tid = path.stem
         for e in outputs.visit_events(df, args.fps, track_id=tid):
+            e["confirmed"] = confirmed.get(norm_path(str(path)), "")
             if site_id:
                 e["site_flower"] = site_id.get(str(e["flower"]), "")
             if start:

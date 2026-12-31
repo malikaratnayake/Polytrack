@@ -732,7 +732,8 @@ class Recorder(VideoWriter):
             return None
         try:
             from polytrack.trait_classifier import TraitClassifier
-            default_model_path = str(Path(__file__).resolve().parents[2] / "models" / "trait" / "xgboost_prauc.ubj")
+            from polytrack.resources import trait_model
+            default_model_path = str(trait_model())
             model_path = getattr(trait_config, "model_path", default_model_path)
             threshold = getattr(trait_config, "threshold", 0.53)
             return TraitClassifier(model_path, threshold=threshold)

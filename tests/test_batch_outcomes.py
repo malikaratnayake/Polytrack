@@ -19,7 +19,7 @@ def test_one_bad_video_is_reported_and_the_others_are_done(tmp_path):
     assert "3 done, 1 failed" in r.stdout and "FAILED: b.mp4" in r.stdout
     assert (old / "precious.csv").exists()                       # checked before anything is replaced
     root = out / "Polytrack"
-    assert {p.name for p in root.iterdir()} == {"a", "b", "c_avi", "c_mp4"}
+    assert {p.name for p in root.iterdir() if p.is_dir()} == {"a", "b", "c_avi", "c_mp4"}
     assert all((root / n / "run_summary.json").exists() for n in ("a", "c_avi", "c_mp4"))
 
     # Resuming skips what is finished, says so, and notices changed settings.

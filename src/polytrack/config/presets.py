@@ -13,7 +13,9 @@ from pathlib import Path
 
 import yaml
 
-PRESET_DIR = Path(__file__).resolve().parents[3] / "config" / "presets"
+from polytrack.resources import config_dir
+
+PRESET_DIR = config_dir() / "presets"
 
 
 def deep_merge(base: dict, overlay: dict) -> dict:

@@ -103,3 +103,20 @@ def test_lines_split_across_chunks_are_joined():
     data = 'x\r@polytrack {"event": "é"}\nlast'.encode()
     lines = [line for i in range(len(data)) for line in reader.feed(data[i:i + 1])]
     assert lines == ["x", '@polytrack {"event": "é"}'] and reader.feed(b"", final=True) == ["last"]
+
+
+def test_a_project_file_opened_and_saved_in_the_app_stays_small(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from polytrack import polytrack_ui
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: None))
+    path = tmp_path / "p.yaml"
+    text = {"polytrack_project": 1, "directories": {"source": "in", "output": "out"},
+            "insect_tracking": {"max_occlusions": 7}}
+    path.write_text(yaml.safe_dump(text))
+    screen = polytrack_ui.SetupScreen(lambda *a: None)
+    screen._load_config(str(path))
+    assert screen._config["directories"]["source"] == str(tmp_path.resolve() / "in")
+    assert screen._save_config() == str(path)
+    assert yaml.safe_load(path.read_text()) == text
+    app.processEvents()

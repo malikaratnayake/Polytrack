@@ -16,31 +16,23 @@ Usage
     python tools/stitch_tracks.py TRACKS_DIR --config path/to/your_config.yaml
 
 ``--config`` takes defaults from the config's ``stitching:`` block; flags
-given on the command line override them. The desktop app runs this script
-after tracking when ``stitching.enabled`` is set.
+given on the command line override them. A folder with several videos is
+stitched one video at a time, each into its own sub-folder.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-from dataclasses import fields
+from dataclasses import asdict
 from pathlib import Path
-
-import yaml
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from polytrack.appearance import load_appearance_fn
-from polytrack.track_stitching import (  # noqa: E402
-    StitchConfig,
-    load_tracklets_from_dir,
-    resolve_chains,
-    generate_candidate_links,
-    write_stitched_run,
-)
+from polytrack.config.project import load_config  # noqa: E402
+from polytrack.track_stitching import StitchConfig, stitch_results, stitch_settings  # noqa: E402
 
 # CLI flag name -> StitchConfig field name, for everything sourceable from
 # either config.yaml's `stitching:` block or an explicit --flag override.
@@ -74,12 +66,8 @@ def main():
     if not args.tracks_dir.exists():
         parser.error(f"{args.tracks_dir} does not exist")
 
-    cfg_kwargs = {}
-    if args.config is not None:
-        with open(args.config) as f:
-            yaml_config = yaml.safe_load(f) or {}
-        stitching_block = yaml_config.get("stitching") or {}
-        cfg_kwargs.update({k: v for k, v in stitching_block.items() if k in _CONFIG_FIELDS})
+    base, rules = stitch_settings(load_config(args.config) if args.config else {})
+    cfg_kwargs = asdict(base)
 
     if args.no_species_strict:
         cfg_kwargs["species_strict"] = False
@@ -90,44 +78,30 @@ def main():
         if cli_value is not None:
             cfg_kwargs[name] = cli_value
 
-    valid_fields = {f.name for f in fields(StitchConfig)}
-    cfg = StitchConfig(**{k: v for k, v in cfg_kwargs.items() if k in valid_fields})
+    cfg = StitchConfig(**cfg_kwargs)
 
-    tracklets = load_tracklets_from_dir(args.tracks_dir)
-    print(f"Loaded {len(tracklets)} tracklets from {args.tracks_dir}")
-    if len(tracklets) < 2:
-        print("Nothing to stitch.")
-        return
-
-    appearance_fn = load_appearance_fn(args.tracks_dir) if cfg.w_appearance else None
-    if cfg.w_appearance and appearance_fn is None:
-        print(f"w_appearance is set but {args.tracks_dir}/appearance.npz does not exist; "
-              "run Polytrack with insect_tracking.track_appearance: true to create it.")
-    links = generate_candidate_links(tracklets, cfg, appearance_fn)
-    chains, accepted = resolve_chains(tracklets, links)
-    n_merged = sum(1 for c in chains if len(c) > 1)
-    print(f"{len(links)} candidate links -> {len(accepted)} accepted -> {n_merged} tracklets merged into "
-          f"{n_merged} stitched tracks (from {sum(len(c) for c in chains if len(c) > 1)} originals)")
-
+    results = stitch_results(args.tracks_dir, cfg, rules, out=args.out, dry_run=args.dry_run)
+    if not results:
+        print(f"No tracks found in {args.tracks_dir}")
+    for r in results:
+        merged = [c for c in r.chains if len(c) > 1]
+        print(f"{r.folder}: {r.tracklets} tracks, {r.candidates} candidate links, {len(r.accepted)} accepted: "
+              f"{sum(map(len, merged))} tracks joined into {len(merged)}")
+        if cfg.w_appearance and not (r.folder / "appearance.npz").exists():
+            print("  w_appearance is set but there is no appearance.npz; run Polytrack with "
+                  "insect_tracking.track_appearance: true to create it.")
+        if args.dry_run and merged:
+            print("  old_id -> new_id (next_old_id, gap, link_cost)")
+            for chain in merged:
+                for i, old_id in enumerate(chain):
+                    nxt = chain[i + 1] if i + 1 < len(chain) else None
+                    link = next((k for k in r.accepted if k.a_key == old_id and k.b_key == nxt), None)
+                    print(f"  {old_id} -> {chain[0]}  (next={nxt}, gap={link.gap if link else '-'}, "
+                          f"cost={f'{link.total_cost:.1f}' if link else '-'})")
+        if r.map_path:
+            print(f"  wrote {r.tracks} tracks to {r.map_path.parent}")
     if args.dry_run:
-        print("\nold_id -> new_id (next_old_id, gap, link_cost)")
-        for chain in chains:
-            if len(chain) == 1:
-                continue
-            new_id = chain[0]
-            for i, old_id in enumerate(chain):
-                nxt = chain[i + 1] if i + 1 < len(chain) else None
-                link = next((l for l in accepted if l.a_key == old_id and l.b_key == nxt), None)
-                gap = link.gap if link else "-"
-                cost = f"{link.total_cost:.1f}" if link else "-"
-                print(f"  {old_id} -> {new_id}  (next={nxt}, gap={gap}, cost={cost})")
-        print("\n--dry-run: no files written.")
-        return
-
-    out_dir = args.tracks_dir / args.out
-    map_path = write_stitched_run(tracklets, chains, accepted, out_dir)
-    print(f"\nWrote {len(chains)} tracks to {out_dir}")
-    print(f"Wrote stitch map to {map_path}")
+        print("--dry-run: no files written.")
 
 
 if __name__ == "__main__":

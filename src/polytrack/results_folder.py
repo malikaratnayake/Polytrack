@@ -91,8 +91,10 @@ def _worth(folder: Path) -> tuple:
 
 
 def _track_files(folder: Path) -> int:
-    return sum(1 for p in folder.rglob("*.csv")
-               if not p.name.endswith(("-annotations.csv", "_verification_Info.csv", "-post_processed.csv")))
+    """How many tracks `folder` holds. A CSV that Polytrack does not recognise
+    counts too: this decides which results are worth keeping."""
+    from polytrack.track_stitching import _NON_TRACK_SUFFIXES
+    return sum(1 for p in folder.rglob("*.csv") if p.name != "visits.csv" and not p.stem.endswith(_NON_TRACK_SUFFIXES))
 
 
 def _carry_labels(source: Path, target: Path) -> None:
@@ -147,7 +149,7 @@ class FolderLock:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                if self._in_use() or not self._remove_stale():
+                if self.in_use() or not self._remove_stale():
                     break
                 continue
             with os.fdopen(fd, "w") as f:
@@ -170,7 +172,7 @@ class FolderLock:
             return True                  # the other run removed it; try again
         except OSError:
             return False
-        if self._in_use(aside):
+        if self.in_use(aside):
             try:
                 os.rename(aside, self.path)
             except OSError:
@@ -179,7 +181,7 @@ class FolderLock:
         aside.unlink(missing_ok=True)
         return True
 
-    def _in_use(self, path: Path | None = None) -> bool:
+    def in_use(self, path: Path | None = None) -> bool:
         path = path or self.path
         try:
             age = time.time() - path.stat().st_mtime

@@ -1,4 +1,4 @@
-"""Command-line entry point for Polytrack (the ``polytrack`` command).
+"""The engine: runs a batch of videos from command-line options (see cli.py).
 
 Usage
 -----
@@ -75,7 +75,7 @@ from polytrack.results_folder import FolderLock, ResultsFolderError
 from polytrack.run_control import (
     DONE, FAILED, INCOMPLETE, NOT_STARTED, SKIPPED, STOPPED, RunControl, VideoOutcome, emit, notice,
 )
-from polytrack.videos import find_videos, output_names
+from polytrack.videos import find_videos, output_names, relative_output_dirs
 import argparse
 
 LOGGER = logging.getLogger()
@@ -492,28 +492,6 @@ def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict
         mapping[video] = sorted_annotations[idx]
 
     return mapping
-
-
-def relative_output_dirs(video_paths: list[str], input_root: str | Path | None) -> dict[str, str]:
-    """{video path: sub-folder it sits in below the input folder, as a POSIX path}.
-
-    A folder of videos in sub-folders is written to the same sub-folders of the
-    output (<output>/Polytrack/<sub-folders>/<video name>/), so videos with the
-    same name in different folders never share one output folder and the
-    input layout is kept. A video directly in the input folder maps to "", so
-    a flat input gives a flat output. No input folder (a single
-    video file) maps everything to ""."""
-    if input_root is None:
-        return {v: "" for v in video_paths}
-    root = Path(input_root).resolve()
-    out: dict[str, str] = {}
-    for v in video_paths:
-        try:
-            rel = Path(v).resolve().parent.relative_to(root)
-        except ValueError:      # not under the input folder: keep it flat
-            rel = Path(".")
-        out[v] = "" if rel == Path(".") else rel.as_posix()
-    return out
 
 
 def _should_process(output_directory: Path, output_filename: str,
@@ -999,10 +977,11 @@ def process_video(work_item: dict, live_progress: bool = False) -> VideoOutcome:
         return VideoOutcome(FAILED, detail=f"{type(exc).__name__}: {exc}")
 
 
-def cli_main() -> None:
-    """Entry point for the ``polytrack`` console script (see pyproject.toml)."""
+def cli_main(argv: list[str] | None = None) -> None:
+    """Run a batch from command-line arguments. ``polytrack run`` and the older
+    ``polytrack --config`` both end up here (see cli.py)."""
     try:
-        code = _run_batch()
+        code = _run_batch(argv)
     except SystemExit as exc:
         if not isinstance(exc.code, str):
             raise
@@ -1017,40 +996,19 @@ def cli_main() -> None:
         sys.exit(code)
 
 
-def _load_run_config(config_path, presets: list[str]) -> dict:
-    """The YAML config with presets applied. Raises SystemExit with a plain
-    message for anything that makes it unusable."""
-    try:
-        with open(config_path, 'r', encoding="utf-8") as f:
-            yaml_config = yaml.safe_load(f)
-    except OSError as exc:
-        raise SystemExit(f"Cannot open the config file {config_path}: {exc.strerror}") from None
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
-        raise SystemExit(f"The config file {config_path} is not valid YAML:\n{exc}") from None
-    from polytrack.config.presets import apply_presets
-    if isinstance(yaml_config, dict):
-        yaml_config = apply_presets(yaml_config, presets)
-    sections = ("directories", "source", "output", "insect_tracking", "flower_tracking")
-    missing = [s for s in sections
-               if not isinstance(yaml_config, dict) or not isinstance(yaml_config.get(s), dict)]
-    if missing:
-        raise SystemExit(f"The config file {config_path} is not a complete Polytrack config. "
-                         f"Missing: {', '.join(missing)}. config/default.yaml has every section.")
-    return yaml_config
-
-
-def _run_batch() -> int:
+def _run_batch(argv: list[str] | None = None) -> int:
     """Parse the command line, process every video and return the exit code."""
     run_control.install_signal_handlers()
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 
-    default_config_directory = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
+    from polytrack.config.project import load_config
+    from polytrack.resources import default_config
 
     # Parse command line arguments
     ap = argparse.ArgumentParser(prog='Polytrack',
                                  description='Track unmarked, freely foraging insects in outdoor video and record their flower visits.')
-    ap.add_argument("--config", dest='custom_config', default=str(default_config_directory),
+    ap.add_argument("--config", dest='custom_config', default=str(default_config()),
                 help="Path to the YAML run config (default: config/default.yaml)", type=str)
     ap.add_argument(
         "--input-dir",
@@ -1150,7 +1108,7 @@ def _run_batch() -> int:
                     help="Watch this file while running: 'pause' in it pauses the run, 'stop' ends it after "
                          "saving the tracks found so far.")
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.events:
         os.environ[run_control.ENV_EVENTS] = "1"
     if args.control_file:
@@ -1203,7 +1161,7 @@ def _run_batch() -> int:
 
     EventLogger.temp_log('info',f"Using config file: {config_directory}")
 
-    yaml_config = _load_run_config(config_directory, args.presets)
+    yaml_config = load_config(config_directory, args.presets)
     from polytrack.config.lint import lint
     for level, path, message in lint(yaml_config):
         if level == "warn":
@@ -1240,7 +1198,7 @@ def _run_batch() -> int:
         notice(f"Only the {len(video_source)} video(s) directly in {source_path} are processed; "
                f"{search.ignored_in_subfolders} more in its sub-folders are not. "
                "Run those folders separately, or move the videos into sub-folders of their own.", "warning")
-    _check_output_folder(DIRECTORY_CONFIG.output)
+    check_output_folder(DIRECTORY_CONFIG.output)
 
     position_source = getattr(FLOWER_CONFIG, "position_source", "detection")
     video_to_annotation = {}
@@ -1319,6 +1277,9 @@ def _run_batch() -> int:
         )
         stopped = _run_in_parallel(work_items, num_workers, on_start, on_result)
 
+    if not run_control.terminated:           # a cluster gives only seconds before it kills the job
+        _finish_results(work_items, outcomes, yaml_config, DIRECTORY_CONFIG.output, stitch=not stopped)
+
     if stopped:
         code = run_control.EXIT_TERMINATED if run_control.terminated else run_control.EXIT_INTERRUPTED
     elif any(o.status == FAILED for o in outcomes.values()):
@@ -1330,6 +1291,39 @@ def _run_batch() -> int:
     if not run_control.events_enabled():
         _print_batch_summary(work_items, outcomes, counts)
     return code
+
+
+def _finish_results(work_items: list[dict], outcomes: dict[int, VideoOutcome], config: dict, output, stitch: bool) -> None:
+    """Rejoin split tracks if asked to, then write visits.csv and summary.csv.
+    The tracks are already saved, so a problem here is a warning."""
+    from polytrack.tables import write_tables
+    from polytrack.track_stitching import is_stitched, stitch_settings, stitch_video
+    from polytrack.videos import output_root
+    if stitch and (config.get("stitching") or {}).get("enabled"):
+        settings = stitch_settings(config)
+        for item in work_items:
+            outcome = outcomes[item["video_index"]]
+            if outcome.status not in (DONE, INCOMPLETE, SKIPPED) or is_stitched(Path(outcome.output), *settings):
+                continue
+            try:
+                stitch_video(Path(outcome.output), *settings)
+            except Exception as exc:
+                LOGGER.warning(f"Stitching failed for {outcome.output}", exc_info=True)
+                notice(f"The tracks of {Path(outcome.output).name} could not be stitched ({exc}). "
+                       "The original tracks are not affected", "warning")
+    for root in sorted({output_root(i["directory_config"]["source"], output) for i in work_items}):
+        if not root.is_dir():
+            continue
+        try:
+            done = write_tables(root)
+            notice(f"{done['visits']} flower visits in {done['videos']} video(s): see visits.csv and summary.csv "
+                   f"in {done['folder']}")
+        except PermissionError as exc:
+            notice(f"{exc.filename or root} could not be written. If it is open in Excel, close it, then run: "
+                   f'polytrack export "{root}"', "warning")
+        except Exception as exc:
+            LOGGER.warning("Writing the tables failed", exc_info=True)
+            notice(f"visits.csv and summary.csv could not be written ({exc}). The tracks are not affected", "warning")
 
 
 def _run_in_turn(work_items: list[dict], on_start, on_result) -> bool:
@@ -1362,13 +1356,15 @@ def _run_in_parallel(work_items: list[dict], num_workers: int, on_start, on_resu
         return run_videos(process_video, work_items, num_workers, control_file, orders, on_start, on_result)
 
 
-def _check_output_folder(output) -> None:
+def check_output_folder(output, create: bool = True) -> None:
     """Fail before the first video, not at every one, if nothing can be written."""
     output = str(output).strip() if output is not None else ""
     if not output:
         return
     if output.startswith("REPLACE_WITH_"):
         raise SystemExit("Choose where to save the results: set directories.output in the config, or use --output-dir.")
+    if not create and not Path(output).exists():
+        return
     try:
         Path(output).mkdir(parents=True, exist_ok=True)
     except OSError as exc:

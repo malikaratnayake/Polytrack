@@ -162,7 +162,7 @@ def test_two_runs_cannot_both_take_over_a_dead_lock(tmp_path):
     out = tmp_path / "clip"
     slow, quick = FolderLock(out), FolderLock(out)
     slow.path.write_text(json.dumps({"host": socket.gethostname(), "pid": 2 ** 22 + 12345}))
-    look = slow._in_use
+    look = slow.in_use
 
     def look_then_be_overtaken(path=None):
         used = look(path)
@@ -171,7 +171,7 @@ def test_two_runs_cannot_both_take_over_a_dead_lock(tmp_path):
             quick.path.write_text(json.dumps({"host": socket.gethostname(), "pid": os.getppid()}))
         return used
 
-    slow._in_use = look_then_be_overtaken
+    slow.in_use = look_then_be_overtaken
     with pytest.raises(ResultsFolderError):
         slow.acquire()
     assert quick.path.exists() and [p.name for p in tmp_path.iterdir()] == [quick.path.name]

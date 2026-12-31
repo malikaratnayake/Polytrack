@@ -1292,13 +1292,11 @@ SCHEMA: tuple[Field, ...] = (
     # preceding timestamp). It has no schema entry deliberately.
 
     # ================================================================= Stitching
-    # main.py / the online tracker never reads this block - it's read only by
-    # tools/stitch_tracks.py, run as a separate offline post-process. Every
-    # value is also overridable by an equivalent --flag on that CLI.
+    # The online tracker never reads this block: stitching is a separate step
+    # on finished tracks (track_stitching.py), after a run or on its own.
     Field(("stitching", "enabled"), bool, False, "Stitching enabled",
           "After tracking finishes, automatically run the track-joining step that "
-          "reconnects fragments of the same insect's path. Desktop app only - when running "
-          "from the command line, run tools/stitch_tracks.py yourself.",
+          "reconnects fragments of the same insect's path. The original tracks are kept.",
           SEC_STITCH, "General", widget="bool"),
     Field(("stitching", "max_gap_frames"), int, 60, "Max gap frames",
           "The longest break between two track fragments that is worth trying to bridge. "
