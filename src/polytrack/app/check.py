@@ -165,13 +165,13 @@ class CheckPage(Page):
         return project_file.adjusted(self.base, self.sensitivity, self.windy, self.zone)
 
     def _start(self):
-        if self.window_.busy:
-            self.player.show_words("Your videos are being tracked. The check is available when that is finished.")
-            self._refresh()
-            return
         if self.run.running:                        # begin anew as soon as this one has ended
             self._again = True
             self.run.end_now()
+            return
+        if self.window_.busy:
+            self.player.show_words("Your videos are being tracked. The check is available when that is finished.")
+            self._refresh()
             return
         from polytrack.video_check import check_video
         videos = self.project.videos
@@ -246,7 +246,7 @@ class CheckPage(Page):
                 shutil.rmtree(folder, ignore_errors=True)
 
         def show(tracks, error, video=self.video, asked=self._shown_for):
-            if self.run.running or video != self.video or asked is not self._shown_for:
+            if self.run.running or self.seen is None or video != self.video or asked is not self._shown_for:
                 return
             if error is not None:
                 self._failed(f"The result could not be read: {error}")

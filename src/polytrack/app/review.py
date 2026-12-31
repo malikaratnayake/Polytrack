@@ -42,6 +42,7 @@ class ReviewPage(Page):
         for key, words, letter in ANSWERS:
             b = button(f"{words}  ({letter})", lambda k=key: self.answer(k), "answer")
             b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)    # after a click, Space still plays and pauses
             b.setAccessibleName(words)
             self.buttons[key] = b
             answer_row.addWidget(b, 1)
@@ -223,6 +224,8 @@ class ReviewPage(Page):
             self.buttons[key].setChecked(insect.answer == key)
             return
         self._given += 1
+        if self.window_.focusWidget() not in self.buttons.values():      # it was clicked, not pressed with a key
+            self.list.setFocus()
         self._last = insect
         self.back_button.setEnabled(True)
         at = self.list.currentRow()

@@ -1362,6 +1362,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         for b in self._bindings:
             ctrl, path, kind, opts = b["control"], b["path"], b["kind"], b["opts"]
             val = get_path(cfg, path)
+            if kind == "num_index" and isinstance(get_path(cfg, path[:-1]), (int, float)):
+                val = get_path(cfg, path[:-1])           # one number stands for the whole pair
             b["written"] = False
             try:
                 if val is None and b["initial"] is not None:
@@ -1417,6 +1419,22 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._refresh_zone()
         self._on_source_changed(get_path(cfg, ["directories", "source"]) or "")
 
+    def _collect_list(self, path) -> None:
+        """A list with one field for each number is written whole or not at all."""
+        parts = sorted((b for b in self._bindings if b["kind"] == "num_index" and list(b["path"][:-1]) == list(path)),
+                       key=lambda b: b["path"][-1])
+        for b in parts:
+            b["control"]._on_edit()
+        if all(b["control"].value() == b["populated_value"] for b in parts):
+            if parts[0]["written"]:
+                self._restore(path)
+                parts[0]["written"] = False
+            return
+        loaded = get_path(self._config_as_loaded, path)
+        rest = loaded[len(parts):] if isinstance(loaded, list) else []
+        set_path(self._config, path, [b["control"].value() for b in parts] + rest)
+        parts[0]["written"] = True
+
     def _restore(self, path) -> None:
         """Put one key back to how it was loaded, which can be absent."""
         loaded = get_path(self._config_as_loaded, path)
@@ -1439,6 +1457,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                 # the file holds (one number for several kinds of insect, fewer
                 # decimals), and a key that is missing means "use the code's own
                 # fallback", which is not always what the field displays.
+                if kind == "num_index":
+                    if path[-1] == 0:
+                        self._collect_list(path[:-1])
+                    continue
                 if self._read_widget_value(ctrl, kind, opts) == b["populated_value"]:
                     if b["written"] and kind != "detector_toggle":     # changed, then changed back
                         self._restore(path)
@@ -1459,8 +1481,6 @@ class SetupScreen(BackgroundMixin, QWidget):
                     set_path(cfg, path, ctrl.value())
                 elif kind == "num_list":
                     set_path(cfg, path, [ctrl.value()])
-                elif kind == "num_index":
-                    set_path(cfg, path, ctrl.value())
                 elif kind == "path":
                     set_path(cfg, path, ctrl.text().strip())
                 elif kind == "num_csv_list":
@@ -1477,6 +1497,9 @@ class SetupScreen(BackgroundMixin, QWidget):
                         dets.append(member)
                     elif not ctrl.isChecked() and has:
                         dets = [d for d in dets if d != member]
+                    loaded = get_path(self._config_as_loaded, ["insect_tracking", "detectors"])
+                    if isinstance(loaded, list) and sorted(loaded) == sorted(dets):
+                        dets = list(loaded)              # their order is no change
                     set_path(cfg, ["insect_tracking", "detectors"], dets)
             except Exception as exc:
                 errors.append(f"{'.'.join(map(str, path))}: {exc}")

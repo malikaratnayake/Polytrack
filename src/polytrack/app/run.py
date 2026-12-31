@@ -203,7 +203,7 @@ class RunPage(Page):
             else:
                 found, others = result
                 known = {v.path: v for v in self.videos if v.detail and v.state in
-                         (run_control.FAILED, run_control.INCOMPLETE, run_control.STOPPED)}
+                         (run_control.DONE, run_control.FAILED, run_control.INCOMPLETE, run_control.STOPPED)}
                 self.videos = []
                 for v, other in zip(found, others):
                     video = Video(Path(v.video).name, v.video)

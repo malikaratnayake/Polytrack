@@ -110,7 +110,7 @@ def _answers_for_joined_tracks(folder: Path, stitched: Path) -> dict[str, str]:
     """{stitched track: answer} from answers given to the original tracks before
     they were joined, where those agree."""
     given = {Path(r["file"]).stem: r["human_label"] for r in discover_verification_rows(folder)
-             if r["human_label"] in ("insect", "not_insect")}
+             if r["human_label"] in ("insect", "not_insect", "unsure")}
     if not given:
         return {}
     parts = defaultdict(set)
@@ -118,7 +118,9 @@ def _answers_for_joined_tracks(folder: Path, stitched: Path) -> dict[str, str]:
         for row in csv.DictReader(f):
             if row["old_id"] in given:
                 parts[row["new_id"]].add(given[row["old_id"]])
-    return {track: answers.pop() for track, answers in parts.items() if len(answers) == 1}
+    # "Unsure" about one part says nothing against a clear answer about another.
+    clear = {track: answers - {"unsure"} or answers for track, answers in parts.items()}
+    return {track: next(iter(answers)) for track, answers in clear.items() if len(answers) == 1}
 
 
 def _settings(folder: Path) -> dict:
@@ -237,7 +239,7 @@ def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]
 # video to a large results folder stays quick. They are used only while every
 # file they were made from is unchanged.
 _CACHE = ".tables.json"
-_CACHE_VERSION = 4                       # raise it whenever the counting changes
+_CACHE_VERSION = 5                       # raise it whenever the counting changes
 
 
 def _fingerprint(folder: Path) -> list:

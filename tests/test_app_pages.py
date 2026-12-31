@@ -370,3 +370,53 @@ def test_results_in_every_sub_folder_need_an_output_folder(window, tmp_path):  #
     window.go("run")
     window.run_page.start()
     assert not window.busy and "Setup" in window.run_page.lead.text()
+
+
+def test_a_click_on_an_answer_leaves_space_for_the_clip(window, project):  # noqa: F811
+    window.open_project(project)
+    window.go("review")
+    review = window.review_page
+    until(lambda: not review._loading and review.shown)
+    QTest.mouseClick(review.buttons["insect"], Qt.MouseButton.LeftButton)
+    assert window.focusWidget() is review.list
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Space)
+    assert sum(bool(i.answer) for i in review.insects) == 1
+
+
+def test_lists_of_numbers_are_saved_whole(window, project):  # noqa: F811
+    window.open_project(project)
+    window.go("settings")
+    editor = window.settings_page.editor
+    config = load_config(project)
+    config["insect_tracking"].setdefault("spatial_filtering", {}).pop("include_zone_coord", None)
+    config["output"].pop("resolution", None)
+    dl = config["insect_tracking"].setdefault("detector_properties", {}).setdefault("dl_detection", {})
+    dl["image_size"] = 640
+    editor.set_config(config)
+    assert editor.current_config() == config
+    lists = {tuple(b["path"][:-1]) for b in editor._bindings if b["kind"] == "num_index"}
+    assert len(lists) >= 3
+    for path in lists:
+        parts = [b for b in editor._bindings if b["kind"] == "num_index" and tuple(b["path"][:-1]) == path]
+        last, was = parts[-1]["control"], parts[-1]["control"].value()
+        last.set_value(was + 64)
+        value = editor.current_config()
+        for key in path:
+            value = value[key]
+        assert value == [b["control"].value() for b in parts] and None not in value
+        last.set_value(was)
+        assert editor.current_config() == config
+    size = [b["control"].value() for b in editor._bindings if tuple(b["path"][:-1])[-2:] == ("dl_detection", "image_size")]
+    assert size == [640, 640]
+
+
+def test_other_videos_take_the_ticks_away(window, project, tmp_path):  # noqa: F811
+    window.open_project(project)
+    until(lambda: window.steps["run"].done and window.results_page.found)
+    make_clip(tmp_path / "new" / "a.mp4")
+    window.go("setup")
+    window.setup_page.set_videos(str(tmp_path / "new"))
+    window.go("check")
+    until(lambda: not window.run_page._looking)
+    assert window.run_page.note() == (False, "0 of 1 done")
+    assert not any(window.steps[k].done for k in ("check", "run", "review", "results"))

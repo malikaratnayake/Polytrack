@@ -93,8 +93,8 @@ def test_videos_tracked_with_other_settings_are_pointed_out(tmp_path, window):  
     page = _open(window, cfg)
     page.start()
     until(lambda: not page.busy)
-    page.look()
     until(lambda: not page._looking)
+    assert "found" in page.table.item(0, 2).text()           # still there once the folder was read again
     assert page._other_settings == 0                         # the app and the engine agree on what "same" means
     config = yaml.safe_load(cfg.read_text())
     config["insect_tracking"]["max_occlusions"] = 7

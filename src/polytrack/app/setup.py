@@ -317,8 +317,7 @@ class SetupPage(Page):
         if not self._output_chosen and path:
             self.output = str(new_project.default_output(path))
             if not _can_write(self.output):          # the top folder of a camera card, for example
-                from polytrack.resources import user_config_dir
-                self.output = str(user_config_dir() / Path(self.output).name)
+                self.output = str(Path.home() / "Polytrack" / Path(self.output).name)
         if self.project is None and not self._name_chosen and path:
             self.name.setText(Path(path).stem if Path(path).is_file() else Path(path).name)
         self._describe_videos()

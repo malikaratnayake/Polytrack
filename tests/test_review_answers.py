@@ -45,6 +45,12 @@ def test_answers_change_the_tables_and_survive_tracking_again(tmp_path):
 
     # An answer given before stitching counts for the stitched track too.
     stitch_video(root / "a", StitchConfig())
+    from polytrack.tables import _answers_for_joined_tracks
+    [part] = discover_verification_rows(root / "a")
+    _answer(root.parent, part, "unsure")
+    assert _summary(root)[0]["insects_unconfirmed"] == "1"       # reads the saved answers first
+    assert set(_answers_for_joined_tracks(root / "a", root / "a" / "stitched").values()) == {"unsure"}
+    _answer(root.parent, part, "not_insect")
     [s] = _summary(root)
     assert (s["insects_unconfirmed"], s["removed_in_review"]) == ("0", "1")
     # ... unless the stitched track has an answer of its own.

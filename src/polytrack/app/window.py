@@ -317,6 +317,7 @@ class Window(QMainWindow):
     def save_project(self, config: dict, leaving: bool = False) -> bool:
         """Save the open project's settings. If that fails: False, with a message;
         or with `leaving`, True if the user gives the change up."""
+        moved = config.get("directories") != self.project.config.get("directories")
         try:
             self.project.save(config)
         except (OSError, SystemExit) as exc:
@@ -324,6 +325,11 @@ class Window(QMainWindow):
                 return self.may_discard(f"Your changes cannot be saved: {self.project.path} cannot be written ({exc}).")
             QMessageBox.warning(self, "The project was not saved", f"{self.project.path} cannot be written: {exc}")
             return False
+        if moved and not self.busy:                  # other videos or results: nothing known holds any more
+            for page in (self.run_page, self.review_page, self.results_page):
+                page.load(self.project)
+            self.run_page.look()
+            self.review_page.refresh()
         self.update_steps()
         return True
 
