@@ -590,8 +590,6 @@ def main(
 
 
     output_directory = output_parent_directory / output_filename
-    lock = FolderLock(output_directory)
-    lock.check_free()
 
     # The config this video runs with is kept in its own output folder, so its
     # hash in run_summary.json describes exactly this video's run.
@@ -602,22 +600,34 @@ def main(
         'insect_tracking': insect_config.to_dict(),
         'flower_tracking': flower_config.to_dict()
     }
-    from polytrack.run_summary import config_settings_sha256, read_summary, stopped_early
+    from polytrack.run_summary import config_settings_sha256, output_is_finished, read_summary, stopped_early
     settings_hash = config_settings_sha256(config_copy_yaml)
 
     # Not even --override-output replaces the results of another recording.
-    other = results_folder.holds_another_video(output_directory, directory_config.source)
+    other = results_folder.results_of_another_video(output_directory, directory_config.source)
     if other:
         raise ResultsFolderError(
-            f"{output_directory} holds the results of a different video (or an earlier version of this one) "
-            f"named {other}. Choose another output folder, or delete that folder if you no longer need it")
-    if not _should_process(output_directory, output_filename, override_output, skip_existing):
+            f"{other} holds the results of a different video (or an earlier version of this one) "
+            "with the same name. Choose another output folder, or delete that folder if you no longer need it")
+    earlier = results_folder.previous_results_dir(output_directory)
+
+    def skipped() -> VideoOutcome:
+        summary = read_summary(output_directory)
         outcome = VideoOutcome(SKIPPED, detail="already finished", output=str(output_directory))
-        recorded = read_summary(output_directory).get("config_settings_sha256")
+        early = stopped_early(summary.get("stats") or {})
+        if early:
+            outcome.warnings.append(f"these results cover only the first {early[0]} of {early[1]} frames. "
+                                    "Use --override-output to try the video again")
+        if earlier.exists():
+            outcome.warnings.append(f"earlier results are kept in {earlier}")
+        recorded = summary.get("config_settings_sha256")
         if recorded and recorded != settings_hash:
             outcome.warnings.append("these results were made with different settings. "
                                     "Use --override-output to track the video again")
         return outcome
+
+    if not _should_process(output_directory, output_filename, override_output, skip_existing):
+        return skipped()
 
     # Look at the video before touching any earlier results.
     video_resolution, framerate = get_video_properties(directory_config.source)
@@ -630,18 +640,29 @@ def main(
         return VideoOutcome(FAILED, detail=f"start frame {start_frame} is past the end of the video "
                                            f"({frame_count} frames)")
 
-    results_folder.start_afresh(output_directory)
+    lock = FolderLock(output_directory)
     lock.acquire()
     try:
-        return _track_video(
+        if skip_existing and not override_output and output_is_finished(output_directory):
+            return skipped()             # another run finished it since we looked
+        results_folder.start_afresh(output_directory, directory_config.source)
+        outcome = _track_video(
             directory_config, insect_config, flower_config, output_config, source_config,
             output_directory=output_directory, config_copy_yaml=config_copy_yaml,
             settings_hash=settings_hash, video_resolution=video_resolution, framerate=framerate,
             start_frame=start_frame, start=start, lock=lock, video_index=video_index,
             total_videos=total_videos, frame_pipe=frame_pipe, device_override=device_override,
             live_progress=live_progress, stopped_early=stopped_early)
+    except ResultsFolderError:
+        raise
+    except Exception as exc:
+        LOGGER.error(f"Video failed: {output_filename}: {exc}", exc_info=True)
+        outcome = VideoOutcome(FAILED, detail=f"{type(exc).__name__}: {exc}", output=str(output_directory))
     finally:
         lock.release()
+    if outcome.status != DONE and earlier.exists():
+        outcome.warnings.append(f"earlier results are kept in {earlier}")
+    return outcome
 
 
 def _frame_count(video_source: str) -> int:
@@ -786,8 +807,9 @@ def _track_video(directory_config, insect_config, flower_config, output_config, 
         outcome.ends_batch = track_and_record.interrupted
         return outcome
 
-    from polytrack.run_summary import output_is_finished
+    from polytrack.run_summary import mark_interrupted, output_is_finished
     if frames_processed < max(1, start_frame):
+        mark_interrupted(output_directory, "no frames could be read")
         outcome.status, outcome.detail = FAILED, "no frames could be read from the video"
     elif not output_is_finished(output_directory):
         outcome.status, outcome.detail = FAILED, "the results could not be saved completely (is the disk full?)"
@@ -990,7 +1012,7 @@ def cli_main() -> None:
         print(exc.code, file=sys.stderr)
         code = run_control.EXIT_SETUP
     except KeyboardInterrupt:
-        code = run_control.EXIT_INTERRUPTED
+        code = run_control.EXIT_TERMINATED if run_control.terminated else run_control.EXIT_INTERRUPTED
     if code:
         sys.exit(code)
 
@@ -1333,10 +1355,11 @@ def _run_in_parallel(work_items: list[dict], num_workers: int, on_start, on_resu
     """Several videos at once. True if the batch was stopped."""
     from polytrack.worker_pool import run_videos
     with tempfile.TemporaryDirectory(prefix="polytrack-") as folder:
-        # The workers are stopped through a control file even when nobody gave one.
-        control_file = os.environ.get(run_control.ENV_CONTROL) or os.path.join(folder, "control")
+        # The workers watch a private file; orders in the user's are passed on.
+        orders = RunControl()
+        control_file = os.path.join(folder, "control")
         os.environ[run_control.ENV_CONTROL] = control_file
-        return run_videos(process_video, work_items, num_workers, control_file, on_start, on_result)
+        return run_videos(process_video, work_items, num_workers, control_file, orders, on_start, on_result)
 
 
 def _check_output_folder(output) -> None:

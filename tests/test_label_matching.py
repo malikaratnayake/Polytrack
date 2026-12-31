@@ -52,3 +52,25 @@ def test_relabelling_a_keyless_label_replaces_it(tmp_path):
     append_label(labels, row["file"], "insect")
     append_label(labels, row["file"], "not_insect", compute_track_key(out / "clip_bee_1.csv", "clip"))
     assert labels_for_rows([row], labels) == {row["file"]: "not_insect"}
+
+
+def test_tracks_that_start_alike_keep_their_own_labels(tmp_path):
+    labels = tmp_path / "labels.csv"
+    rows = [_track(tmp_path / "A" / "GX1", "GX1_bee_1.csv", 100, 200, 200),
+            _track(tmp_path / "A" / "GX1", "GX1_bee_2.csv", 101, 201, 201),
+            _track(tmp_path / "B" / "GX1", "GX1_bee_1.csv", 100, 200, 200)]
+    given = dict(zip([r["file"] for r in rows], ["insect", "not_insect", "not_insect"]))
+    for file, label in given.items():
+        append_label(labels, file, label, "GX1|100|200|200")
+    assert labels_for_rows(rows, labels) == given
+    matched, orphans = match_labels(rows[1:], labels)            # A's first track is gone
+    assert matched.keys() == {rows[1]["file"], rows[2]["file"]} and len(orphans) == 1
+    assert match_labels(rows[2:], labels)[0].keys() == {rows[2]["file"]}
+
+
+def test_a_label_never_moves_to_a_same_named_video_elsewhere(tmp_path):
+    labels = tmp_path / "labels.csv"
+    gone = _track(tmp_path / "A" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
+    here = _track(tmp_path / "B" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
+    append_label(labels, gone["file"], "insect", "GX1|100|200|200")
+    assert labels_for_rows([here], labels) == {}

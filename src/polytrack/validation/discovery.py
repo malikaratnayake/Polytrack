@@ -158,6 +158,16 @@ def load_labels(path: Path) -> dict[str, dict]:
     return labels
 
 
+def _video_folder(file: str) -> tuple[str, ...]:
+    """The last two folders of a track's video, e.g. ("siteA", "GX010001").
+    Enough to tell same-named videos apart, and unchanged when the whole output
+    is moved to another disk."""
+    folder = Path(file).parent
+    while folder.name in ("unverified", "stitched"):
+        folder = folder.parent
+    return folder.parts[-2:]
+
+
 def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[dict]]:
     """Attach the saved labels to the tracks that are there now.
 
@@ -165,13 +175,13 @@ def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[di
     again the same name can belong to a different insect. Each label therefore
     carries a track_key built from where and when its track started, and that
     decides which track it belongs to. Labels saved without a key are matched
-    by file name.
+    by file name. The last label given to a track wins.
 
     Returns ({track file: {"label", "track_key"}}, labels that fit no track).
     Nothing is written; the second list lets a caller that rewrites the file
     keep them.
     """
-    entries: dict = {}
+    entries: dict[tuple, dict] = {}
     if Path(path).exists():
         with open(path, "r", newline="") as f:
             for raw in csv.DictReader(f):
@@ -180,8 +190,8 @@ def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[di
                     continue
                 key = (raw.get("track_key") or "").strip() or None
                 entry = {"file": norm_path(file), "label": label.strip(), "track_key": key}
-                entries.pop(key or entry["file"], None)     # the last label given wins
-                entries[key or entry["file"]] = entry
+                entries.pop((key, entry["file"]), None)
+                entries[(key, entry["file"])] = entry
     if not entries:
         return {}, []
 
@@ -194,30 +204,32 @@ def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[di
             keys[row["file"]] = compute_track_key(Path(row["file"]), row.get("station", ""))
         return keys[row["file"]]
 
+    # Newest first, so that an older label for the same track finds it taken.
     matched: dict[str, dict] = {}
     unmatched = []
-    for entry in entries.values():
+    for entry in reversed(entries.values()):
         row = present.get(entry["file"])
         if row is not None and (entry["track_key"] is None or key_of(row) == entry["track_key"]):
-            matched[entry["file"]] = {"label": entry["label"], "track_key": entry["track_key"]}
+            matched.setdefault(entry["file"], {"label": entry["label"], "track_key": entry["track_key"]})
         else:
             unmatched.append(entry)
 
     # The rest may belong to tracks that now have another file name. Only the
     # videos concerned are read.
-    stations = {e["track_key"].rsplit("|", 3)[0] for e in unmatched if e["track_key"]}
-    by_key: dict[str, list[str]] = {}
+    folders = {_video_folder(e["file"]) for e in unmatched if e["track_key"]}
+    by_key: dict[tuple, list[str]] = {}
     for row in rows:
-        if row.get("station", "") in stations and row["file"] not in matched:
-            by_key.setdefault(key_of(row), []).append(row["file"])
+        folder = _video_folder(row["file"])
+        if folder in folders and row["file"] not in matched:
+            by_key.setdefault((folder, key_of(row)), []).append(row["file"])
     orphans = []
     for entry in unmatched:
-        files = by_key.get(entry["track_key"]) if entry["track_key"] else None
+        files = by_key.get((_video_folder(entry["file"]), entry["track_key"])) if entry["track_key"] else None
         if files and len(files) == 1 and files[0] not in matched:   # never guess between two tracks
             matched[files[0]] = {"label": entry["label"], "track_key": entry["track_key"]}
         else:
             orphans.append(entry)
-    return matched, orphans
+    return matched, orphans[::-1]
 
 
 def labels_for_rows(rows: list[dict], path: Path) -> dict[str, str]:

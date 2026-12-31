@@ -262,7 +262,15 @@ def write_run_summary(**kwargs) -> Path:
     for warning in code_flags(summary):
         LOGGER.warning(warning)
     path = Path(kwargs["output_directory"]) / SUMMARY_FILENAME
-    path.write_text(json.dumps(summary, indent=2, default=str))
+    # Written aside first: a full disk must not leave an empty file that looks
+    # like a finished run.
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(summary, indent=2, default=str))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    (path.parent / INTERRUPTED_FILENAME).unlink(missing_ok=True)      # set when the run began
     return path
 
 
@@ -294,7 +302,10 @@ def output_is_finished(output_directory) -> bool:
     if not out.is_dir() or (out / INTERRUPTED_FILENAME).exists():
         return False
     if (out / SUMMARY_FILENAME).exists():
-        return True
+        try:
+            return isinstance(json.loads((out / SUMMARY_FILENAME).read_text()), dict)
+        except (OSError, ValueError):
+            return False                 # cut off while being written
     return any(out.glob("*-track_plot.jpg"))
 
 

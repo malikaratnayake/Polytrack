@@ -45,6 +45,22 @@ def test_videos_that_differ_only_in_extension_get_separate_folders():
                      "/v/other.mp4": "other", "/w/clip.mp4": "clip"}
 
 
+def test_no_output_folder_is_shared_or_inside_another():
+    names = output_names(["/v/day1.mp4", "/v/day1/clip.mp4", "/v/x.avi", "/v/x.mp4", "/v/x_mp4.avi"])
+    assert names["/v/day1.mp4"] == "day1_mp4" and names["/v/day1/clip.mp4"] == "clip"
+    assert names["/v/x_mp4.avi"] == "x_mp4"
+    assert len({str(Path(v).parent / n) for v, n in names.items()}) == 5
+
+
+def test_a_clip_of_another_recording_is_not_shown(tmp_path):
+    video = _touch(tmp_path / "in" / "siteA" / "GX1.mp4", "other recording")
+    track = _touch(tmp_path / "out" / "siteB" / "GX1" / "GX1_bee_1.csv")
+    _touch(track.parent / "run_summary.json", '{"video": {"name": "GX1.mp4", "size_bytes": 3}}')
+    assert find_video_for_csv(str(track), tmp_path / "in") is None
+    video.write_text("abc")
+    assert find_video_for_csv(str(track), tmp_path / "in") == video
+
+
 def test_kept_earlier_results_are_left_out_of_scans(tmp_path):
     now = _touch(tmp_path / "clip" / "clip_bee_1.csv")
     _touch(tmp_path / "_previous" / "clip" / "clip_bee_1.csv")

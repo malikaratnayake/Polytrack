@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from polytrack.results_folder import recorded_video
 from polytrack.videos import in_previous_results, is_video
 
 
@@ -150,7 +151,8 @@ def find_video_for_csv(csv_file: str, videos_dir: Path) -> Path | None:
 
     An output folder is named after its video and sits in the same sub-folder of
     the output as the video does in the input, so with several videos of one
-    name the one whose sub-folders fit best is taken. If that is a tie, None:
+    name the one whose sub-folders fit best is taken, and a file of another size
+    than the one that was tracked is never used. If that is a tie, None:
     showing the wrong clip would lead to wrong labels. The annotated copy
     Polytrack writes (``..._out.mp4``) is used only when there is no original.
     """
@@ -173,10 +175,16 @@ def find_video_for_csv(csv_file: str, videos_dir: Path) -> Path | None:
     beside = matches(folder, recursive=False)
     if beside:
         return beside[0]
+    size = recorded_video(folder).get("size_bytes")
+
+    def same_recording(video: Path) -> bool:
+        return size is None or video.stat().st_size == size
+
     videos_dir = Path(videos_dir)
     if is_video(videos_dir) and videos_dir.is_file():
-        return videos_dir if videos_dir.stem == name else None
-    found = matches(videos_dir, recursive=False) or matches(videos_dir, recursive=True)
+        return videos_dir if videos_dir.stem == name and same_recording(videos_dir) else None
+    found = ([v for v in matches(videos_dir, recursive=False) if same_recording(v)]
+             or [v for v in matches(videos_dir, recursive=True) if same_recording(v)])
     if found:
         def shared_folders(video: Path) -> int:
             count = 0

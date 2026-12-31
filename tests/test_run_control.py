@@ -38,6 +38,8 @@ def test_pause_holds_the_run_until_resumed(tmp_path):
 def _target(item):
     if item == "crash":
         os._exit(9)
+    if item == "ends":
+        return VideoOutcome(STOPPED, ends_batch=True)
     if item == "slow":
         control = RunControl(interval=0.02)
         for _ in range(500):
@@ -51,7 +53,7 @@ def _pool(tmp_path, monkeypatch, items, workers, on_start=lambda i: None):
     f = str(tmp_path / "control")
     monkeypatch.setenv(run_control.ENV_CONTROL, f)
     results = []
-    stopped = worker_pool.run_videos(_target, items, workers, f, on_start,
+    stopped = worker_pool.run_videos(_target, items, workers, f, RunControl(tmp_path / "user", interval=0), on_start,
                                      lambda i, o: results.append((i, o.status)))
     return stopped, results
 
@@ -65,7 +67,12 @@ def test_a_crashed_worker_costs_only_its_own_video(tmp_path, monkeypatch):
 def test_stop_saves_running_videos_and_starts_no_more(tmp_path, monkeypatch):
     def on_start(item):
         if item == "slow":
-            send_order(tmp_path / "control", "stop")
+            send_order(tmp_path / "user", "stop")
     stopped, results = _pool(tmp_path, monkeypatch, ["slow", "x", "y"], 1, on_start)
     assert stopped
     assert sorted(results) == [("slow", STOPPED), ("x", NOT_STARTED), ("y", NOT_STARTED)]
+
+
+def test_a_worker_that_sees_the_stop_first_still_ends_the_batch(tmp_path, monkeypatch):
+    stopped, results = _pool(tmp_path, monkeypatch, ["ends"], 1)
+    assert stopped and results == [("ends", STOPPED)]

@@ -1,15 +1,16 @@
 """Earlier results survive until their replacement is complete."""
 import json
 import os
+import shutil
 import socket
 
 import pytest
 
 from polytrack.results_folder import (
-    RUNNING_FILENAME, FolderLock, ResultsFolderError, discard_previous, holds_another_video,
-    previous_results_dir, start_afresh,
+    FolderLock, ResultsFolderError, discard_previous, previous_results_dir, results_of_another_video,
+    start_afresh,
 )
-from polytrack.run_summary import INTERRUPTED_FILENAME, SUMMARY_FILENAME
+from polytrack.run_summary import INTERRUPTED_FILENAME, SUMMARY_FILENAME, output_is_finished
 
 
 def _results(folder, text, summary=None, interrupted=False):
@@ -24,7 +25,7 @@ def _results(folder, text, summary=None, interrupted=False):
 def test_finished_results_survive_failed_runs_and_go_when_replaced(tmp_path):
     out = tmp_path / "clip"
     _results(out, "good", summary={})
-    (out / "clip-annotations.csv").write_text("labels")
+    (out / "clip-annotations.csv").write_text("file,label\n")
     old = previous_results_dir(out)
 
     start_afresh(out)
@@ -52,24 +53,93 @@ def test_a_different_recording_with_the_same_name_is_noticed(tmp_path):
     video.write_bytes(b"12345")
     out = tmp_path / "GX01"
     _results(out, "x", summary={"video": {"name": "GX01.MP4", "size_bytes": 5}})
-    assert holds_another_video(out, video) is None
+    assert results_of_another_video(out, video) is None
     video.write_bytes(b"1234567")
-    assert holds_another_video(out, video) == "GX01.MP4"
+    assert results_of_another_video(out, video) == out
+    # Also when its finished results have been set aside by an interrupted rerun.
+    start_afresh(out)
+    assert results_of_another_video(out, video) == previous_results_dir(out)
 
 
-def test_a_folder_in_use_is_refused_and_a_dead_runs_folder_is_not(tmp_path):
-    lock = FolderLock(tmp_path)
-    running = tmp_path / RUNNING_FILENAME
-    running.write_text(json.dumps({"host": socket.gethostname(), "pid": os.getppid()}))
+def test_a_partial_run_is_recognised_by_the_video_it_began_with(tmp_path):
+    video, out = tmp_path / "GX01.MP4", tmp_path / "GX01"
+    video.write_bytes(b"12345")
+    start_afresh(out, video)
+    video.write_bytes(b"1234567")
+    assert results_of_another_video(out, video) is None         # nothing was tracked: nothing to protect
+    (out / "track.csv").write_text("x")
+    assert results_of_another_video(out, video) == out
+
+
+def test_a_folder_is_never_finished_until_the_run_says_so(tmp_path):
+    video, out = tmp_path / "a.mp4", tmp_path / "a"
+    video.write_bytes(b"1")
+    start_afresh(out, video)
+    (out / "a-track_plot.jpg").write_bytes(b"x")                 # killed after the plot was saved
+    assert not output_is_finished(out)
+    other = tmp_path / "b"
+    other.mkdir()
+    (other / SUMMARY_FILENAME).write_text("")                    # the disk filled up
+    assert not output_is_finished(other)
+
+
+def test_labels_survive_every_order_of_stops_and_reruns(tmp_path):
+    out = tmp_path / "clip"
+    labels = out / "clip-annotations.csv"
+    _results(out, "good", summary={})
+    labels.write_text("file,label\na,insect\nb,insect\n")
+    (out / "stitched").mkdir()
+    (out / "stitched" / "stitched-annotations.csv").write_text("file,label\ns,insect\n")
+
+    start_afresh(out)                                            # rerun, stopped
+    labels.write_text(labels.read_text() + "c,insect\nb,not_insect\n")
+    start_afresh(out)
+    rows = labels.read_text().split()
+    assert set(rows[1:]) == {"a,insect", "b,insect", "c,insect", "b,not_insect"} and rows[-1] == "b,not_insect"
+
+    shutil.rmtree(out)                                           # the user deletes the partial folder
+    start_afresh(out)
+    _results(out, "new", summary={})
+    discard_previous(out)
+    assert "c,insect" in labels.read_text()
+    assert "s,insect" in (out / "stitched" / "stitched-annotations.csv").read_text()
+
+
+def test_a_partial_result_with_tracks_outlives_reruns_that_get_nowhere(tmp_path):
+    out = tmp_path / "clip"
+    _results(out, "14 tracks", interrupted=True)
+    for _ in range(3):
+        start_afresh(out)
+        (out / INTERRUPTED_FILENAME).write_text("x")
+    assert (previous_results_dir(out) / "track.csv").read_text() == "14 tracks"
+
+
+def test_a_folder_holding_other_videos_is_never_replaced(tmp_path):
+    inner = tmp_path / "day1" / "clip"
+    _results(inner, "x", summary={})
+    (inner / "config_copy.yaml").write_text("")
+    with pytest.raises(ResultsFolderError, match="another video"):
+        start_afresh(tmp_path / "day1")
+    assert (inner / "track.csv").exists()
+
+
+def test_a_folder_in_use_is_refused_and_a_dead_runs_lock_is_not(tmp_path):
+    out = tmp_path / "clip"
+    lock = FolderLock(out)
+
+    def held_by(**owner):
+        lock.path.write_text(json.dumps(owner))
+
+    held_by(host=socket.gethostname(), pid=os.getppid())
     with pytest.raises(ResultsFolderError, match="another Polytrack run"):
-        lock.check_free()
-    running.write_text(json.dumps({"host": socket.gethostname(), "pid": 2 ** 22 + 12345}))
-    lock.check_free()
-    running.write_text(json.dumps({"host": "another-node", "pid": 1}))
+        lock.acquire()
+    held_by(host="another-node", pid=1)
     with pytest.raises(ResultsFolderError):
-        lock.check_free()
-    os.utime(running, (1, 1))
-    lock.check_free()
+        lock.acquire()
+    os.utime(lock.path, (1, 1))                                  # not refreshed for years
     lock.acquire()
     lock.release()
-    assert not running.exists()
+    held_by(host=socket.gethostname(), pid=2 ** 22 + 12345)      # no such process
+    lock.acquire()
+    lock.release()
+    assert not lock.path.exists()

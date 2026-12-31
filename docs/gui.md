@@ -243,6 +243,8 @@ background images from tracks labelled not an insect.
 - **"holds the results of a different video"**: two recordings have the same
   file name, which happens when cameras restart their numbering. Use a separate
   output folder for each camera or card.
+- **"contains the results of another video"**: a video and a folder of videos
+  share a name. Rename one of them, or use another output folder.
 - **"another Polytrack run is processing this video"**: wait for that run, or
   stop it. The message names a file to delete if you are sure none is running.
 - **Validation shows no tracks**: check that **Tracks** points at the output

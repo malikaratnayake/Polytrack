@@ -88,16 +88,33 @@ def find_videos(source: str | Path) -> VideoSearch:
 def output_names(video_paths: list[str]) -> dict[str, str]:
     """{video path: name of its output folder}.
 
-    Normally the file name without its extension. Videos in one folder that
-    differ only in extension (``clip.avi`` and ``clip.mp4``) would share an
-    output folder, so those get the extension added: ``clip_avi``, ``clip_mp4``.
+    Normally the file name without its extension. The extension is added
+    (``clip_avi``, ``clip_mp4``) where that would make two videos share a folder,
+    or put one video's folder inside another's (``day1.mp4`` beside a folder
+    ``day1`` that also has videos).
     """
-    def key(path: str):
-        p = Path(path)
-        return str(p.parent), p.stem.lower()   # macOS and Windows ignore case
+    def key(folder, name: str):
+        return str(folder).lower(), name.lower()      # macOS and Windows ignore case
 
-    shared = Counter(key(v) for v in video_paths)
-    return {
-        v: Path(v).stem if shared[key(v)] == 1 else f"{Path(v).stem}_{Path(v).suffix.lstrip('.')}"
-        for v in video_paths
-    }
+    stems = Counter(key(Path(v).parent, Path(v).stem) for v in video_paths)
+    folders = {key(f.parent, f.name) for v in video_paths for f in Path(v).parents}
+    names, taken = {}, set()
+
+    def give(video: str, name: str) -> None:
+        p, unique, n = Path(video), name, 2
+        while key(p.parent, unique) in taken or key(p.parent, unique) in folders:
+            unique, n = f"{name}_{n}", n + 1
+        taken.add(key(p.parent, unique))
+        names[video] = unique
+
+    def plain(video: str) -> bool:
+        k = key(Path(video).parent, Path(video).stem)
+        return stems[k] == 1 and k not in folders
+
+    for v in video_paths:                             # plain names first: they never change
+        if plain(v):
+            give(v, Path(v).stem)
+    for v in video_paths:
+        if not plain(v):
+            give(v, f"{Path(v).stem}_{Path(v).suffix.lstrip('.')}")
+    return names

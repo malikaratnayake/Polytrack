@@ -2,6 +2,7 @@
 import os
 import signal
 import subprocess
+import sys
 
 import pytest
 from batch_helpers import command, environment, make_clip, make_config
@@ -50,5 +51,25 @@ def test_stop(tmp_path, how, workers, code):
     assert sorted(finished.values()) == ["not_started"] * (4 - workers) + ["stopped"] * workers
     assert events[-1]["event"] == "run_finished" and events[-1]["exit_code"] == code
     first = tmp_path / "out" / "Polytrack" / "a"
-    assert (first / "INTERRUPTED").exists() and not (first / "RUNNING").exists()
+    assert (first / "INTERRUPTED").exists() and not list(first.parent.glob(".*.running"))
     assert list(first.rglob("a_*.csv")) and not (first / "run_summary.json").exists()
+
+
+def test_stop_before_the_first_frame_and_two_runs_at_once(tmp_path):
+    video = make_clip(tmp_path / "in" / "a.mp4", frames=900)
+    cfg = make_config(tmp_path, video, tmp_path / "out")
+    # The stop is already waiting when tracking begins: patched in after the between-videos check.
+    code = ("import sys; from polytrack import main, run_control as rc; real = main._track_video\n"
+            "def f(*a, **k): rc.request_stop(); return real(*a, **k)\n"
+            "main._track_video = f; main.cli_main()")
+    p = subprocess.run([sys.executable, "-c", code, "--config", str(cfg)], capture_output=True, text=True,
+                       env=environment(), timeout=100)
+    assert p.returncode == 130 and "1 stopped" in p.stdout, p.stdout + p.stderr[-1500:]
+
+    runs = [subprocess.Popen(command(cfg, "--override-output"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, env=environment()) for _ in range(2)]
+    text = [r.communicate(timeout=100)[0] for r in runs]
+    info = tmp_path / "out" / "Polytrack" / "a" / "a_verification_Info.csv"
+    rows = info.read_text().splitlines()
+    assert len(rows) == len(set(rows)), text                     # never two runs writing one folder
+    assert 0 in [r.returncode for r in runs]

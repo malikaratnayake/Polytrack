@@ -2685,7 +2685,11 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         if self._run.stopping:
             self._log("Ending now, without saving.", "warn")
             self._run.end_now()
-        elif self._run.running:
+        else:
+            self.stop_and_save()
+
+    def stop_and_save(self):
+        if self._run.running and not self._run.stopping:
             self._run.stop()
             self.pause_btn.setEnabled(False)
             self.stop_btn.setText("■ End now")
@@ -2941,7 +2945,7 @@ class PolytrackApp(QMainWindow):
         self._quit_when_finished = True
         self.header.run_pill.set_tone("warn", "● saving, then quitting")
         if self.processing.busy:
-            self.processing._stop()
+            self.processing.stop_and_save()
         else:                              # it finished while the question was open
             self.close()
 

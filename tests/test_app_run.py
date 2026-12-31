@@ -84,6 +84,20 @@ def test_pause_second_run_and_stop(tmp_path, app, monkeypatch):
     assert "stopped" in window.header.run_pill.text()
 
 
+def test_closing_after_stop_still_saves(tmp_path, app, monkeypatch):
+    qt, window = app
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    src = make_clip(tmp_path / "in" / "a.mp4", frames=6000)
+    _start(window, make_config(tmp_path, src, tmp_path / "out"))
+    codes = []
+    window.processing.runFinished.connect(codes.append)
+    _until(qt, lambda: window.processing._rows[0].ratio > 0.05)
+    window.processing._stop()
+    window.close()
+    _until(qt, lambda: codes)
+    assert codes == [130]
+
+
 def test_lines_split_across_chunks_are_joined():
     reader = LineReader()
     data = 'x\r@polytrack {"event": "é"}\nlast'.encode()

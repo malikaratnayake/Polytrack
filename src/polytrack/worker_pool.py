@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import signal
+import threading
 from collections import deque
 from multiprocessing.connection import wait
 from typing import Callable
@@ -24,6 +25,13 @@ def _worker(conn, target: Callable) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, lambda *_: run_control.request_stop())
+
+    # If the parent is killed, save and end instead of working on for hours.
+    def follow_parent() -> None:
+        mp.parent_process().join()
+        run_control.request_stop()
+
+    threading.Thread(target=follow_parent, daemon=True).start()
     while True:
         try:
             item = conn.recv()
@@ -35,13 +43,12 @@ def _worker(conn, target: Callable) -> None:
 
 
 def run_videos(target: Callable, items: list, num_workers: int, control_file: str,
-               on_start: Callable, on_result: Callable) -> bool:
+               orders: RunControl, on_start: Callable, on_result: Callable) -> bool:
     """Call ``target(item)`` for every item in worker processes. Calls
     ``on_start(item)`` and ``on_result(item, outcome)`` here, in this process.
-    `control_file` must be the file the workers watch (ENV_CONTROL). Returns
-    True if the batch was stopped."""
+    `control_file` must be the file the workers watch (ENV_CONTROL); pause, run
+    and stop from `orders` are passed on to it. Returns True if the batch was stopped."""
     ctx = mp.get_context("spawn")        # each worker needs its own clean CUDA context
-    control = RunControl(control_file, interval=0)
     waiting = deque(items)
     workers: dict = {}                   # connection -> [process, current item or None]
 
@@ -76,12 +83,16 @@ def run_videos(target: Callable, items: list, num_workers: int, control_file: st
         return process.exitcode
 
     stopping = False
+    passed_on = ""
     with run_control.signals_set_a_flag():
         try:
             while waiting or any(item is not None for _, item in workers.values()):
-                if not stopping and control.stop_requested():
+                order = "stop" if stopping else orders.order()
+                if order != passed_on:
+                    send_order(control_file, order or "run")
+                    passed_on = order
+                if order == "stop":
                     stopping = True
-                    send_order(control_file, "stop")
                     while waiting:
                         on_result(waiting.popleft(), VideoOutcome(NOT_STARTED))
                 while waiting and len(workers) < min(num_workers, len(items)):
@@ -106,7 +117,7 @@ def run_videos(target: Callable, items: list, num_workers: int, control_file: st
                         workers[conn][1] = None
                     on_result(item, outcome)
                     if outcome.ends_batch:       # it saw the stop before we did
-                        run_control.request_stop()
+                        stopping = True
         except KeyboardInterrupt:        # a second Ctrl-C: stop now, without saving
             stopping = True
             for process, item in list(workers.values()):

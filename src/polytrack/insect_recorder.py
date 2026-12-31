@@ -619,6 +619,9 @@ class Recorder(VideoWriter):
         self.appearance_by_file: dict[str, object] = {}
         self.dl_confirmed_tracks = set()
         self.saved_track_ids = set()
+        # Rebuilt on every frame; set here so a run stopped before its first frame can report.
+        self.active_tracks = []
+        self.missing_tracks = []
         self.saved_verified_track_ids = set()
         self.save_insect_snapshots = getattr(output_config, "save_insect_snapshots", True)
         self.record_yolo_bbox = getattr(insect_config, "record_yolo_bbox", False)
