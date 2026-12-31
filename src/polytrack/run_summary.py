@@ -168,6 +168,17 @@ def code_flags(summary: dict) -> list[str]:
     return flags
 
 
+def stopped_early(stats: dict) -> tuple[int, int] | None:
+    """(frames read, frames in the video) when reading ended well before the end
+    of the video (a damaged file or a read error), otherwise None."""
+    check = stats.get("video_check") or {}
+    expected = int(check.get("frames") or stats.get("frames_expected") or 0)
+    read = stats.get("frames_read")
+    if read is not None and expected and expected - read > max(2, expected // 1000):
+        return int(read), expected
+    return None
+
+
 def health_flags(stats: dict) -> list[str]:
     """Plain-language warnings derived from the counters. Thresholds are
     deliberately loose: they flag a run that is plainly off, not a tuning
@@ -194,8 +205,9 @@ def health_flags(stats: dict) -> list[str]:
         if "cut short" in issue and read is not None and expected and read >= expected - 1:
             continue
         flags.append(f"video: {issue}")
-    if read is not None and expected and expected - read > max(2, expected // 1000):
-        flags.append(f"video: reading stopped at frame {read} of {expected} "
+    early = stopped_early(stats)
+    if early:
+        flags.append(f"video: reading stopped at frame {early[0]} of {early[1]} "
                      "(damaged file or a read error): the rest of the video was not tracked")
     flags.extend(f"camera: {f}" for f in stats.get("camera_flags", []))
     if stats.get("cache_misses", 0) > 0:
@@ -284,3 +296,18 @@ def output_is_finished(output_directory) -> bool:
     if (out / SUMMARY_FILENAME).exists():
         return True
     return any(out.glob("*-track_plot.jpg"))
+
+
+def read_summary(output_directory) -> dict:
+    """The run_summary.json of an output folder; {} if missing or unreadable."""
+    try:
+        summary = json.loads((Path(output_directory) / SUMMARY_FILENAME).read_text())
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, dict) else {}
+
+
+def output_is_complete(output_directory) -> bool:
+    """True when the run finished and the whole video was read."""
+    return (output_is_finished(output_directory)
+            and stopped_early(read_summary(output_directory).get("stats") or {}) is None)

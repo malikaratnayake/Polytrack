@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from polytrack import outputs
+from polytrack.videos import find_result_files
 
 
 def main() -> None:
@@ -43,8 +44,8 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     start = outputs.parse_start_time(Path(args.tracks).name, args.start)
 
-    files = sorted(p for p in Path(args.tracks).rglob("*.csv")
-                   if "verification_Info" not in p.name and "post_processed" not in p.name)
+    files = [p for p in find_result_files(args.tracks, "*.csv")
+             if "verification_Info" not in p.name and "post_processed" not in p.name]
     site_id = {}
     if args.flower_map:
         video = args.video or Path(args.tracks).name

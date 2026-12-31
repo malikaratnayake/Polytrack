@@ -16,6 +16,7 @@ import math
 from pathlib import Path
 
 from polytrack.outputs import parse_start_time
+from polytrack.videos import find_result_files
 
 COLUMNS = ("video", "start_time", "flowers", "mean_radius_px", "total_area_px2")
 
@@ -39,7 +40,7 @@ def build_phenology(root: Path, start_override: str | None = None) -> list[dict]
     """One row per *_flower_positions.csv under root, in time order where a
     start time can be read from the video folder name."""
     rows = []
-    for path in sorted(Path(root).rglob("*_flower_positions.csv")):
+    for path in find_result_files(root, "*_flower_positions.csv"):
         video = path.parent.name
         start = parse_start_time(video, start_override)
         rows.append({"video": video, "start_time": start.isoformat() if start else "",

@@ -50,10 +50,15 @@ class EventLogger:
         log_filename = os.path.join(_log_directory, os.path.basename(_log_directory)) + ".log"
 
         # File handler: write at the user-configured level (not hardcoded INFO).
-        file_handler = logging.FileHandler(log_filename)
+        file_handler = logging.FileHandler(log_filename, encoding="utf-8")
         file_handler.setLevel(log_level_value)
         file_handler.setFormatter(logging.Formatter(self._LOG_FORMAT))
 
+        # Close the previous video's log: an open file cannot be moved or
+        # deleted on Windows, and one per video adds up over a long batch.
+        for handler in logger.handlers:
+            if isinstance(handler, logging.FileHandler):
+                handler.close()
         logger.handlers.clear()
         logger.addHandler(console_handler)
         logger.addHandler(file_handler)

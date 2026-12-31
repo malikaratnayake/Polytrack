@@ -35,7 +35,7 @@ from polytrack.uikit import (
 from polytrack.validation.dataset import DatasetResult, generate_yolo_dataset
 from polytrack.validation.discovery import (
     append_label, default_labels_path, discover_verification_rows,
-    load_labels, rewrite_labels_compact, write_human_label_to_info,
+    match_labels, rewrite_labels_compact, write_human_label_to_info,
 )
 from polytrack.validation.evaluate import DEFAULT_MIN_RECALL, evaluate
 from polytrack.validation.feedback import ConfigChange, propose_config_changes
@@ -381,6 +381,8 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.labels_path: Path | None = None
         self.rows: list[dict] = []
         self.labels: dict[str, dict] = {}
+        # Labels in the file that fit no current track; kept when it is rewritten.
+        self._orphan_labels: list[dict] = []
         self.candidates: list[dict] = []
         self.current_row: dict | None = None
         self.history: list[dict] = []
@@ -645,7 +647,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.labels_path = default_labels_path(tracks_dir)
 
         self.rows = discover_verification_rows(tracks_dir)
-        self.labels = load_labels(self.labels_path)
+        self.labels, self._orphan_labels = match_labels(self.rows, self.labels_path)
         self.history = []
         self._rebuild_candidates()
 
@@ -653,6 +655,9 @@ class ValidationScreen(BackgroundMixin, QWidget):
             self._set_status(f"No tracks found under {tracks_dir}", "warn")
         elif not self.candidates:
             self._set_status("All discovered tracks are already labelled.", "ok")
+        elif self._orphan_labels:
+            self._set_status(f"{len(self._orphan_labels)} earlier label(s) fit no track in these results. "
+                             "They are kept in the labels file.", "warn")
 
     # ---- queue ----
 
@@ -733,6 +738,9 @@ class ValidationScreen(BackgroundMixin, QWidget):
         points = track_points_by_frame(df)
         video_path = find_video_for_csv(row["file"], self.videos_dir or track_path.parent)
         if video_path is None:
+            # Never leave the previous track's clip up beside this track's details.
+            self.video_widget.close_video()
+            self.seek_slider.setEnabled(False)
             self._set_status(f"Source video not found for {track_path.name}", "warn")
             return
         self.video_widget.open(video_path, points)
@@ -818,7 +826,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
             return
         row = self.history.pop()
         self.labels.pop(row["file"], None)
-        rewrite_labels_compact(self.labels_path, self.labels)
+        rewrite_labels_compact(self.labels_path, self.labels, self._orphan_labels)
         write_human_label_to_info(row["info_path"], row["filename"], None)
         self.labelApplied.emit(row["file"], "")
         # select_file brings the just-undone track back into view, so the

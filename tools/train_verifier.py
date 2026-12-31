@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from polytrack.validation import verifier
-from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
+from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, labels_for_rows
 
 
 def main() -> None:
@@ -36,7 +36,7 @@ def main() -> None:
 
     tracks_dir = Path(args.tracks)
     rows = discover_verification_rows(tracks_dir)
-    labels = load_annotations(Path(args.labels) if args.labels else default_labels_path(tracks_dir))
+    labels = labels_for_rows(rows, Path(args.labels) if args.labels else default_labels_path(tracks_dir))
     joined = join_labels(rows, labels)
     print(f"{len(rows)} tracks, {len(joined)} labelled "
           f"({sum(r['human_positive'] for r in joined)} insect)")

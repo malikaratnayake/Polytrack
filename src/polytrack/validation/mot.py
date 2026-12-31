@@ -26,6 +26,8 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from polytrack.videos import find_result_files
+
 Point = tuple[float, float]
 # frame -> {track_id: (x, y)}
 FrameTracks = dict[int, dict[str, Point]]
@@ -59,7 +61,7 @@ def load_polytrack_dir(tracks_dir: str | Path) -> FrameTracks:
     import pandas as pd
 
     out: FrameTracks = defaultdict(dict)
-    for path in sorted(Path(tracks_dir).rglob("*.csv")):
+    for path in find_result_files(tracks_dir, "*.csv"):
         if "verification_Info" in path.name or "post_processed" in path.name:
             continue
         try:

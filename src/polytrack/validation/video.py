@@ -176,6 +176,14 @@ class VideoOverlayWidget(QLabel):
         self._active_workers.add(worker)
         self._pool.start(worker)
 
+    def close_video(self) -> None:
+        """Show nothing, and drop any clip still being loaded."""
+        self._token += 1
+        self.playing = False
+        self._timer.stop()
+        self._frames = []
+        self.setPixmap(QPixmap())
+
     def _on_prefetch_ready(self, token: int, frames) -> None:
         self._active_workers = {w for w in self._active_workers if w.token != token}
         if token != self._token:

@@ -14,6 +14,8 @@ import csv
 import os
 from pathlib import Path
 
+from polytrack.videos import find_result_files
+
 # Numeric/label columns worth carrying as typed Python values (rather than
 # raw strings) once a *_verification_Info.csv row is joined against a
 # human label. Mirrors insect_recorder.VERIFICATION_COLUMNS minus filename
@@ -84,7 +86,7 @@ def discover_verification_rows(tracks_dir: Path) -> list[dict]:
     CSV (see load_annotations/join_labels below).
     """
     rows = []
-    for info_path in sorted(Path(tracks_dir).rglob("*_verification_Info.csv")):
+    for info_path in find_result_files(tracks_dir, "*_verification_Info.csv"):
         with open(info_path, "r", newline="") as f:
             reader = csv.DictReader(f)
             for raw in reader:
@@ -156,6 +158,73 @@ def load_labels(path: Path) -> dict[str, dict]:
     return labels
 
 
+def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[dict]]:
+    """Attach the saved labels to the tracks that are there now.
+
+    A track's file name contains a running number, so after a video is tracked
+    again the same name can belong to a different insect. Each label therefore
+    carries a track_key built from where and when its track started, and that
+    decides which track it belongs to. Labels saved without a key are matched
+    by file name.
+
+    Returns ({track file: {"label", "track_key"}}, labels that fit no track).
+    Nothing is written; the second list lets a caller that rewrites the file
+    keep them.
+    """
+    entries: dict = {}
+    if Path(path).exists():
+        with open(path, "r", newline="") as f:
+            for raw in csv.DictReader(f):
+                file, label = raw.get("file"), raw.get("label")
+                if not file or not label:
+                    continue
+                key = (raw.get("track_key") or "").strip() or None
+                entry = {"file": norm_path(file), "label": label.strip(), "track_key": key}
+                entries.pop(key or entry["file"], None)     # the last label given wins
+                entries[key or entry["file"]] = entry
+    if not entries:
+        return {}, []
+
+    from polytrack.validation.tracks import compute_track_key   # needs pandas
+    present = {row["file"]: row for row in rows}
+    keys: dict[str, str | None] = {}
+
+    def key_of(row: dict) -> str | None:
+        if row["file"] not in keys:
+            keys[row["file"]] = compute_track_key(Path(row["file"]), row.get("station", ""))
+        return keys[row["file"]]
+
+    matched: dict[str, dict] = {}
+    unmatched = []
+    for entry in entries.values():
+        row = present.get(entry["file"])
+        if row is not None and (entry["track_key"] is None or key_of(row) == entry["track_key"]):
+            matched[entry["file"]] = {"label": entry["label"], "track_key": entry["track_key"]}
+        else:
+            unmatched.append(entry)
+
+    # The rest may belong to tracks that now have another file name. Only the
+    # videos concerned are read.
+    stations = {e["track_key"].rsplit("|", 3)[0] for e in unmatched if e["track_key"]}
+    by_key: dict[str, list[str]] = {}
+    for row in rows:
+        if row.get("station", "") in stations and row["file"] not in matched:
+            by_key.setdefault(key_of(row), []).append(row["file"])
+    orphans = []
+    for entry in unmatched:
+        files = by_key.get(entry["track_key"]) if entry["track_key"] else None
+        if files and len(files) == 1 and files[0] not in matched:   # never guess between two tracks
+            matched[files[0]] = {"label": entry["label"], "track_key": entry["track_key"]}
+        else:
+            orphans.append(entry)
+    return matched, orphans
+
+
+def labels_for_rows(rows: list[dict], path: Path) -> dict[str, str]:
+    """{track file: label} for the tracks in `rows`; see match_labels."""
+    return {file: entry["label"] for file, entry in match_labels(rows, path)[0].items()}
+
+
 def join_labels(verification_rows: list[dict], labels: dict[str, str]) -> list[dict]:
     """
     Attach human_label to every verification row that has one. Rows
@@ -193,11 +262,13 @@ def append_label(path: Path, file_path: str, label: str, track_key: str | None =
         writer.writerow({"file": file_path, "label": label, "track_key": track_key or ""})
 
 
-def rewrite_labels_compact(path: Path, labels: dict[str, dict]) -> None:
+def rewrite_labels_compact(path: Path, labels: dict[str, dict], orphans: list[dict] | None = None) -> None:
     """
     Atomically rewrite the labels CSV to exactly one row per file (the
     in-memory state, e.g. after an undo removed a label). tmp file +
     os.replace so a crash mid-write can't truncate the user's labelling.
+    `orphans` are labels that fit no current track (see match_labels); they are
+    written back so that no work is lost.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -205,6 +276,8 @@ def rewrite_labels_compact(path: Path, labels: dict[str, dict]) -> None:
     with open(tmp_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["file", "label", "track_key"])
         writer.writeheader()
+        for entry in orphans or []:
+            writer.writerow({"file": entry["file"], "label": entry["label"], "track_key": entry["track_key"] or ""})
         for file_path, entry in labels.items():
             writer.writerow({
                 "file": file_path,

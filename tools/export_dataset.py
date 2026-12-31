@@ -17,7 +17,7 @@ from pathlib import Path
 
 from polytrack.validation.dataset import (convert_to_motion_dataset, generate_hard_negatives,
                                           generate_yolo_dataset, write_manifest)
-from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
+from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, labels_for_rows
 
 
 def main() -> None:
@@ -33,8 +33,9 @@ def main() -> None:
     args = ap.parse_args()
 
     tracks_dir = Path(args.tracks)
-    joined = join_labels(discover_verification_rows(tracks_dir),
-                         load_annotations(Path(args.labels) if args.labels else default_labels_path(tracks_dir)))
+    rows = discover_verification_rows(tracks_dir)
+    joined = join_labels(rows, labels_for_rows(
+        rows, Path(args.labels) if args.labels else default_labels_path(tracks_dir)))
     insects = [r for r in joined if r["human_positive"]]
     others = [r for r in joined if not r["human_positive"]]
     out = Path(args.out)

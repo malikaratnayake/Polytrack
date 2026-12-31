@@ -26,11 +26,11 @@ Run
 from __future__ import annotations
 
 import copy
+import html
 import os
 import re
 import sys
 import time
-import signal
 import tempfile
 from pathlib import Path
 
@@ -42,9 +42,12 @@ from polytrack.config.schema import (  # noqa: E402
     SCHEMA, help_for, unit_for, GROUP_NOTES, GROUP_DEPS, FIELD_DEPS,
     TIER_ESSENTIAL, TIER_TUNING, TIER_EXPERT)
 from polytrack import __version__ as POLYTRACK_VERSION  # noqa: E402
+from polytrack import run_control  # noqa: E402
+from polytrack.run_process import RunProcess  # noqa: E402
+from polytrack.videos import find_videos  # noqa: E402
 
 from PySide6.QtCore import (
-    Qt, QProcess, QProcessEnvironment, QTimer, QPointF, QRectF, QSize, QObject, Signal,
+    Qt, QProcess, QTimer, QPointF, QRectF, QSize, QObject, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
@@ -1848,17 +1851,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         """Same folder scan ProcessingScreen._build_queue() uses to size
         the job queue, so the header pill's count actually matches what a
         run will process instead of being a hardcoded guess."""
-        if not source:
-            return 0
-        p = Path(source)
-        if p.is_file():
-            return 1 if p.suffix in VIDEO_SUFFIXES else 0
-        if not p.is_dir():
-            return 0
-        count = sum(1 for v in p.iterdir() if v.suffix in VIDEO_SUFFIXES)
-        if count == 0:
-            count = sum(1 for v in p.rglob("*") if v.suffix in VIDEO_SUFFIXES)
-        return count
+        return len(find_videos(source).videos) if source else 0
 
     def _on_source_changed(self, text: str):
         self.videoCountChanged.emit(self._video_count_for(text.strip()))
@@ -1881,11 +1874,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         try:
             import cv2   # imported lazily: pulling OpenCV in at module
                           # import would slow every UI start for a hint
-            path = Path(source).expanduser()
-            video = path
-            if path.is_dir():
-                video = next((p for p in sorted(path.iterdir())
-                              if p.suffix in VIDEO_SUFFIXES), None)
+            video = next((Path(v) for v in find_videos(Path(source).expanduser()).videos), None)
             if video is not None and video.is_file():
                 cap = cv2.VideoCapture(str(video))
                 try:
@@ -2141,6 +2130,12 @@ class SetupScreen(BackgroundMixin, QWidget):
         if errors:
             QMessageBox.warning(self, "Invalid config", "Some fields could not be read:\n" + "\n".join(errors[:8]))
             return
+        source = (get_path(self._config, ["directories", "source"]) or "").strip()
+        if not self._video_count_for(source):
+            QMessageBox.warning(self, "No videos found",
+                                f"There are no videos in:\n{source or '(no folder chosen)'}\n\n"
+                                "Choose a video, or a folder that contains videos.")
+            return
         if not self._confirm_preview_windows():
             return
         # write working run config
@@ -2154,9 +2149,6 @@ class SetupScreen(BackgroundMixin, QWidget):
 # ---------------------------------------------------------------------------
 # Stage 2 — Processing
 # ---------------------------------------------------------------------------
-
-VIDEO_SUFFIXES = (".avi", ".mp4", ".h264", ".MTS", ".mov")
-
 
 def _normalise_yaml_save_path(path: str) -> str:
     target = Path(path).expanduser()
@@ -2207,7 +2199,7 @@ class StatCard(GlassPanel):
 
 
 class StatusDot(QWidget):
-    """Small status dot.  state: done / running / queued / failed."""
+    """Small status dot. state: "queued", "running" or one of run_control.STATUSES."""
 
     def __init__(self, state="queued", parent=None):
         super().__init__(parent)
@@ -2228,8 +2220,8 @@ class StatusDot(QWidget):
     def paintEvent(self, _e):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        col = {"done": PAL["ok"], "running": PAL["yellow"], "queued": PAL["text_dim"],
-               "failed": PAL["err"]}[self.state]
+        col = {"done": PAL["ok"], "running": PAL["yellow"], "failed": PAL["err"],
+               "incomplete": PAL["warn"], "stopped": PAL["warn"]}.get(self.state, PAL["text_dim"])
         if self.state == "running":
             halo = QColor(col); halo.setAlpha(int(60 + 50 * self._phase))
             p.setBrush(QBrush(halo)); p.setPen(Qt.PenStyle.NoPen)
@@ -2319,28 +2311,12 @@ class ProcessingScreen(BackgroundMixin, QWidget):
     # into HeaderBar directly.
     runFinished = Signal(int)
 
-    _RE_PCT = re.compile(r"\]\s*([\d.]+)%")
-    _RE_SAVED = re.compile(r"(\d+)\s+saved tracks")
-    _RE_FLOWERS = re.compile(r"(\d+)\s+flowers")
-    _RE_FPS = re.compile(r"Processing FPS:\s*([\d.]+)")
-    _RE_FRAMES = re.compile(r"(\d+)/(\d+)\s+frames")
-    _RE_FINISHED = re.compile(r"Tracking finished for\s+(.+?)\s*\|")
-    _RE_SKIP = re.compile(r"Skipping\s+(.+?)\s+\(output directory exists\)")
-    # main.py prints this identically from the sequential loop and from
-    # each parallel worker on an unhandled per-video exception - it's the
-    # only failure signal available (RE_FINISHED never fires for that
-    # video, so without this its row would sit at "running"/"queued"
-    # forever instead of showing the failure).
-    _RE_FAILED = re.compile(r"^\[\d+/\d+\]\s+FAILED:\s+(.+?):\s")
-    # Only the per-frame progress line matches this AND carries a "]NN%" -
-    # used to keep it out of the console (it's already reflected in the
-    # job queue and stat cards) without also hiding "Tracking finished",
-    # "FAILED", or plain log lines that happen to start with a filename.
-    _RE_PROGRESS_LINE = re.compile(r"^\S.*?\s+\[")
-
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._process: QProcess | None = None
+        self._run = RunProcess(self)
+        self._run.event.connect(self._on_event)
+        self._run.text.connect(self._log_line)
+        self._run.finished.connect(self._on_finished)
         self._stitch_process: QProcess | None = None
         self._config: dict = {}
         self._config_path: str | None = None
@@ -2353,7 +2329,6 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         self._last_active_row: JobRow | None = None
         self._start_time = 0.0
         self._show_preview = False
-        self._paused = False
         self._build()
 
         self._pulse = QTimer(self)
@@ -2489,21 +2464,26 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self._preview.set_rec(val > 0.5)
 
     def _tick_eta(self):
-        if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
+        if self._run.running:
             elapsed = time.time() - self._start_time
             ratio = self._whole_ratio()
             eta = (elapsed * (1 - ratio) / ratio) if ratio > 0.02 else 0
             self.card_eta.set_value(f"~{_fmt_time(eta)}" if eta else "—")
             self.elapsed_lbl.setText(f"{_fmt_time(elapsed)} / ~{_fmt_time(eta) if eta else '—'}")
             running = sum(1 for r in self._rows if r.state == "running")
-            done = sum(1 for r in self._rows if r.state == "done")
+            ended = sum(1 for r in self._rows if r.state in run_control.STATUSES)
             if self._parallel:
-                status = f"{running} running, {done} done of {self._total}"
+                status = f"{running} running, {ended} finished of {self._total}"
             else:
-                status = f"video {max(1, done + running)} of {self._total}"
+                status = f"video {max(1, ended + running)} of {self._total}"
             self.job_sub.setText(f"{status} · {_fmt_time(elapsed)} elapsed")
 
     # ---- run lifecycle ----
+    @property
+    def busy(self) -> bool:
+        """A run, or the stitching that follows it, is in progress."""
+        return self._run.running or self._stitch_process is not None
+
     def start_run(self, config_path: str, config: dict, skip_existing: bool = False,
                    num_workers: int = 1, gpu_ids: str = ""):
         self._config_path = config_path
@@ -2521,22 +2501,18 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         self.console.clear()
         self._build_queue()
         self._last_active_row = None
-        self._paused = False
         self.pause_btn.setText("❚❚ Pause")
+        self.stop_btn.setText("■ Stop")
         self._start_time = time.time()
 
-        # Run as `python -m polytrack.main` (not a bare script path) so the
-        # subprocess resolves `polytrack.*` imports correctly regardless of
-        # whether the package is pip-installed - the PYTHONPATH prepend
-        # below covers the not-installed dev case; an editable install
-        # makes it redundant but harmless.
-        args = ["-m", "polytrack.main", "--config", config_path,
+        args = ["--config", config_path,
                 "--skip-existing" if skip_existing else "--override-output"]
         if self._parallel:
             args += ["--num-workers", str(num_workers)]
             if gpu_ids.strip():
                 args += ["--gpu-ids", gpu_ids.strip()]
 
+        self._frame_pipe = None
         self._preview.set_enabled(self._show_preview)
         if want_preview and self._parallel:
             self._log("[INFO] Live preview disabled: not supported with more than 1 parallel worker.", "warn")
@@ -2548,177 +2524,110 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self._frame_timer.timeout.connect(self._poll_frame)
             self._frame_timer.start(66)
 
-        src_dir = str(Path(__file__).resolve().parents[1])
-        env = QProcessEnvironment.systemEnvironment()
-        existing_pythonpath = env.value("PYTHONPATH", "")
-        env.insert("PYTHONPATH", src_dir + (os.pathsep + existing_pythonpath if existing_pythonpath else ""))
-
-        self._process = QProcess(self)
-        self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._process.setProcessEnvironment(env)
-        self._process.setWorkingDirectory(src_dir)
-        self._process.readyRead.connect(self._on_stdout)
-        self._process.finished.connect(self._on_finished)
-        self._process.errorOccurred.connect(
-            lambda err: self._log(f"[ERROR] QProcess: {err}", "err"))
-
-        self._log("[INFO] Launching python -m polytrack.main", "info")
-        self._log(f"[INFO] Config: {config_path}", "text_dim")
+        self._log("Starting Polytrack…", "info")
+        self._log(f"Config: {config_path}", "text_dim")
         self.stop_btn.setEnabled(True)
         self.pause_btn.setEnabled(True)
-        if self._total and not self._parallel:
-            self._set_running(0)
         self._update_whole()
-        self._process.start(sys.executable, args)
+        self._run.start(args)
 
     def _build_queue(self):
+        """The expected queue, until the run says what it is really doing."""
+        source = get_path(self._config, ["directories", "source"]) or ""
+        self._set_queue([Path(v).name for v in find_videos(source).videos] if source else [])
+
+    def _set_queue(self, names: list[str]):
         for r in self._rows:
             r.setParent(None)
             r.deleteLater()
-        self._rows.clear()
-        source = get_path(self._config, ["directories", "source"]) or ""
-        videos = []
-        sp = Path(source)
-        if sp.is_dir():
-            videos = sorted(str(v.name) for v in sp.iterdir() if v.suffix in VIDEO_SUFFIXES)
-            if not videos:
-                videos = sorted(str(v.name) for v in sp.rglob("*") if v.suffix in VIDEO_SUFFIXES)
-        elif sp.is_file():
-            videos = [sp.name]
-        if not videos:
-            videos = ["(no videos found)"]
-        self._total = len([v for v in videos if v != "(no videos found)"])
-        for name in videos:
-            row = JobRow(name)
-            self._rows.append(row)
+        self._rows = [JobRow(name) for name in names]
+        self._total = len(names)
+        for row in self._rows:
             self._queue_layout.insertWidget(self._queue_layout.count() - 1, row)
         self.card_cur.set_value(f"0 / {self._total}")
 
-    def _row_by_name(self, name: str) -> JobRow | None:
-        for r in self._rows:
-            if r.name == name or Path(r.name).name == Path(name).name:
-                return r
-        return None
+    def _on_event(self, e: dict):
+        """One message from the run; run_control.py lists them."""
+        kind = e["event"]
+        if kind == "run_started":
+            names = [v["name"] for v in e["videos"]]
+            if names != [r.name for r in self._rows]:
+                self._set_queue(names)
+        elif kind == "notice":
+            self._log(e["text"], {"error": "err", "warning": "warn"}.get(e["level"], "info"))
+        elif kind == "run_finished":
+            # Also carries every status, in case a video_finished line was lost.
+            for index, status in e["statuses"].items():
+                row = self._row(int(index))
+                if row is not None and row.state not in run_control.STATUSES:
+                    self._show_outcome(row, {"status": status})
+        else:
+            row = self._row(e.get("index"))
+            if row is None:
+                return
+            if kind == "video_started":
+                row.set_state("running")
+                row.set_sub("starting…")
+                self._last_active_row = row
+            elif kind == "progress":
+                self._on_progress(row, e)
+            elif kind == "video_finished":
+                self._show_outcome(row, e)
+        self._update_whole()
 
-    def _set_running(self, idx: int):
-        """Sequential-mode only: exactly one row is ever "running" at a
-        time, in queue order, so advancing to idx safely implies every
-        earlier row finished and every later one hasn't started. Parallel
-        mode has N rows genuinely running at once, so it marks each row's
-        own transition individually instead of calling this (see _parse())."""
-        for i, r in enumerate(self._rows):
-            if i < idx:
-                if r.state != "done":
-                    r.set_state("done"); r.set_ratio(1.0)
-            elif i == idx:
-                r.set_state("running")
-                r.set_sub("tracking · 0 tracks")
-            else:
-                r.set_state("queued")
+    def _row(self, index) -> JobRow | None:
+        """Row of a video by its number in the run. Names can repeat."""
+        return self._rows[index - 1] if isinstance(index, int) and 0 < index <= len(self._rows) else None
 
-    def _on_stdout(self):
-        if not self._process:
+    def _on_progress(self, row: JobRow, e: dict):
+        if row.state in run_control.STATUSES:
             return
-        raw = bytes(self._process.readAll()).decode("utf-8", errors="replace")
-        for line in re.split(r"[\r\n]+", raw):
-            line = line.strip()
-            if not line:
-                continue
-            self._parse(line)
-            # Per-frame progress lines are already reflected in the job
-            # queue/stat cards; logging them too is what turns a 30-minute
-            # video (one line per 30 frames) into ~1,800 console lines
-            # that bury the INFO/WARNING/ERROR lines around them.
-            if not self._RE_PROGRESS_LINE.match(line):
-                self._log_line(line)
+        row.set_state("running")
+        row.tracks = e["tracks"]
+        row.set_sub(f"tracking · {row.tracks} tracks")
+        if e["total"]:
+            row.set_ratio(e["frame"] / e["total"])
+        self._last_active_row = row
+        if self._show_preview:
+            self._preview.set_frame_info(e["frame"], e["total"])
 
-    def _parse(self, line: str):
-        msk = self._RE_SKIP.search(line)
-        if msk:
-            stem = msk.group(1).strip()
-            for r in self._rows:
-                if Path(r.name).stem == stem and r.state != "done":
-                    idx = self._rows.index(r)
-                    r.set_state("done"); r.set_ratio(1.0); r.set_sub("skipped · output exists")
-                    if not self._parallel and idx + 1 < len(self._rows):
-                        self._set_running(idx + 1)
-                    break
-            self._update_whole()
+    def _show_outcome(self, row: JobRow, e: dict):
+        status = e["status"]
+        detail = e.get("detail") or ""
+        row.tracks = e.get("tracks") or row.tracks
+        words = {
+            run_control.DONE: f"done · {row.tracks} tracks",
+            run_control.INCOMPLETE: f"incomplete · {detail}",
+            run_control.SKIPPED: f"skipped · {detail}",
+            run_control.FAILED: f"failed · {detail}",
+            run_control.STOPPED: f"stopped · {row.tracks} tracks saved so far",
+            run_control.NOT_STARTED: "not started",
+        }[status]
+        row.set_state(status)
+        row.set_sub(words.rstrip(" ·"))
+        row.setToolTip("\n".join([detail, *e.get("warnings", [])]).strip())
+        if status in (run_control.DONE, run_control.SKIPPED):
+            row.set_ratio(1.0)
+        if e.get("fps"):
+            self.card_fps.set_value(f"{e['fps']:.1f}")
+            self._preview.set_fps(e["fps"])
+        if status == run_control.NOT_STARTED:
             return
-
-        m = self._RE_FINISHED.search(line)
-        if m:
-            row = self._row_by_name(m.group(1))
-            if row:
-                idx = self._rows.index(row)
-                row.set_state("done"); row.set_ratio(1.0)
-                row.set_sub(f"done · {row.tracks} tracks")
-                if not self._parallel and idx + 1 < len(self._rows):
-                    self._set_running(idx + 1)
-            self._update_whole()
-            return
-
-        mfail = self._RE_FAILED.search(line)
-        if mfail:
-            row = self._row_by_name(mfail.group(1).strip())
-            if row:
-                idx = self._rows.index(row)
-                was_running = row.state == "running"
-                row.set_state("failed")
-                row.set_sub("failed - see console" if was_running else "failed before starting")
-                if not self._parallel and idx + 1 < len(self._rows):
-                    self._set_running(idx + 1)
-            self._update_whole()
-            return
-
-        # per-frame progress line begins with the video name
-        head = self._RE_PROGRESS_LINE.match(line)
-        if head:
-            row = self._row_by_name(line.split("[", 1)[0].strip())
-            if row and row.state not in ("done", "failed"):
-                idx = self._rows.index(row)
-                if row.state != "running":
-                    if self._parallel:
-                        row.set_state("running")
-                        row.set_sub("tracking · 0 tracks")
-                    else:
-                        self._set_running(idx)
-                mp = self._RE_PCT.search(line)
-                if mp:
-                    row.set_ratio(float(mp.group(1)) / 100.0)
-                    self._last_active_row = row
-                ms = self._RE_SAVED.search(line)
-                if ms:
-                    row.tracks = int(ms.group(1))
-                    self.card_tracks.set_value(str(row.tracks))
-                    row.set_sub(f"tracking · {row.tracks} tracks")
-                self._update_whole()
-
-        mf = self._RE_FRAMES.search(line)
-        if mf and self._show_preview:
-            self._preview.set_frame_info(int(mf.group(1)), int(mf.group(2)))
-        mfps = self._RE_FPS.search(line)
-        if mfps:
-            fps = float(mfps.group(1))
-            self.card_fps.set_value(f"{fps:.1f}")
-            self._preview.set_fps(fps)
+        tone = {run_control.DONE: "ok", run_control.SKIPPED: "info", run_control.FAILED: "err"}.get(status, "warn")
+        self._log(f"{row.name}: {words.rstrip(' ·')}", tone)
+        for warning in e.get("warnings", []):
+            self._log(f"Check {row.name}: {warning}", "warn")
 
     def _whole_ratio(self) -> float:
-        """Sum of each row's own progress (1.0 done, its live ratio while
-        running, 0 otherwise) over the total - this is accurate for both
-        sequential and parallel runs without needing a separate "how many
-        finished so far" counter, which in parallel mode main.py can't
-        actually provide: the "Completed n/m" line it prints per video
-        names that video's original queue position, not a running count
-        of finished videos, since videos don't finish in that order under
-        more than one worker."""
+        """Share of the whole job that is finished: 1 for each video that has
+        ended, its own share for one being tracked."""
         if not self._total:
             return 0.0
         total_progress = 0.0
         for r in self._rows:
-            if r.state == "done":
+            if r.state in (run_control.DONE, run_control.INCOMPLETE, run_control.SKIPPED, run_control.FAILED):
                 total_progress += 1.0
-            elif r.state == "running":
+            else:
                 total_progress += r.ratio
         return min(1.0, total_progress / self._total)
 
@@ -2726,8 +2635,9 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         r = self._whole_ratio()
         self.job_bar.setValue(int(r * 1000))
         self.card_job.set_value(f"{r * 100:.0f}%")
-        done = sum(1 for row in self._rows if row.state == "done")
+        done = sum(1 for row in self._rows if row.state in (run_control.DONE, run_control.SKIPPED))
         self.card_cur.set_value(f"{done} / {self._total}")
+        self.card_tracks.set_value(str(sum(row.tracks for row in self._rows)))
         if self._show_preview and self._last_active_row is not None:
             self._preview.set_filename(self._last_active_row.name)
 
@@ -2746,7 +2656,7 @@ class ProcessingScreen(BackgroundMixin, QWidget):
 
     def _log(self, text: str, tone: str = "text_sec"):
         col = PAL.get(tone, PAL["text_sec"])
-        self.console.append(f'<span style="color:{col.name()};">{text}</span>')
+        self.console.append(f'<span style="color:{col.name()};">{html.escape(text)}</span>')
         self.console.moveCursor(QTextCursor.MoveOperation.End)
 
     def _poll_frame(self):
@@ -2763,93 +2673,58 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         if not pix.isNull():
             self._preview.set_pixmap(pix)
 
-    @staticmethod
-    def _send_signal(pid: int, sig) -> None:
-        """Signal the whole process group, not just this pid. main.py
-        makes itself its own process-group leader before spawning any
-        ProcessPoolExecutor workers (see its cli_main()), so with >1
-        worker this is what actually reaches every worker instead of
-        just the top-level python -m polytrack.main process - os.kill()
-        alone left workers running (and un-pausable) under --num-workers."""
-        if hasattr(os, "killpg"):
-            try:
-                os.killpg(pid, sig)
-                return
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-        os.kill(pid, sig)
-
     def _toggle_pause(self):
-        if not self._process or self._process.state() == QProcess.ProcessState.NotRunning:
+        if not self._run.running:
             return
-        pid = int(self._process.processId())
-        if not pid:
-            return
-        try:
-            if self._paused:
-                self._send_signal(pid, signal.SIGCONT)
-                self.pause_btn.setText("❚❚ Pause")
-                self._log("[INFO] Resumed.", "info")
-            else:
-                self._send_signal(pid, signal.SIGSTOP)
-                self.pause_btn.setText("▶ Resume")
-                self._log("[INFO] Paused.", "warn")
-            self._paused = not self._paused
-        except (ProcessLookupError, PermissionError, OSError) as exc:
-            self._log(f"[WARN] Pause unsupported: {exc}", "warn")
-            self.pause_btn.setVisible(False)
+        self._run.set_paused(not self._run.paused)
+        self.pause_btn.setText("▶ Resume" if self._run.paused else "❚❚ Pause")
+        self._log("Paused." if self._run.paused else "Resumed.", "info")
 
     def _stop(self):
-        if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
-            pid = int(self._process.processId())
-            if self._paused:
-                try:
-                    self._send_signal(pid, signal.SIGCONT)
-                except OSError:
-                    pass
-                self._paused = False
-            # SIGINT (not terminate()'s SIGTERM) so main.py's KeyboardInterrupt
-            # handler runs: it saves in-progress tracks and releases the output
-            # VideoWriter before exiting. SIGTERM/SIGKILL skip that entirely and
-            # leave the output mp4 truncated/unplayable.
-            self._log("[WARN] Stopping… saving in-progress tracks and finalizing output video.", "warn")
-            try:
-                self._send_signal(pid, signal.SIGINT)
-            except OSError:
-                pass
-            if not self._process.waitForFinished(8000):
-                self._log("[WARN] Process did not stop gracefully; terminating.", "warn")
-                self._process.terminate()
-                if not self._process.waitForFinished(3000):
-                    self._process.kill()
+        """First click: save and stop. Second click: end without saving."""
+        if self._run.stopping:
+            self._log("Ending now, without saving.", "warn")
+            self._run.end_now()
+        elif self._run.running:
+            self._run.stop()
+            self.pause_btn.setEnabled(False)
+            self.stop_btn.setText("■ End now")
+            self._log("Stopping: saving the tracks found so far. This can take a moment.", "warn")
 
-    def _on_finished(self, exit_code: int, _status):
+    @property
+    def was_stopped(self) -> bool:
+        return self._run.stopping
+
+    def count(self, *states: str) -> int:
+        return sum(1 for r in self._rows if r.state in states)
+
+    def _on_finished(self, exit_code: int):
         if self._frame_timer:
             self._frame_timer.stop(); self._frame_timer = None
-        for r in self._rows:
-            if r.state in ("running", "queued"):
-                was_running = r.state == "running"
-                if exit_code == 0:
-                    # Process exited cleanly but this row never reported
-                    # its own completion line (e.g. a plain successful
-                    # exit that raced the last stdout read) - trust the
-                    # process's own exit code over a stale row state.
-                    r.set_state("done"); r.set_ratio(1.0)
-                    r.set_sub(f"done · {r.tracks} tracks")
-                else:
-                    r.set_state("failed")
-                    r.set_sub("interrupted" if was_running else "not started")
+        for r in self._rows:                       # only if the run ended without saying how
+            if r.state == "running":
+                self._show_outcome(r, {"status": run_control.STOPPED if self._run.stopping else run_control.FAILED,
+                                       "detail": "Polytrack ended unexpectedly"})
+            elif r.state == "queued":
+                self._show_outcome(r, {"status": run_control.NOT_STARTED})
         self._update_whole()
         self.stop_btn.setEnabled(False)
         self.pause_btn.setEnabled(False)
-        failed = sum(1 for r in self._rows if r.state == "failed")
-        if exit_code == 0 and not failed:
-            self._log("[OK] Processing complete.", "ok")
-        elif exit_code == 0:
-            self._log(f"[WARN] Processing finished with {failed} failed video(s) - see above.", "warn")
+        self.stop_btn.setText("■ Stop")
+        problems = self.count(run_control.FAILED, run_control.INCOMPLETE)
+        if self._run.stopping:
+            self._log("Stopped.", "warn")
+        elif exit_code == run_control.EXIT_SETUP:
+            self._log("Nothing was run. See the message above.", "err")
+        elif problems:
+            self._log(f"Finished. {problems} video(s) need your attention; see above.", "warn")
+        elif exit_code == run_control.EXIT_OK:
+            self._log("Finished.", "ok")
         else:
-            self._log(f"[ERROR] Exited with code {exit_code}.", "err")
-        if exit_code == 0 and get_path(self._config, ["stitching", "enabled"]):
+            self._log(f"Polytrack ended unexpectedly (exit code {exit_code}).", "err")
+        usable = self.count(run_control.DONE, run_control.INCOMPLETE, run_control.SKIPPED)
+        if (exit_code in (run_control.EXIT_OK, run_control.EXIT_SOME_FAILED) and usable
+                and get_path(self._config, ["stitching", "enabled"])):
             self._run_stitching(exit_code)
         else:
             self._cleanup_tmp()
@@ -2874,7 +2749,11 @@ class ProcessingScreen(BackgroundMixin, QWidget):
         self._stitch_process.readyReadStandardOutput.connect(
             lambda: self._log(bytes(self._stitch_process.readAllStandardOutput()).decode(errors="replace").rstrip(), "text_dim"))
 
-        def _finish(code, _status):
+        def _finish(code, _status=None):
+            if self._stitch_process is None:
+                return
+            self._stitch_process.deleteLater()
+            self._stitch_process = None
             if code == 0:
                 self._log("[OK] Stitching complete.", "ok")
             else:
@@ -2883,8 +2762,9 @@ class ProcessingScreen(BackgroundMixin, QWidget):
             self.runFinished.emit(run_exit_code)
 
         self._stitch_process.finished.connect(_finish)
+        # A process that cannot start never emits `finished`.
         self._stitch_process.errorOccurred.connect(
-            lambda err: self._log(f"[ERROR] Stitching QProcess: {err}", "err"))
+            lambda err: _finish(-1) if err == QProcess.ProcessError.FailedToStart else None)
         args = [str(script), tracks_dir]
         if self._config_path:
             args += ["--config", self._config_path]
@@ -3026,6 +2906,7 @@ class PolytrackApp(QMainWindow):
         # see SetupScreen.current_config() for that case.
         self._config: dict | None = None
         self._config_path: str | None = None
+        self._quit_when_finished = False
 
         # SetupScreen ran its own _autoload() inside __init__(), before the
         # signal connect above existed, so its first emission was missed -
@@ -3043,21 +2924,26 @@ class PolytrackApp(QMainWindow):
             self.header.run_pill.set_tone("text_dim", f"● {count} videos detected")
 
     def closeEvent(self, event):  # noqa: N802
-        proc = self.processing._process
-        if proc is not None and proc.state() != QProcess.ProcessState.NotRunning:
-            resp = QMessageBox.question(
-                self, "Processing in progress",
-                "A tracking run is still in progress. Stop it and quit?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if resp != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
-            # Not terminate()/kill(): _stop() sends SIGINT so main.py's
-            # handler saves in-progress tracks and finalizes the output
-            # video before the process actually exits.
+        if not self.processing.busy:
+            event.accept()
+            return
+        event.ignore()
+        if self._quit_when_finished:
+            return
+        resp = QMessageBox.question(
+            self, "Processing in progress",
+            "A run is still in progress. Stop it and quit?\n\n"
+            "The tracks found so far are saved first, so the window closes after a moment.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if resp != QMessageBox.StandardButton.Yes:
+            return
+        self._quit_when_finished = True
+        self.header.run_pill.set_tone("warn", "● saving, then quitting")
+        if self.processing.busy:
             self.processing._stop()
-        event.accept()
+        else:                              # it finished while the question was open
+            self.close()
 
     def _goto_stage(self, idx: int):
         if idx == 2:
@@ -3067,6 +2953,13 @@ class PolytrackApp(QMainWindow):
 
     def _on_continue(self, config_path: str, config: dict, skip_existing: bool = False,
                       num_workers: int = 1, gpu_ids: str = ""):
+        if self.processing.busy:
+            Path(config_path).unlink(missing_ok=True)      # the temporary copy made for this run
+            QMessageBox.information(self, "A run is in progress",
+                                    "Polytrack is still processing your videos. "
+                                    "Wait for it to finish, or stop it, before starting another run.")
+            self._goto_stage(1)
+            return
         self._config_path = config_path
         self._config = config
         self._goto_stage(1)
@@ -3074,11 +2967,17 @@ class PolytrackApp(QMainWindow):
         self.processing.start_run(config_path, config, skip_existing, num_workers, gpu_ids)
 
     def _on_run_finished(self, exit_code: int):
-        failed = sum(1 for r in self.processing._rows if r.state == "failed")
-        if exit_code != 0:
+        if self._quit_when_finished:
+            self.close()
+            return
+        run = self.processing
+        problems = run.count(run_control.FAILED, run_control.INCOMPLETE)
+        if run.was_stopped:
+            self.header.run_pill.set_tone("warn", "● run stopped")
+        elif exit_code not in (run_control.EXIT_OK, run_control.EXIT_SOME_FAILED):
             self.header.run_pill.set_tone("err", "● run failed")
-        elif failed:
-            self.header.run_pill.set_tone("warn", f"● run complete - {failed} failed")
+        elif problems:
+            self.header.run_pill.set_tone("warn", f"● finished, {problems} need attention")
         else:
             self.header.run_pill.set_tone("ok", "● run complete")
 

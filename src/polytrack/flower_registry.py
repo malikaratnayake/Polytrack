@@ -20,6 +20,8 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from polytrack.videos import find_result_files
+
 REGISTRY_COLUMNS = ("site_flower", "cx", "cy", "radius", "videos_seen")
 MAP_COLUMNS = ("video", "flower_num", "site_flower")
 
@@ -89,6 +91,6 @@ def build_registry(runs_root: Path, match_distance: float = 40.0) -> FlowerRegis
     """Register every *_flower_positions.csv under runs_root, in folder-name
     order (which is time order for timestamped names)."""
     registry = FlowerRegistry(match_distance)
-    for path in sorted(Path(runs_root).rglob("*_flower_positions.csv"), key=lambda p: p.parent.name):
+    for path in sorted(find_result_files(runs_root, "*_flower_positions.csv"), key=lambda p: p.parent.name):
         registry.add_video(path.parent.name, read_positions(path))
     return registry

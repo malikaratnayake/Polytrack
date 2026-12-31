@@ -38,6 +38,7 @@ from scipy.optimize import linear_sum_assignment
 from polytrack.track_verification import is_verified, track_spread
 from polytrack.validation.discovery import discover_verification_rows, norm_path
 from polytrack.validation.tracks import load_track_csv, track_points_by_frame
+from polytrack.videos import find_result_files
 
 STITCH_METHOD = "stitch"
 
@@ -169,7 +170,7 @@ def _parse_species(stem: str) -> str | None:
 
 def discover_track_csvs(tracks_dir: Path) -> list[Path]:
     paths = []
-    for path in sorted(Path(tracks_dir).rglob("*.csv")):
+    for path in find_result_files(tracks_dir, "*.csv"):
         if any(path.stem.endswith(suffix) for suffix in _NON_TRACK_SUFFIXES):
             continue
         paths.append(path)
