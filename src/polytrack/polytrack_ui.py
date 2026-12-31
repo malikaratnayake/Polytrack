@@ -323,6 +323,9 @@ class SetupScreen(BackgroundMixin, QWidget):
             # loaded, so loading a config that omits the key restores it
             # instead of keeping the previously loaded config's value.
             "initial_checked": control.isChecked() if kind == "bool" else None,
+            "initial": control.value() if kind.startswith("num") and hasattr(control, "value") else
+            control.current() if kind.startswith("seg") else None,
+            "written": False,
         })
         return control
 
@@ -1350,15 +1353,20 @@ class SetupScreen(BackgroundMixin, QWidget):
                 return [float(x.strip()) for x in txt.split(",") if x.strip()]
             except ValueError:
                 return txt  # left as-is; _collect()'s try/except reports it
-        return None  # detector_toggle: never optional, not read via this path
+        if kind == "detector_toggle":
+            return bool(ctrl.isChecked())
+        return None
 
     def _populate(self):
         cfg = self._config
         for b in self._bindings:
             ctrl, path, kind, opts = b["control"], b["path"], b["kind"], b["opts"]
             val = get_path(cfg, path)
+            b["written"] = False
             try:
-                if kind == "bool":
+                if val is None and b["initial"] is not None:
+                    (ctrl.set_value if kind.startswith("num") else ctrl.set_current)(b["initial"])
+                elif kind == "bool":
                     if val is not None:
                         ctrl.setChecked(bool(val))
                     elif b.get("initial_checked") is not None:
@@ -1403,15 +1411,21 @@ class SetupScreen(BackgroundMixin, QWidget):
                     ctrl.setChecked(opts["value"] in dets)
             except Exception:
                 pass
-            if b["optional"]:
-                try:
-                    b["populated_value"] = self._read_widget_value(ctrl, kind, opts)
-                except Exception:
-                    b["populated_value"] = None
+            b["populated_value"] = self._read_widget_value(ctrl, kind, opts)
         self._refresh_tags()
         self._refresh_flower_tags()
         self._refresh_zone()
         self._on_source_changed(get_path(cfg, ["directories", "source"]) or "")
+
+    def _restore(self, path) -> None:
+        """Put one key back to how it was loaded, which can be absent."""
+        loaded = get_path(self._config_as_loaded, path)
+        if loaded is not None:
+            set_path(self._config, path, copy.deepcopy(loaded))
+            return
+        parent = get_path(self._config, path[:-1]) if len(path) > 1 else self._config
+        if isinstance(parent, dict):
+            parent.pop(path[-1], None)
 
     def _collect(self) -> list[str]:
         cfg = self._config
@@ -1421,19 +1435,18 @@ class SetupScreen(BackgroundMixin, QWidget):
             try:
                 if hasattr(ctrl, "_on_edit"):
                     ctrl._on_edit()
-                if b["optional"] and get_path(self._config_as_loaded, path) is None:
-                    # Was absent when this config was loaded (or this is a
-                    # brand-new template - _config_as_loaded is {} then, so
-                    # every optional field starts "absent" until touched).
-                    # Only write it if the user actually changed it from
-                    # what _populate() displayed. Otherwise saving would
-                    # replace the code's fallback (e.g.
-                    # new_track_pending_match_distance defaults to
-                    # jump_distance[0] when absent) with the widget's
-                    # constructor default.
-                    current = self._read_widget_value(ctrl, kind, opts)
-                    if current == b["populated_value"]:
+                # Only what was changed here is written. A field can show less than
+                # the file holds (one number for several kinds of insect, fewer
+                # decimals), and a key that is missing means "use the code's own
+                # fallback", which is not always what the field displays.
+                if self._read_widget_value(ctrl, kind, opts) == b["populated_value"]:
+                    if b["written"] and kind != "detector_toggle":     # changed, then changed back
+                        self._restore(path)
+                        b["written"] = False
                         continue
+                    if not b["written"]:
+                        continue
+                b["written"] = True
                 if kind == "bool":
                     set_path(cfg, path, bool(ctrl.isChecked()))
                 elif kind == "seg":

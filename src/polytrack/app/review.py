@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QComboBox, QListWidget, QListWidgetItem, QVBoxLayout
 
@@ -25,7 +25,6 @@ class ReviewPage(Page):
         self.shown: list[answers.Insect] = []
         self.current: answers.Insect | None = None
         self._loading = False
-        self.unsure = 0
 
         self.heading = heading("Is this an insect?")
         self.lead = text("")
@@ -70,25 +69,44 @@ class ReviewPage(Page):
         middle.setStretch(0, 3)
         middle.setStretch(1, 1)
         self.box.addLayout(middle, 1)
-        self.box.addLayout(row(None, button("See results", lambda: window.go("results"), "primary")))
+        self.back_button = button("Back to the last answer", self._back)
+        self.back_button.setToolTip("Ctrl+Z")
+        self.back_button.setEnabled(False)
+        self.box.addLayout(row(self.back_button, None, button("See results", lambda: window.go("results"), "primary")))
 
         for key, _words, letter in ANSWERS:
-            self._shortcut(letter, lambda k=key: self.answer(k))
-        self._shortcut("Space", lambda: self.player._toggle())
+            self._shortcut(letter, lambda k=key: self.answer(k)).setAutoRepeat(False)    # one press, one answer
+        self._shortcut(QKeySequence.StandardKey.Undo, self._back)
+        self.list.installEventFilter(self)
 
-    def _shortcut(self, keys: str, do):
+    def _shortcut(self, keys, do) -> QShortcut:
         s = QShortcut(QKeySequence(keys), self)
         s.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         s.activated.connect(do)
+        return s
+
+    def keyPressEvent(self, e):  # noqa: N802
+        if e.key() == Qt.Key.Key_Space and not e.isAutoRepeat():
+            self.player._toggle()
+        else:
+            super().keyPressEvent(e)
+
+    def eventFilter(self, _list, e):  # noqa: N802
+        if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Space:
+            self.keyPressEvent(e)
+            return True
+        return False
 
     # ---- loading
     def load(self, project):
         super().load(project)
-        self.insects, self.current, self._loading, self.unsure = [], None, False, 0
+        self.insects, self.current, self._loading, self._last = [], None, False, None
+        self.back_button.setEnabled(False)
         self._fill()
 
     def enter(self):
         self.refresh()
+        self.list.setFocus()
 
     def leave(self):
         self.player.view.pause()
@@ -102,10 +120,13 @@ class ReviewPage(Page):
             self._fill()
             return
         self._loading = True
-        project = self.project
+        project, given = self.project, self._given
 
         def then(result, error):
             if project is not self.project:
+                return
+            if given != self._given:                 # answered meanwhile, so this is out of date
+                self.refresh()
                 return
             self._loading = False
             if error is not None:
@@ -121,9 +142,9 @@ class ReviewPage(Page):
 
     def note(self):
         if self.project is None or not self.insects:
-            return False, "After a run"
+            return False, "No insects found" if self.window_.run_page.note()[0] and not self._loading else "After a run"
         left = sum(i.needs_a_look for i in self.insects)
-        return left == 0, f"{left:,} to look at" if left else "Nothing left to look at"
+        return left == 0 and self.window_.run_page.note()[0], f"{left:,} to look at" if left else "Nothing left to look at"
 
     # ---- the list
     def _fill(self, keep: Path | None = None):
@@ -159,7 +180,8 @@ class ReviewPage(Page):
         if self._loading and not total:
             words = "Reading the results…"
         elif not total:
-            words = "There are no insects to look at yet. They appear here after a run."
+            words = "No insects were found, so there is nothing to look at." if self.window_.run_page.note()[0] else \
+                "There are no insects to look at yet. They appear here after a run."
         elif not left:
             words = "Nothing is left to answer. You can look at any insect again by choosing “All”."
         else:
@@ -200,6 +222,9 @@ class ReviewPage(Page):
             set_tone(self.lead, "err")
             self.buttons[key].setChecked(insect.answer == key)
             return
+        self._given += 1
+        self._last = insect
+        self.back_button.setEnabled(True)
         at = self.list.currentRow()
         self.list.item(at).setText(self._line(insect))
         self._words()
@@ -212,6 +237,20 @@ class ReviewPage(Page):
         else:
             for k, b in self.buttons.items():
                 b.setChecked(k == key)
+
+    _given = 0
+    _last: answers.Insect | None = None
+
+    def _back(self):
+        """Return to the insect that was answered last, to answer it again."""
+        if self._last is None:
+            return
+        for which in (self.filter.currentIndex(), 2):
+            if self._last.path not in [i.path for i in self.shown]:
+                self.filter.setCurrentIndex(which)
+        at = next((n for n, i in enumerate(self.shown) if i.path == self._last.path), None)
+        if at is not None:
+            self.list.setCurrentRow(at)
 
     def _half_speed(self):
         slow = self.player.view.speed == 1.0

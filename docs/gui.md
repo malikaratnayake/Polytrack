@@ -32,7 +32,7 @@ For your own videos, click **New project**.
 
 ## The steps
 
-The steps are on the left. A tick means the step is really finished. You can go back
+The steps are on the left. A tick means the step is finished for every video that can be opened. You can go back
 to any step, and to Home by clicking **Polytrack** at the top.
 
 ### Setup
@@ -96,10 +96,11 @@ Plays the clip of each insect Polytrack was unsure about, and says why.
 |---|---|---|
 | **Insect** | J | Counted as confirmed |
 | **Not an insect** | L | Left out, with its visits |
-| **Unsure** | K | Stays unsure |
+| **Unsure** | K | Counted as unsure |
 
 Space plays and pauses. After an answer the next insect opens. Every answer is saved at
-once, and you can change it: choose **Answered** or **All** in the list. If you track the
+once, and you can change it: **Back to the last answer** (Ctrl or ⌘ with Z) returns to the
+previous insect, and **Answered** or **All** in the list shows the others. If you track the
 videos again, an answer is kept where the same insect is found again.
 
 You do not have to answer all of them. Confirmed and unsure insects are always shown
@@ -112,7 +113,7 @@ visits by flower. Click a kind, or double-click a flower, to see the clips behin
 number. Activity is shown by hour of the day if every file name contains the time of
 recording (such as `Site_20260512_091530.mp4`).
 
-**Export spreadsheets** saves `visits.csv` and `summary.csv` where you like; they are in
+**Export spreadsheets** asks before it replaces older ones. It saves `visits.csv` and `summary.csv` where you like; they are in
 the results folder as well. [Understanding your results](results.md) explains every
 column. Visit counts are provisional: read that page before you publish.
 
@@ -131,8 +132,9 @@ reference](configuration.md) lists every setting.
 ## Text size, colours and keyboard
 
 The **View** menu has larger and smaller text (Ctrl or ⌘ with + and −) and a light or dark
-appearance. Everything works from the keyboard: Tab moves, Space or Enter presses, and
-the arrow keys choose within a list.
+appearance. The app works from the keyboard: Tab moves, Space or Enter presses, and the
+arrow keys choose within a list. Only drawing an area to ignore needs a mouse; its position
+can also be typed in Settings, under Insects.
 
 ## Improve the detection from your answers
 

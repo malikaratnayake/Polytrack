@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QHeaderView, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout,
+    QAbstractItemView, QDialog, QFileDialog, QHeaderView, QMessageBox, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout,
     QWidget,
 )
 
@@ -369,7 +369,7 @@ class ResultsPage(Page):
         if self.found is None:
             return False, ""
         done = self._finished_videos()
-        return done > 0, f"{plural(done, 'video')}" if done else "None yet"
+        return done > 0 and self.window_.run_page.note()[0], f"{plural(done, 'video')}" if done else "None yet"
 
     def _finished_videos(self) -> int:
         return len({s["video"] for s in self.found["summary"] if s["status"] in ("finished", "incomplete")})
@@ -490,8 +490,14 @@ class ResultsPage(Page):
 
     def _export(self):
         folder = QFileDialog.getExistingDirectory(self, "Where should the spreadsheets go?", str(Path.home()))
-        if folder:
-            self.export_to(folder)
+        if not folder:
+            return
+        there = [n for n in ("visits.csv", "summary.csv") if (Path(folder) / n).exists()]
+        if there and QMessageBox.question(
+                self, "Replace the spreadsheets?", f"{folder} already has {' and '.join(there)}, perhaps from another "
+                "project. Replace them?") != QMessageBox.StandardButton.Yes:
+            return
+        self.export_to(folder)
 
     def export_to(self, folder: str) -> None:
         from polytrack.tables import write_tables

@@ -15,7 +15,7 @@ them yourself: `polytrack export my_project.yaml`.
 | `video` | The video, with its sub-folder if there is one |
 | `insect` | The insect's track in that video |
 | `species` | As named in your settings |
-| `confirmed` | `yes` if the insect detector recognised the insect often enough, or you answered *Insect* in the app's Review |
+| `confirmed` | `yes` if the insect detector recognised the insect often enough, or you answered *Insect* in the app's Review. An answer of *Unsure* makes it `no` |
 | `flower`, `flower_species` | The flower's number in that video, and its species |
 | `start_s`, `end_s`, `seconds` | Seconds from the start of the video, and how long the stay lasted |
 | `start_time` | Date and time, if the file name contains them (such as `20260512_091530`) |

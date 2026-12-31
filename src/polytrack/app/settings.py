@@ -45,7 +45,7 @@ class SettingsPage(Page):
             return False
         if config == self._opened:
             return True
-        return self.window_.save_project(copy.deepcopy(config))
+        return self.window_.save_project(copy.deepcopy(config), leaving=True)
 
     def _undo(self):
         self.editor.set_config(self._opened)

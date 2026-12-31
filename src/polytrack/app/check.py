@@ -97,6 +97,7 @@ class CheckPage(Page):
         self.undo_button = button("Go back to the original settings", self._undo, "link", small=True)
         side.box.addLayout(row(self.undo_button, None))
         side.box.addStretch(1)
+        self.player.view.drawing_cancelled.connect(self._refresh)
         middle = row(left, side, spacing=20)
         middle.setStretch(0, 3)
         middle.setStretch(1, 2)
@@ -130,8 +131,8 @@ class CheckPage(Page):
             self._reset()
             self.base = copy.deepcopy(self.project.config)
         self._refresh()
-        if self._shown_for != self._wanted() and not self.run.running:
-            self._start()
+        if self._shown_for != self._wanted():
+            self._start()                            # ends a check of other settings first
 
     def leave(self):
         self.player.view.pause()
@@ -142,7 +143,10 @@ class CheckPage(Page):
         self.run.end_now()
 
     def _accepted(self) -> bool:
-        return remembered().value(f"checked/{self._key()}", "") == self.project.fingerprint()
+        return remembered().value(f"checked/{self._key()}", "") == self._what_was_checked()
+
+    def _what_was_checked(self) -> str:
+        return f"{self.project.fingerprint()} {self.project.source}"
 
     def _key(self) -> str:
         return str(self.project.path).replace("/", "|").replace("\\", "|")
@@ -154,7 +158,7 @@ class CheckPage(Page):
             return False, "Checking…"
         if self._accepted():
             return True, "Looks good"
-        return False, "Settings changed since" if remembered().value(f"checked/{self._key()}", "") else "Not done yet"
+        return False, "Changed since" if remembered().value(f"checked/{self._key()}", "") else "Not done yet"
 
     # ---- the short run
     def _wanted(self) -> dict:
@@ -316,6 +320,7 @@ class CheckPage(Page):
         else:
             self.player.view.pause()
             self.player.view.start_drawing()
+            self.player.view.setFocus()              # so that Esc reaches it
             self._refresh()
 
     def _area_drawn(self, area: list):
@@ -329,7 +334,7 @@ class CheckPage(Page):
         self.base = copy.deepcopy(self.project.config)
         self.sensitivity, self.windy, self.zone = 0, False, None
         self._shown_for = self._wanted()
-        remembered().setValue(f"checked/{self._key()}", self.project.fingerprint())
+        remembered().setValue(f"checked/{self._key()}", self._what_was_checked())
         self.changed.emit()
         self.window_.go("run")
         self.window_.run_page.start()

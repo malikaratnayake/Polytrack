@@ -242,6 +242,10 @@ class RunPage(Page):
         if self.busy:
             return
         self.question.hide()
+        if self.project.needs_output:
+            self._result, self._result_tone = "Choose a folder for the results in Setup first.", "err"
+            self._refresh()
+            return
         self._result, self._last_error, self._other_settings = "", "", 0
         self.log.clear()
         args = ["--config", str(self.project.path), "--override-output" if again else "--skip-existing"]
@@ -290,6 +294,7 @@ class RunPage(Page):
                 v.detail = f"{plural(e['tracks'], 'insect')} so far"
             elif kind == "video_finished":
                 self._ended(v, e)
+                self.changed.emit()
             self._show(self.videos.index(v))
         self._refresh()
 
@@ -433,7 +438,8 @@ class RunPage(Page):
         busy, share = self.busy, self._share()
         done, total = self._count(*FINISHED), len(self.videos)
         self.heading.setText(("Saving…" if self.run.stopping else "Paused" if self.run.paused else "Tracking your videos")
-                             if busy else "All videos are tracked" if total and done == total else "Run")
+                             if busy else "All videos are tracked" if total and self._count(run_control.INCOMPLETE) == 0 and done == total
+                             else "The run is finished" if total and done == total else "Run")
         tone = "text_sec"
         if busy:
             words = "You can keep using your computer. Results are saved after each video."

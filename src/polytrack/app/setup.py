@@ -25,7 +25,7 @@ SLOW_LIST = 300             # above this many videos, only the first ones are op
 
 
 def look_at_videos(source: str) -> dict:
-    """{"count", "minutes", "bad": [names], "checked", "ignored"}"""
+    """{"count", "seconds", "bad": [names], "checked", "ignored", "nested"}"""
     from polytrack.video_check import check_video
     search = find_videos(source)
     seconds, bad = 0.0, []
@@ -36,7 +36,16 @@ def look_at_videos(source: str) -> dict:
         elif result["fps"] > 0:
             seconds += result["frames"] / result["fps"]
     return {"count": len(search.videos), "seconds": seconds, "bad": bad,
+            "nested": any(Path(v).parent != Path(source) for v in search.videos) and Path(source).is_dir(),
             "checked": min(len(search.videos), SLOW_LIST), "ignored": search.ignored_in_subfolders}
+
+
+def _can_write(folder: str) -> bool:
+    """Whether `folder` can be made and written to. Makes nothing."""
+    nearest = Path(folder)
+    while not nearest.exists() and nearest != nearest.parent:
+        nearest = nearest.parent
+    return nearest.is_dir() and os.access(nearest, os.W_OK)
 
 
 class DropArea(QFrame):
@@ -77,6 +86,7 @@ class ModelChoice(QWidget):
         self.reading = False
         self._boxes: dict[int, TickBox] = {}
         self._wanted: list[int] | None = None       # None: all of them
+        self.touched = False                        # changed by the user since set()
         self._labels: dict[int, str] = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -94,7 +104,7 @@ class ModelChoice(QWidget):
 
     def set(self, model: str | None, labels: list[str] | None = None, classes: list[int] | None = None) -> None:
         """Without labels and classes, everything the file knows is chosen."""
-        self.model, self.names = model or None, None
+        self.model, self.names, self.touched = model or None, None, False
         self._wanted = list(classes) if classes is not None else None
         self._labels = dict(zip(classes or [], labels or []))
         self.reading = bool(self.model) and Path(self.model).is_file()
@@ -116,6 +126,7 @@ class ModelChoice(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, f"Choose the {self.what} recognition file", str(start), MODEL_FILES)
         if path:
             self.set(path)
+            self.touched = True
             self.changed.emit()
 
     def _show(self):
@@ -137,12 +148,16 @@ class ModelChoice(QWidget):
             for i, name in self.names.items():
                 box = TickBox(name.replace("_", " "))
                 box.setChecked(self._wanted is None or i in self._wanted)
-                box.toggled.connect(lambda _on: self.changed.emit())
+                box.toggled.connect(self._ticked)
                 self._boxes[i] = box
             self.kinds.addLayout(grid(list(self._boxes.values()), 3))
         self.state.setText(words)
         self.starter_button.setVisible(not self.model)
         self.choose_button.setText("Choose another file…" if self.model else "Choose recognition file…")
+
+    def _ticked(self, _on):
+        self.touched = True
+        self.changed.emit()
 
     def answer(self) -> tuple[list[str], list[int]]:
         """(labels, classes) chosen."""
@@ -275,6 +290,7 @@ class SetupPage(Page):
 
     def load(self, project) -> None:
         super().load(project)
+        self._loaded = project.config
         self.heading.setText("Setup")
         self._output_chosen = True
         insects, flowers = project.config["insect_tracking"], project.config["flower_tracking"]
@@ -283,22 +299,26 @@ class SetupPage(Page):
         self.insects.set(dl.get("model") if known else None, insects.get("labels") if known else None,
                          insects.get("classes") if known else None)
         (self.by_kind if known else self.by_movement).setChecked(True)
-        self._annotated = flowers.get("position_source") == "annotation" and bool(flowers.get("track"))
+        self._annotated = flowers.get("position_source") == "annotation" and bool(flowers.get("annotation_directory"))
         used = bool(flowers.get("track")) and not self._annotated
         self.flowers.set((flowers.get("detector_properties") or {}).get("model") if used else None,
                          flowers.get("labels") if used else None, flowers.get("classes") if used else None)
         (self.flowers_yes if flowers.get("track") else self.flowers_no).setChecked(True)
         self.output = project.output
         self.set_videos(project.source)
-        self._before = self._answers()
+        self._before = self._choices()
 
     _annotated = False
-    _before: dict | None = None
+    _before: tuple = ()
+    _loaded: dict | None = None                     # the settings this form was filled from
 
     def set_videos(self, path: str) -> None:
         self.videos, self.info = str(path), None
         if not self._output_chosen and path:
             self.output = str(new_project.default_output(path))
+            if not _can_write(self.output):          # the top folder of a camera card, for example
+                from polytrack.resources import user_config_dir
+                self.output = str(user_config_dir() / Path(self.output).name)
         if self.project is None and not self._name_chosen and path:
             self.name.setText(Path(path).stem if Path(path).is_file() else Path(path).name)
         self._describe_videos()
@@ -381,6 +401,10 @@ class SetupPage(Page):
             return "Choose a folder that contains videos."
         if len(self.info["bad"]) == self.info["count"]:
             return "None of these videos can be opened."
+        if self.output and not _can_write(self.output):
+            return f"Results cannot be saved in {self.output}. Choose another folder."
+        if not self.output and self.project is not None and self.info["nested"]:
+            return "Choose a folder for the results."
         if self.by_kind.isChecked() and self.insects.problem():
             return self.insects.problem()
         if self.flowers_yes.isChecked() and not self._keeps_annotations() and self.flowers.problem():
@@ -405,6 +429,9 @@ class SetupPage(Page):
         self.output_state.setText(f"Results will be saved in {self.output}" if self.output
                                   else "Results will be saved beside the videos." if self.videos else
                                   "Results are saved beside your videos unless you choose another folder.")
+        if self.project is None and self.output and (Path(self.output) / "Polytrack").is_dir():
+            self.output_state.setText(self.output_state.text() + ". It already holds results, which this project will "
+                                      "share. Choose another folder to keep them apart.")
         self.output_button.setEnabled(bool(self.videos))
         problem = self._problem()
         self.problem.setText(problem)
@@ -416,6 +443,8 @@ class SetupPage(Page):
         self.changed.emit()
 
     def enter(self):
+        if self.project is not None and self.project.config is not self._loaded:
+            self.load(self.project)                  # changed in Settings or Check, or not saved here
         self._refresh()
 
     def note(self):
@@ -433,27 +462,42 @@ class SetupPage(Page):
                 "flowers": "annotated" if visits and self._keeps_annotations() else
                 (self.flowers.model, *self.flowers.answer()) if visits else (None, [], [])}
 
+    def _choices(self) -> tuple:
+        return self.by_kind.isChecked(), self.flowers_yes.isChecked()
+
     def _save_existing(self) -> bool:
         """Write what was changed here, and nothing else."""
         now, config = self._answers(), copy.deepcopy(self.project.config)
+        kinds, visits = self._choices()
+        insects = kinds != self._before[0] or (kinds and self.insects.touched)
+        flowers = visits != self._before[1] or (visits and self.flowers.touched)
+        # What is not complete yet cannot be saved, but the folders still can.
+        problem = ""
+        if insects and kinds and self.insects.problem():
+            problem, insects = self.insects.problem(), False
+        if flowers and visits and not self._keeps_annotations() and self.flowers.problem():
+            problem, flowers = self.flowers.problem(), False
+        if problem and not self.window_.may_discard(f"{problem} Without that, this change is not saved."):
+            return False
         for key in ("source", "output"):
             value = now["videos" if key == "source" else key]
             if value != str(config["directories"].get(key) or ""):
                 config["directories"][key] = value
-        before = self._before or {}
-        if now["insects"] != before.get("insects"):
+        if insects:
             project_file.set_insects(config, *now["insects"])
-        if now["flowers"] != before.get("flowers") and now["flowers"] != "annotated":
+        if flowers and now["flowers"] == "annotated":
+            project_file.use_annotated_flowers(config)
+        elif flowers:
             project_file.set_flowers(config, *now["flowers"])
-        if config == self.project.config:
-            return True
-        if not self.window_.save_project(config):
+        if config != self.project.config and not self.window_.save_project(config, leaving=True):
             return False
-        self._before = now
+        self._before, self.insects.touched, self.flowers.touched = (kinds, visits), False, False
+        saved = config == self.project.config and not problem
+        self._loaded = self.project.config if saved else None     # None: show what is saved when coming back
         return True
 
     def leave(self) -> bool:
-        if self.project is not None and not self.window_.busy and not self._problem():
+        if self.project is not None and not self.window_.busy:
             return self._save_existing()
         return True
 

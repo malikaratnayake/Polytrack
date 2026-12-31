@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
-from polytrack.uikit import PAL, PolyButton, _label, register_style, rgba
+from polytrack.uikit import PAL, EnterButton, PolyButton, _label, register_style, rgba
 
 
 def remembered() -> QSettings:
@@ -132,7 +132,7 @@ def row(*items, spacing: int = 10) -> QHBoxLayout:
     return lay
 
 
-class ChoiceButton(QPushButton):
+class ChoiceButton(EnterButton):
     """A large button with a title and an explanation below it."""
 
     def __init__(self, title: str, note: str = "", variant: str = "choice", parent=None):

@@ -45,7 +45,8 @@ Unconfirmed tracks may be shadows, leaves or insects the detector was unsure
 about. With motion detection alone, nothing can be confirmed automatically.
 
 Your answers in the app's Review step count: "Insect" makes a track confirmed,
-and "Not an insect" removes the track and its visits from both tables.
+"Unsure" makes it unconfirmed, and "Not an insect" removes the track and its
+visits from both tables.
 
 visits.csv: one row for each stay on a flower
   video            the video, with its sub-folder if there is one
@@ -99,7 +100,7 @@ def _tracks(folder: Path) -> list[dict]:
             "file": path.relative_to(folder.resolve()).as_posix(),
             "insect": name[len(folder.name) + 1:] if name.startswith(folder.name + "_") else name,
             "species": _parse_species(name, folder.name) or "",
-            "confirmed": "yes" if row["verified"] or answer == "insect" else "no",
+            "confirmed": "yes" if answer == "insect" or (row["verified"] and answer != "unsure") else "no",
             "answer": answer or "",
         }
     return list(tracks.values())
@@ -236,7 +237,7 @@ def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]
 # video to a large results folder stays quick. They are used only while every
 # file they were made from is unchanged.
 _CACHE = ".tables.json"
-_CACHE_VERSION = 3                       # raise it whenever the counting changes
+_CACHE_VERSION = 4                       # raise it whenever the counting changes
 
 
 def _fingerprint(folder: Path) -> list:

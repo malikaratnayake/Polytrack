@@ -47,6 +47,12 @@ class Project:
         return folder if folder.is_dir() else None
 
     @property
+    def needs_output(self) -> bool:
+        """True if each sub-folder would get its own results, which cannot be shown together."""
+        return not self.output and Path(self.source).is_dir() and \
+            any(Path(v).parent != Path(self.source) for v in self.videos)
+
+    @property
     def videos(self) -> list[str]:
         return find_videos(self.source).videos if self.source else []
 
@@ -138,10 +144,18 @@ def set_insects(config: dict, model: str | None, labels: list[str], classes: lis
         if values is None and key == "missing_jump_scale_by_class":
             continue
         values = values if isinstance(values, list) else [values if values is not None else default]
-        by_class = dict(zip(old, values)) if len(old) == len(values) else {}
+        if old and len(set(values)) == 1:             # one value for all: also for a new one
+            by_class, default = {}, values[0]
+        else:
+            by_class = dict(zip(old, values)) if len(old) == len(values) else {}
         section[key] = [by_class.get(c, default) for c in classes]
     dl["model"] = model
     insects["labels"], insects["classes"] = labels, classes
+
+
+def use_annotated_flowers(config: dict) -> None:
+    """Record visits with the flower positions that were made by hand."""
+    config["flower_tracking"]["track"] = True
 
 
 def set_flowers(config: dict, model: str | None, labels: list[str], classes: list[int]) -> None:

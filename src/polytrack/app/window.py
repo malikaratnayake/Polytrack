@@ -136,7 +136,7 @@ class Window(QMainWindow):
         side.setFixedWidth(232)
         side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         register_style(side, lambda w: (w.setStyleSheet(f"#side {{ background:{rgba(PAL['bg1'])}; }}"),
-                                        w.setFixedWidth(round(232 * max(1.0, uikit.TEXT_SCALE)))))
+                                        w.setFixedWidth(round(232 * min(1.4, max(1.0, uikit.TEXT_SCALE))))))
         lay = QVBoxLayout(side)
         lay.setContentsMargins(12, 18, 12, 18)
         lay.setSpacing(4)
@@ -230,6 +230,7 @@ class Window(QMainWindow):
     def new_project(self):
         if not self._free() or not self._leave():
             return
+        self._close_tools()
         self.check_page.close_down()
         self.project = None
         self.setup_page.start_new()
@@ -264,6 +265,7 @@ class Window(QMainWindow):
             else:
                 QMessageBox.warning(self, "The project cannot be opened", str(exc))
             return False
+        self._close_tools()
         self.check_page.close_down()
         self.project = project
         remember_project(project.path)
@@ -306,11 +308,20 @@ class Window(QMainWindow):
 
         in_background(lambda: make_sample(folder), then)
 
-    def save_project(self, config: dict) -> bool:
-        """Save the open project's settings. False, with a message, if that fails."""
+    def may_discard(self, words: str) -> bool:
+        """Ask whether to go on without saving a change."""
+        yes = QMessageBox.StandardButton.Discard
+        return QMessageBox.question(self, "Go on without saving?", words, yes | QMessageBox.StandardButton.Cancel,
+                                    QMessageBox.StandardButton.Cancel) == yes
+
+    def save_project(self, config: dict, leaving: bool = False) -> bool:
+        """Save the open project's settings. If that fails: False, with a message;
+        or with `leaving`, True if the user gives the change up."""
         try:
             self.project.save(config)
         except (OSError, SystemExit) as exc:
+            if leaving:
+                return self.may_discard(f"Your changes cannot be saved: {self.project.path} cannot be written ({exc}).")
             QMessageBox.warning(self, "The project was not saved", f"{self.project.path} cannot be written: {exc}")
             return False
         self.update_steps()
@@ -344,6 +355,7 @@ class Window(QMainWindow):
             return
         self.here = "home"
         if not self.busy:
+            self._close_tools()
             self.check_page.close_down()
             self.project = None
         self.home.refresh()
@@ -367,20 +379,31 @@ class Window(QMainWindow):
         if self._quit_when_finished:
             self.close()
             return
-        self.review_page.refresh()
-        if self.here == "results":
-            self.results_page.refresh()
+        if self.here == "home":
+            self.review_page.refresh()
+        else:
+            self.pages[self.here].enter()            # it was locked, or its numbers have changed
+            if self.here != "review":
+                self.review_page.refresh()
         self.update_steps()
 
     # ---- the tools for tuning the detection with answers
     def open_review_tools(self):
         from polytrack.validation.screen import ValidationScreen
+        self._close_tools()
         tools = self._review_tools = ValidationScreen()
         tools.setWindowTitle("Improve the detection from your answers")
         tools.resize(1180, 780)
         tools.sync_from_config(self.project.config)
         tools.configChangeRequested.connect(self._apply_changes)
         tools.show()
+
+    def _close_tools(self):
+        """The tools window belongs to one project."""
+        if self._review_tools is not None:
+            self._review_tools.close()
+            self._review_tools.deleteLater()
+            self._review_tools = None
 
     def _apply_changes(self, changes: list):
         import copy
@@ -403,8 +426,7 @@ class Window(QMainWindow):
                 event.ignore()
                 return
             self.check_page.close_down()
-            if self._review_tools is not None:
-                self._review_tools.close()
+            self._close_tools()
             event.accept()
             return
         event.ignore()

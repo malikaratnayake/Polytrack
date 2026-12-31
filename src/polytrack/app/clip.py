@@ -45,6 +45,8 @@ class ClipView(QWidget):
     playing_changed = Signal(bool)
     area_drawn = Signal(list)              # [left, top, right, bottom] in video pixels
 
+    drawing_cancelled = Signal()
+
     TRAIL = 75                             # frames of the path that stay visible
 
     def __init__(self, parent=None):
@@ -198,6 +200,7 @@ class ClipView(QWidget):
             self.pause() if self.playing else self.play()
         elif e.key() == Qt.Key.Key_Escape and self.drawing:
             self.stop_drawing()
+            self.drawing_cancelled.emit()
         else:
             super().keyPressEvent(e)
 

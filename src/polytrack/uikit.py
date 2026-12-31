@@ -249,7 +249,18 @@ class GlassPanel(QFrame):
 # PolyButton – push button (primary / ghost / danger); drawn by app_stylesheet()
 # ---------------------------------------------------------------------------
 
-class PolyButton(QPushButton):
+class EnterButton(QPushButton):
+    """Enter presses it too, not only Space."""
+
+    def keyPressEvent(self, e):  # noqa: N802
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not e.isAutoRepeat():
+                self.click()
+        else:
+            super().keyPressEvent(e)
+
+
+class PolyButton(EnterButton):
 
     def __init__(self, text: str = "", variant: str = "primary",
                  small: bool = False, parent=None):

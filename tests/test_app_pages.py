@@ -3,11 +3,13 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 from app_helpers import until, window  # noqa: F401
 from batch_helpers import REPO_ROOT, make_clip
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QInputDialog, QMessageBox
+from PySide6.QtWidgets import QInputDialog, QMessageBox, QPushButton
 
 from polytrack.app import home, results
 from polytrack.app.project_file import Project
@@ -207,3 +209,164 @@ def test_every_control_has_a_name_for_screen_readers(window, project):  # noqa: 
                 if not (w.accessibleName() or (isinstance(w, QAbstractButton) and w.text())):
                     unnamed.append((type(page).__name__, type(w).__name__, type(w.parent()).__name__))
     assert not unnamed
+
+
+def _edit(path, change):
+    config = load_config(path)
+    change(config)
+    path.write_text(yaml.safe_dump(config))
+
+
+def test_settings_keep_what_they_cannot_show(window, project):  # noqa: F811
+    """One number for two kinds, more decimals, and missing keys, after another project was open."""
+    window.open_project(project)
+    window.go("settings")
+    window.go_home()
+
+    def change(config):
+        insects = config["insect_tracking"]
+        insects["detectors"] = ["fgbg_detection", "dl_detection"]
+        insects["detector_properties"]["dl_detection"]["detection_confidence"] = [0.41234, 0.2]
+        for key in ("max_occlusions", "min_track_length", "cost_threshold"):
+            insects.pop(key, None)
+        config["output"].pop("log_level", None)
+        config.pop("polytrack_project", None)
+    other = project.with_name("complete.yaml")
+    other.write_text(project.read_text())
+    _edit(other, change)
+    before = other.read_text()
+    assert window.open_project(other)
+    window.go("settings")
+    editor = window.settings_page.editor
+    window.go("run")
+    assert other.read_text() == before
+    window.go("settings")
+    binding = next(b for b in editor._bindings if tuple(b["path"]) == ("insect_tracking", "max_occlusions"))
+    binding["control"].set_value(77)
+    assert editor.current_config()["insect_tracking"]["max_occlusions"] == 77
+    binding["control"].set_value(binding["populated_value"])
+    window.go("run")
+    assert other.read_text() == before                          # changed, and changed back
+
+
+def test_setup_shows_and_keeps_what_settings_changed(window, project, tmp_path):  # noqa: F811
+    window.open_project(project)
+    make_clip(tmp_path / "v2" / "a.mp4")
+    config = load_config(project)
+    config["directories"]["source"] = str(tmp_path / "v2")
+    assert window.save_project(config)
+    window.go("setup")
+    assert window.setup_page.videos == str(tmp_path / "v2")
+    window.go("run")
+    assert window.project.source == str(tmp_path / "v2")
+    window.go("setup")
+    make_clip(tmp_path / "v3" / "a.mp4")
+    window.setup_page.set_videos(str(tmp_path / "v3"))
+    window.go("run")                                            # before the videos have been looked at
+    assert Project(project).source == str(tmp_path / "v3")
+
+
+def test_flower_visits_off_and_on_again(window, project):  # noqa: F811
+    window.open_project(project)
+    window.go("setup")
+    for button, wanted in ((window.setup_page.flowers_no, False), (window.setup_page.flowers_yes, True)):
+        button.setChecked(True)
+        window.go("run")
+        assert load_config(project)["flower_tracking"]["track"] is wanted
+        window.go_home()
+        window.open_project(project)
+        window.go("setup")
+
+
+def test_an_unfinished_or_unsaved_change_is_not_dropped_silently(window, project, monkeypatch):  # noqa: F811
+    window.open_project(project)
+    window.go("setup")
+    asked, reply = [], [QMessageBox.StandardButton.Cancel]
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: asked.append(a[2]) or reply[0]))
+    window.setup_page.by_kind.setChecked(True)                  # and no recognition file
+    assert not window.go("run") and window.here == "setup" and "recognition file" in asked[0]
+    reply[0] = QMessageBox.StandardButton.Discard
+    assert window.go("run")
+    window.go("setup")
+    assert window.setup_page.by_movement.isChecked()            # what is saved, not what was given up
+
+    def refuse(_config):
+        raise OSError("read-only")
+    monkeypatch.setattr(window.project, "save", refuse)
+    window.setup_page.flowers_no.setChecked(True)
+    assert window.go("run") and "cannot be written" in asked[-1]
+
+
+def test_a_new_kind_gets_the_value_all_kinds_share():
+    from polytrack.app.project_file import set_insects
+    dl = {"model": "m.pt", "detection_confidence": [0.4], "detection_confidence_floor": [0.1, 0.02]}
+    config = {"insect_tracking": {"classes": [1, 0], "labels": ["b", "a"], "detectors": ["dl_detection"],
+                                  "detector_properties": {"dl_detection": dl}}}
+    set_insects(config, "m.pt", ["a", "b", "c"], [0, 1, 2])
+    assert dl["detection_confidence"] == [0.4] * 3 and dl["detection_confidence_floor"] == [0.02, 0.1, 0.05]
+
+
+def test_the_tools_window_belongs_to_one_project(window, project, tmp_path):  # noqa: F811
+    window.open_project(project)
+    window.open_review_tools()
+    assert window._review_tools is not None
+    window.go_home()
+    assert window._review_tools is None
+
+
+def test_check_starts_again_when_settings_change_meanwhile(window, project):  # noqa: F811
+    window.open_project(project)
+    window.go("check")
+    check = window.check_page
+    until(lambda: check.run.running)
+    window.go("setup")
+    config = load_config(project)
+    config["insect_tracking"]["max_occlusions"] = 17
+    window.save_project(config)
+    window.go("check")
+    until(lambda: not check.run.running and check.count is not None)
+    assert check._shown_for["insect_tracking"]["max_occlusions"] == 17 and check.good_button.isEnabled()
+    check._ignore()
+    QTest.keyClick(check.player.view, Qt.Key.Key_Escape)
+    assert check.ignore_button.text() == "Ignore an area"
+
+
+def test_enter_and_space_press_buttons_and_a_held_key_answers_once(window, project):  # noqa: F811
+    window.open_project(project)
+    window.go("review")
+    review = window.review_page
+    until(lambda: not review._loading and review.shown)
+    assert not any(s.autoRepeat() for s in review.findChildren(QShortcut) if s.key().toString() in "JKL")
+    first = review.current
+    QTest.keyClick(review.list, Qt.Key.Key_J)
+    review._back()
+    assert review.current.path == first.path
+    playing = review.player.view.playing
+    QTest.keyClick(review.list, Qt.Key.Key_Space)
+    assert review.player.view.playing is not playing
+    QTest.keyClick(window.steps["results"], Qt.Key.Key_Return)
+    assert window.here == "results"
+    window.go("review")
+    see = next(b for b in review.findChildren(QPushButton) if b.text() == "See results")
+    QTest.keyClick(see, Qt.Key.Key_Space)
+    assert window.here == "results"
+
+
+def test_nothing_is_ticked_before_every_video_is_done(window, project):  # noqa: F811
+    source = Path(load_config(project)["directories"]["source"])
+    make_clip(source / "second.mp4")
+    window.open_project(project)
+    until(lambda: window.results_page.found and window.run_page.videos and not window.run_page._looking)
+    window.update_steps()
+    assert not any(window.steps[k].done for k in ("run", "review", "results"))
+
+
+def test_results_in_every_sub_folder_need_an_output_folder(window, tmp_path):  # noqa: F811
+    make_clip(tmp_path / "v" / "n1" / "a.mp4")
+    path = tmp_path / "p.yaml"
+    path.write_text(yaml.safe_dump({"polytrack_project": 1, "directories": {"source": str(tmp_path / "v"), "output": ""},
+                                    "insect_tracking": {"detectors": ["fgbg_detection"]}}))
+    window.open_project(path)
+    window.go("run")
+    window.run_page.start()
+    assert not window.busy and "Setup" in window.run_page.lead.text()
