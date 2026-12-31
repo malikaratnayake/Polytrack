@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from polytrack.app.parts import TickBox
 from polytrack.uikit import (
     PAL, BackgroundMixin, GlassPanel, PathPicker, PolyButton, Segmented,
     StatusPill, _eyebrow, _label, _style_console, _style_field, form_row, register_style, track_theme,
@@ -70,9 +71,9 @@ class FiltersPanel(QWidget):
         lay.setSpacing(6)
         lay.addWidget(_eyebrow("Track filters"))
 
-        self.chk_verified = QCheckBox("DL verified")
-        self.chk_unverified = QCheckBox("DL unverified")
-        self.chk_fgbg = QCheckBox("FGBG only")
+        self.chk_verified = TickBox("Confirmed")
+        self.chk_unverified = TickBox("Recognised now and then")
+        self.chk_fgbg = TickBox("Movement only")
         for chk in (self.chk_verified, self.chk_unverified, self.chk_fgbg):
             chk.setChecked(True)
             chk.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -164,7 +165,7 @@ class EvaluateDialog(QDialog):
             lay.addWidget(_label("No changes proposed - either nothing beats the current signal, "
                                   "or there isn't enough labelled data yet.", size=11, tone="text_dim"))
         for change in changes:
-            chk = QCheckBox(f"{change.label}: {change.current!r} → {change.proposed!r}")
+            chk = TickBox(f"{change.label}: {change.current!r} → {change.proposed!r}")
             chk.setChecked(True)
             chk.setToolTip(change.rationale)
             self._checks.append(chk)
@@ -230,7 +231,7 @@ def _style_progress(w: QWidget):
     w.setStyleSheet(f"""
         QProgressBar {{ background:{PAL['field'].name()}; border:1px solid {PAL['border'].name()};
                         border-radius:5px; height:8px; text-align:center; }}
-        QProgressBar::chunk {{ background:{PAL['yellow'].name()}; border-radius:5px; }}""")
+        QProgressBar::chunk {{ background:{PAL['accent'].name()}; border-radius:5px; }}""")
 
 
 class CreateDatasetDialog(QDialog):
@@ -399,7 +400,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self._random_seed = self._settings.value("validation/random_seed", 0, type=int)
 
         self._build()
-        self.video_widget.set_outline_color_from_qcolor(PAL["yellow"])
+        self.video_widget.set_outline_color_from_qcolor(PAL["accent"])
         track_theme(self)  # re-derive the outline colour on theme change
         self._apply_theme_colors()
 
@@ -480,11 +481,11 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.play_btn.clicked.connect(self.video_widget.toggle)
         self.speed_seg = Segmented(["0.25x", "0.5x", "1x", "2x"], "0.5x")
         self.speed_seg.changed.connect(self._on_speed_changed)
-        self.chk_outline = QCheckBox("Outline")
+        self.chk_outline = TickBox("Outline")
         self.chk_outline.toggled.connect(self.video_widget.set_show_outline)
-        self.chk_spotlight = QCheckBox("Spotlight")
+        self.chk_spotlight = TickBox("Spotlight")
         self.chk_spotlight.toggled.connect(self.video_widget.set_show_spotlight)
-        self.chk_loop = QCheckBox("Loop")
+        self.chk_loop = TickBox("Loop")
         self.chk_loop.setChecked(True)
         self.chk_loop.toggled.connect(self.video_widget.set_loop_enabled)
         for w in (self.play_btn, self.speed_seg, self.chk_outline, self.chk_spotlight, self.chk_loop):
@@ -505,17 +506,17 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.lbl_trait = _label("-")
         ml.addWidget(form_row("TRAIT score", "", self.lbl_trait))
         self.lbl_dl_mean = _label("-")
-        ml.addWidget(form_row("DL confidence (mean)", "", self.lbl_dl_mean))
+        ml.addWidget(form_row("Recognition, mean", "", self.lbl_dl_mean))
         self.lbl_dl_median = _label("-")
-        ml.addWidget(form_row("DL confidence (median)", "", self.lbl_dl_median))
+        ml.addWidget(form_row("Recognition, median", "", self.lbl_dl_median))
         self.lbl_dl_count = _label("-")
-        ml.addWidget(form_row("DL detections", "", self.lbl_dl_count))
+        ml.addWidget(form_row("Frames recognised", "", self.lbl_dl_count))
         self.lbl_ratio = _label("-")
-        ml.addWidget(form_row("DL confirmed ratio", "", self.lbl_ratio))
+        ml.addWidget(form_row("Share recognised", "", self.lbl_ratio))
         self.lbl_length = _label("-")
         ml.addWidget(form_row("Track length (frames)", "", self.lbl_length))
         self.lbl_category = StatusPill("-", tone="text_dim")
-        ml.addWidget(form_row("DL category", "", self.lbl_category))
+        ml.addWidget(form_row("Found by", "", self.lbl_category))
         ml.addStretch()
         splitter.addWidget(meta_panel)
 
@@ -539,7 +540,7 @@ class ValidationScreen(BackgroundMixin, QWidget):
         bl.addWidget(self.not_insect_btn)
         bl.addWidget(self.undo_btn)
         bl.addStretch()
-        self.evaluate_btn = PolyButton("Evaluate & tune →", variant="ghost", small=True)
+        self.evaluate_btn = PolyButton("Evaluate && tune →", variant="ghost", small=True)
         self.evaluate_btn.setEnabled(False)
         self.evaluate_btn.setToolTip("Label at least one track first")
         self.evaluate_btn.clicked.connect(self._open_evaluate_dialog)
@@ -569,12 +570,12 @@ class ValidationScreen(BackgroundMixin, QWidget):
             }}
             QListWidget::item {{ padding:6px 8px; }}
             QListWidget::item:selected {{
-                background:{PAL['yellow'].name()}; color:{PAL['ink'].name()};
+                background:{PAL['accent'].name()}; color:{PAL['on_accent'].name()};
             }}
         """)
 
     def _apply_theme_colors(self):
-        self.video_widget.set_outline_color_from_qcolor(PAL["yellow"])
+        self.video_widget.set_outline_color_from_qcolor(PAL["accent"])
 
     def showEvent(self, event):  # noqa: N802
         # Switching into this stage (QStackedWidget page change) otherwise
@@ -805,7 +806,8 @@ class ValidationScreen(BackgroundMixin, QWidget):
         self.lbl_length.setText(_fmt(row.get("track_length"), digits=0))
         category = row.get("dl_category", "?")
         tone = {"verified": "ok", "dl_unverified": "info", "fgbg": "text_dim"}.get(category, "text_dim")
-        self.lbl_category.set_tone(tone, category)
+        words = {"verified": "recognition", "dl_unverified": "recognition, now and then", "fgbg": "movement only"}
+        self.lbl_category.set_tone(tone, words.get(category, category))
 
     # ---- labelling ----
 

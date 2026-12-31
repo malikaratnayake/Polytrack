@@ -5,22 +5,16 @@ import pytest
 
 PySide6 = pytest.importorskip("PySide6")
 
-from polytrack.polytrack_ui import _normalise_yaml_save_path, _write_yaml_atomic
+from polytrack.config.project import read_yaml as _read, write_yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-
-def test_normalise_yaml_save_path_adds_yaml_suffix(tmp_path):
-    path = _normalise_yaml_save_path(str(tmp_path / "saved_config"))
-
-    assert path.endswith("saved_config.yaml")
 
 
 def test_write_yaml_atomic_writes_readable_yaml(tmp_path):
     path = tmp_path / "config.yaml"
     data = {"output": {"save": False}, "insect_tracking": {"prediction_method": ["KalmanFilter"]}}
 
-    _write_yaml_atomic(str(path), data)
+    write_yaml(str(path), data)
 
     with open(path, "r", encoding="utf-8") as fh:
         assert yaml.safe_load(fh) == data
@@ -54,8 +48,8 @@ def test_untouched_optional_field_is_not_written_on_save(setup_screen_cls):
     constructor default (5px, ~7-14x tighter than the tuned fallback)."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     errors = screen._collect()
 
     assert errors == []
@@ -67,8 +61,8 @@ def test_explicitly_changed_optional_field_is_written_on_save(setup_screen_cls):
     still be written, even though it started absent."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     binding = next(b for b in screen._bindings
                    if b["path"] == ["insect_tracking", "new_track_pending_match_distance"])
     binding["control"].set_value(75)
@@ -85,8 +79,8 @@ def test_optional_field_already_present_on_load_round_trips_unchanged(setup_scre
     were absent are left out, not ones the config author set on purpose."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "example.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "example.yaml"))
     errors = screen._collect()
 
     assert errors == []
@@ -101,8 +95,8 @@ def test_no_optional_schema_field_materialises_on_an_untouched_default_yaml_save
     from polytrack.config.schema import SCHEMA
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     errors = screen._collect()
 
     assert errors == []
@@ -129,8 +123,8 @@ def test_every_shipped_config_round_trips_through_setup_screen_unchanged(setup_s
     }
     original = yaml.safe_load(open(REPO_ROOT / "config" / "example.yaml"))
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "example.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "example.yaml"))
     errors = screen._collect()
 
     assert errors == []
@@ -154,8 +148,8 @@ def test_absent_bool_field_keeps_its_widgets_own_default_not_forced_unchecked(se
     case this was first caught on."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
 
     binding = next(b for b in screen._bindings
                    if b["path"] == ["insect_tracking", "allow_fgbg_new_tracks"])
@@ -180,7 +174,7 @@ def test_every_schema_field_has_a_setup_screen_binding(setup_screen_cls):
         ("flower_tracking", "labels"), ("flower_tracking", "classes"),
         ("insect_tracking", "detectors"),
     }
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     bound_paths = {tuple(b["path"]) for b in screen._bindings}
 
     def covered(f):
@@ -203,65 +197,13 @@ def test_every_schema_field_has_a_setup_screen_binding(setup_screen_cls):
         + ", ".join(missing))
 
 
-def test_num_workers_and_gpu_ids_flow_from_setup_to_processing_args(setup_screen_cls, monkeypatch):
-    """--num-workers/--gpu-ids are CLI flags,
-    not YAML config, so they're threaded through the same on_continue
-    callback SetupScreen already uses for --skip-existing rather than
-    stored on self._config. Only appended when num_workers > 1 (the
-    default of 1 keeps the exact single-process invocation main.py has
-    always had)."""
-    from PySide6.QtCore import QProcess
-    from polytrack.polytrack_ui import ProcessingScreen
-
-    captured = {}
-
-    def fake_start(self, program, args=None, *a, **kw):
-        captured["program"] = program
-        captured["args"] = list(args) if args else []
-
-    monkeypatch.setattr(QProcess, "start", fake_start)
-
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "example.yaml"))
-    screen._num_workers.set_value(4)
-    screen._gpu_ids.setText("0,1")
-
-    processing = ProcessingScreen()
-    processing.start_run("/tmp/fake_run.yaml", screen._config, False,
-                          screen._num_workers.value(), screen._gpu_ids.text().strip())
-
-    assert "--num-workers" in captured["args"]
-    assert captured["args"][captured["args"].index("--num-workers") + 1] == "4"
-    assert "--gpu-ids" in captured["args"]
-    assert captured["args"][captured["args"].index("--gpu-ids") + 1] == "0,1"
-
-
-def test_num_workers_left_at_default_omits_both_flags(setup_screen_cls, monkeypatch):
-    from PySide6.QtCore import QProcess
-    from polytrack.polytrack_ui import ProcessingScreen
-
-    captured = {}
-
-    def fake_start(self, program, args=None, *a, **kw):
-        captured["args"] = list(args) if args else []
-
-    monkeypatch.setattr(QProcess, "start", fake_start)
-
-    processing = ProcessingScreen()
-    processing.start_run("/tmp/fake_run.yaml", {"directories": {"output": "/tmp/out"},
-                                                  "output": {"show": False}}, False, 1, "")
-
-    assert "--num-workers" not in captured["args"]
-    assert "--gpu-ids" not in captured["args"]
-
-
 def test_every_group_note_matches_a_real_group(setup_screen_cls):
     """GROUP_NOTES is keyed by the exact heading the Setup screen passes to
     _group(); a key that matches no group renders nowhere and is invisible
     drift, exactly the failure mode the schema exists to prevent."""
     from polytrack.config.schema import GROUP_NOTES
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     titles = {g["title"] for g in screen._groups}
 
     orphans = sorted(k for k in GROUP_NOTES if k not in titles)
@@ -272,7 +214,7 @@ def test_no_group_shows_a_heading_with_nothing_under_it(setup_screen_cls):
     """A group whose rows are all hidden must hide its own heading and
     note too - otherwise collapsing the tuning disclosure leaves a column
     of headings with nothing beneath them."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     screen.show()
 
     for open_tuning in (True, False):
@@ -294,7 +236,7 @@ def test_every_bound_row_has_help_text(setup_screen_cls):
     path resolves to no help would render a bare label with no explanation."""
     from polytrack.config.schema import help_for
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     missing = sorted({".".join(str(x) for x in b["path"])
                       for b in screen._bindings if not help_for(b["path"])})
     assert missing == [], f"bound path(s) with no schema help: {missing}"
@@ -315,7 +257,7 @@ def _click(screen, member):
 
 
 def test_all_three_detectors_are_reachable_from_the_setup_screen(setup_screen_cls):
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     assert set(screen._detector_toggles) == {
         "dl_detection", "fgbg_detection", "secondary_verification"}
 
@@ -324,8 +266,8 @@ def test_turning_off_motion_detection_writes_it_out_of_the_detectors_list(setup_
     """Motion detection can be switched off from the Setup screen."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     assert get_path(screen._config, ["insect_tracking", "detectors"]) == [
         "dl_detection", "fgbg_detection"]
 
@@ -339,8 +281,8 @@ def test_turning_off_motion_detection_writes_it_out_of_the_detectors_list(setup_
 def test_enabling_secondary_verification_adds_it_to_the_detectors_list(setup_screen_cls):
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
 
     _click(screen, "secondary_verification")
     assert screen._collect() == []
@@ -354,8 +296,8 @@ def test_the_last_detector_cannot_be_switched_off(setup_screen_cls):
     must not let the user save a config that cannot start."""
     from polytrack.validation.configpath import get_path
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
 
     assert _click(screen, "fgbg_detection") is False
     assert _click(screen, "dl_detection") is True          # reverted
@@ -375,9 +317,9 @@ def test_the_last_detector_cannot_be_switched_off(setup_screen_cls):
 def expanded_screen(setup_screen_cls):
     """A screen with both disclosures open, so a hidden row is hidden by a
     dependency rather than merely by its tier."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
     screen.show()
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     screen._show_expert = True
     for key in list(screen._tuning_open):
         screen._tuning_open[key] = True
@@ -542,75 +484,11 @@ def test_hidden_rows_still_round_trip_their_values(expanded_screen):
     assert mismatches == []
 
 
-# ---------------------------------------------------------------------------
-# Presets and run-time cost warnings
-# ---------------------------------------------------------------------------
-
-def test_preset_sources_are_discovered_not_invented(setup_screen_cls):
-    """config/sites/ is gitignored and machine-local, so the preset list
-    is whatever actually exists here - never a shipped set of fabricated
-    "typical windy orchard" numbers."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    presets = screen._preset_sources()
-
-    assert all(path.exists() for _, path in presets)
-    assert any(path.name == "example.yaml" for _, path in presets)
-    assert len({label for label, _ in presets}) == len(presets), "duplicate preset labels"
-
-
-def test_new_template_seeds_from_default_not_an_arbitrary_site_config(setup_screen_cls, tmp_path,
-                                                                       monkeypatch):
-    """"New template" always starts from config/default.yaml, never from a
-    site config that happens to sort first in config/sites/."""
-    from PySide6.QtWidgets import QFileDialog
-
-    dest = tmp_path / "fresh.yaml"
-    monkeypatch.setattr(QFileDialog, "getSaveFileName",
-                        staticmethod(lambda *a, **k: (str(dest), "")))
-
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._new_template()
-
-    written = yaml.safe_load(open(dest))
-    default = yaml.safe_load(open(REPO_ROOT / "config" / "default.yaml"))
-    assert written == default
-
-
-def test_parallel_run_with_a_preview_window_asks_first(setup_screen_cls, monkeypatch):
-    """Every worker opens its own window, which fails outright on a
-    headless machine - so this combination must not start silently."""
-    from PySide6.QtWidgets import QMessageBox
-
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
-
-    screen._num_workers.set_value(4)
-    screen._config.setdefault("output", {})["show"] = True
-    asked = []
-    monkeypatch.setattr(QMessageBox, "warning",
-                        staticmethod(lambda *a, **k: (asked.append(a),
-                                                      QMessageBox.StandardButton.No)[1]))
-
-    assert screen._confirm_preview_windows() is False
-    assert asked, "no warning was shown"
-
-    # ...and stays silent when there is nothing to collide
-    asked.clear()
-    screen._config["output"]["show"] = False
-    assert screen._confirm_preview_windows() is True
-    assert asked == []
-
-    screen._num_workers.set_value(1)
-    screen._config["output"]["show"] = True
-    assert screen._confirm_preview_windows() is True
-    assert asked == []
-
-
 def test_frame_counts_are_annotated_with_a_real_time_equivalent(setup_screen_cls, monkeypatch):
     """"detection_interval: 300" means nothing until it says "10 s at
     30 fps"."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     monkeypatch.setattr(type(screen), "_probe_fps", lambda self, src: 30.0)
 
     screen._refresh_frame_hints("/videos")
@@ -626,8 +504,8 @@ def test_frame_hints_are_dropped_again_when_the_frame_rate_is_unknown(setup_scre
                                                                        monkeypatch):
     """A hint must never accumulate or go stale - re-running with no
     detectable frame rate has to restore the plain description."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     binding = next(b for b in screen._bindings
                    if tuple(b["path"]) == ("insect_tracking", "detection_interval"))
     row = screen._row_widget_for(binding)
@@ -646,7 +524,7 @@ def test_frame_hints_are_dropped_again_when_the_frame_rate_is_unknown(setup_scre
 def test_probe_fps_is_cached_per_source_path(setup_screen_cls):
     """_on_source_changed fires on every keystroke, so opening a video
     file each time would make the Source folder field unusable."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
 
     assert screen._probe_fps("/definitely/not/a/real/path") is None
     assert "/definitely/not/a/real/path" in screen._fps_cache
@@ -666,8 +544,8 @@ def test_info_marker_sits_immediately_after_the_field_name(setup_screen_cls):
     floats to the far right of the row and reads as unrelated to the name."""
     from PySide6.QtWidgets import QLabel
 
-    screen = setup_screen_cls(on_continue=lambda *a: None)
-    screen._load_config(str(REPO_ROOT / "config" / "default.yaml"))
+    screen = setup_screen_cls()
+    screen.set_config(_read(REPO_ROOT / "config" / "default.yaml"))
     binding = next(b for b in screen._bindings
                    if tuple(b["path"]) == ("insect_tracking", "detection_interval"))
     row = screen._row_widget_for(binding)
@@ -685,7 +563,7 @@ def test_info_marker_sits_immediately_after_the_field_name(setup_screen_cls):
 def test_only_truncated_descriptions_get_an_info_marker(setup_screen_cls):
     """A description that already shows in full has nothing extra to
     reveal, so a marker there would be a promise of more that isn't."""
-    screen = setup_screen_cls(on_continue=lambda *a: None)
+    screen = setup_screen_cls()
 
     for g in screen._groups:
         for row in g["widgets"]:

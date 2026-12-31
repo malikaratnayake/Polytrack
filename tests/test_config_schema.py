@@ -94,6 +94,7 @@ _NON_CONFIG_LEAF_NAMES = {
     "num_windows",             # ditto
     "base_majority_ksize",     # derived by scaling.rescale_config from reference_width;
                                 # never user-set YAML
+    "max_frames",              # the --max-frames option; never user-set YAML
     "flower_annotation_file",  # runtime plumbing main.py's cli_main() injects per video
                                 # from map_annotations_to_videos() - never user-set YAML
 }

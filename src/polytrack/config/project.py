@@ -23,6 +23,8 @@ the code's fallback", which is not always the template's value.
 from __future__ import annotations
 
 import copy
+import os
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -54,6 +56,31 @@ def read_yaml(path: str | Path) -> dict:
     if not isinstance(data, dict):
         raise SystemExit(f"The config file {path} is not a complete Polytrack config: it has no settings in it.")
     return data
+
+
+def write_yaml(path: str, data: dict) -> None:
+    """Write a YAML file whole or not at all."""
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        suffix=target.suffix or ".yaml",
+        prefix=f".{target.stem}.",
+        dir=str(target.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            yaml.safe_dump(data, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def is_project(data: dict) -> bool:

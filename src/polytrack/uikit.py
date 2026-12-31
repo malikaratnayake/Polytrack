@@ -17,10 +17,10 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QPointF, QRectF, QSize, QObject, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
+    QColor, QFont, QFontDatabase, QPainter, QPalette, QPen, QBrush,
 )
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QAbstractButton, QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QFileDialog, QSizePolicy, QFrame,
 )
 
@@ -28,44 +28,49 @@ from PySide6.QtWidgets import (
 # Theme palettes
 # ---------------------------------------------------------------------------
 
-_SHARED = {
-    "yellow":       QColor("#FACC15"),
-    "yellow_hover": QColor("#FFE066"),
-    "ink":          QColor("#0D0D0D"),
-    "ok":           QColor("#22C55E"),
-    "warn":         QColor("#F97316"),
-    "err":          QColor("#EF4444"),
-    "info":         QColor("#60A5FA"),
+# Text colours have a contrast of at least 4.5:1 on every background here.
+LIGHT = {
+    "scheme":       "light",
+    "accent":       QColor("#17614a"),
+    "accent_hover": QColor("#0f4c39"),
+    "on_accent":    QColor("#ffffff"),
+    "soft":         QColor("#e3efe9"),     # selected rows and choices
+    "bg0":          QColor("#f5f7f5"),     # window
+    "bg1":          QColor("#e8ece9"),     # sidebar
+    "glass":        QColor("#ffffff"),     # panels
+    "field":        QColor("#ffffff"),
+    "border":       QColor("#c3cbc6"),
+    "text_pri":     QColor("#1b2420"),
+    "text_sec":     QColor("#4a5650"),
+    "text_dim":     QColor("#57635d"),
+    "unsure":       QColor("#87938c"),
+    "ok":           QColor("#17614a"),
+    "warn":         QColor("#8a5200"),
+    "err":          QColor("#a8321f"),
+    "info":         QColor("#1f5f99"),
+    "focus":        QColor("#2f7fd1"),
 }
 
 DARK = {
-    **_SHARED,
-    "scheme":   "dark",
-    "bg0":      QColor("#1B1B3A"),
-    "bg1":      QColor("#0F0F1F"),
-    "bg2":      QColor("#070710"),
-    "glass":    QColor(22, 22, 42, 184),     # rgba(22,22,42,.72)
-    "border":   QColor(250, 204, 21, 56),    # rgba(250,204,21,.22)
-    "text_pri": QColor("#F4F4F6"),
-    "text_sec": QColor("#A6A6BA"),
-    "text_dim": QColor("#6E6E86"),
-    "field":    QColor(10, 10, 24, 179),     # rgba(10,10,24,.7)
-    "grid":     QColor(250, 204, 21, 18),
-}
-
-LIGHT = {
-    **_SHARED,
-    "scheme":   "light",
-    "bg0":      QColor("#FFFDF4"),
-    "bg1":      QColor("#F3EEDE"),
-    "bg2":      QColor("#E7DEC6"),
-    "glass":    QColor(255, 253, 247, 240),  # rgba(255,253,247,.94)
-    "border":   QColor(202, 159, 10, 107),   # rgba(202,159,10,.42)
-    "text_pri": QColor("#1B1A12"),
-    "text_sec": QColor("#5A5642"),
-    "text_dim": QColor("#8A8470"),
-    "field":    QColor(255, 255, 255, 255),
-    "grid":     QColor(202, 159, 10, 30),
+    "scheme":       "dark",
+    "accent":       QColor("#5cc39b"),
+    "accent_hover": QColor("#7ad3b0"),
+    "on_accent":    QColor("#0b1511"),
+    "soft":         QColor("#24382f"),
+    "bg0":          QColor("#161c19"),
+    "bg1":          QColor("#101512"),
+    "glass":        QColor("#1e2622"),
+    "field":        QColor("#141a17"),
+    "border":       QColor("#46524b"),
+    "text_pri":     QColor("#eef3f0"),
+    "text_sec":     QColor("#bcc7c1"),
+    "text_dim":     QColor("#a3afa8"),
+    "unsure":       QColor("#75827b"),
+    "ok":           QColor("#5cc39b"),
+    "warn":         QColor("#f0b35a"),
+    "err":          QColor("#f59a89"),
+    "info":         QColor("#8abdf0"),
+    "focus":        QColor("#7db8f0"),
 }
 
 # Active palette – mutated in place so painted widgets pick it up live.
@@ -101,6 +106,11 @@ class ThemeManager(QObject):
         self._mode = mode.lower()
         self.apply()
 
+    def set_text_scale(self, scale: float):
+        global TEXT_SCALE
+        TEXT_SCALE = max(0.8, min(2.0, round(scale, 1)))
+        self.apply()
+
     def _resolved(self) -> str:
         if self._mode in ("light", "dark"):
             return self._mode
@@ -116,6 +126,14 @@ class ThemeManager(QObject):
     def apply(self):
         PAL.clear()
         PAL.update(LIGHT if self._resolved() == "light" else DARK)
+        hints = self._app.styleHints()
+        if hasattr(hints, "setColorScheme"):          # native controls follow too
+            hints.blockSignals(True)
+            hints.setColorScheme({"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}.get(
+                self._mode, Qt.ColorScheme.Unknown))
+            hints.blockSignals(False)
+        self._app.setPalette(_palette())
+        self._app.setFont(_ui(13))
         self._app.setStyleSheet(app_stylesheet())
         _restyle_all()
         self.changed.emit()
@@ -123,6 +141,21 @@ class ThemeManager(QObject):
     def _on_os_change(self, _scheme):
         if self._mode == "auto":
             self.apply()
+
+
+def _palette() -> QPalette:
+    """The same colours for the controls the system draws."""
+    p, role = QPalette(), QPalette.ColorRole
+    for r, key in ((role.Window, "bg0"), (role.WindowText, "text_pri"), (role.Base, "field"), (role.Text, "text_pri"),
+                   (role.AlternateBase, "bg1"), (role.Button, "glass"), (role.ButtonText, "text_pri"),
+                   (role.ToolTipBase, "glass"), (role.ToolTipText, "text_pri"), (role.PlaceholderText, "text_dim"),
+                   (role.Highlight, "accent"), (role.HighlightedText, "on_accent"), (role.Link, "accent")):
+        p.setColor(r, PAL[key])
+    for r in (role.WindowText, role.Text, role.ButtonText):
+        p.setColor(QPalette.ColorGroup.Disabled, r, PAL["text_dim"])
+    if hasattr(role, "Accent"):
+        p.setColor(role.Accent, PAL["accent"])
+    return p
 
 
 THEME: ThemeManager | None = None     # set in polytrack_ui.main() as uikit.THEME = ...
@@ -159,55 +192,31 @@ def track_theme(widget: QWidget):
 # Fonts
 # ---------------------------------------------------------------------------
 
-def _mono(size: int = 11, bold: bool = False) -> QFont:
-    f = QFont("JetBrains Mono")
-    f.setStyleHint(QFont.StyleHint.Monospace)
-    if not f.exactMatch():
-        f = QFont("Courier New")
-        f.setStyleHint(QFont.StyleHint.Monospace)
-    f.setPointSize(size)
-    f.setBold(bold)
+TEXT_SCALE = 1.0            # View > Larger text
+
+
+def _sized(f: QFont, size: int, bold: bool) -> QFont:
+    f.setPixelSize(round(max(12, size + 1) * TEXT_SCALE))     # pixels: the same on every system
+    f.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
     return f
+
+
+def _mono(size: int = 11, bold: bool = False) -> QFont:
+    return _sized(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont), size, bold)
 
 
 def _ui(size: int = 13, bold: bool = False) -> QFont:
-    f = QFont("Helvetica Neue")
-    f.setPointSize(size)
-    f.setBold(bold)
-    f.setStyleHint(QFont.StyleHint.SansSerif)
-    return f
+    return _sized(QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont), size, bold)
 
 
 # ---------------------------------------------------------------------------
-# Background mixin – radial gradient + perspective grid (theme-aware)
+# Background
 # ---------------------------------------------------------------------------
 
 class BackgroundMixin:
 
     def paintEvent(self, event):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
-
-        grad = QRadialGradient(w / 2, h / 3, max(w, h) * 0.85)
-        grad.setColorAt(0.0, PAL["bg0"])
-        grad.setColorAt(0.5, PAL["bg1"])
-        grad.setColorAt(1.0, PAL["bg2"])
-        p.fillRect(0, 0, w, h, grad)
-
-        p.setPen(QPen(PAL["grid"], 1))
-        cx, hy = w / 2, h * 0.42
-        n_lines, spread = 22, w * 1.1
-        for i in range(n_lines + 1):
-            x_bot = -spread / 2 + spread * i / n_lines
-            p.drawLine(QPointF(cx, hy), QPointF(x_bot, float(h)))
-        n_horiz = 14
-        for j in range(1, n_horiz + 1):
-            frac = j / n_horiz
-            y = hy + (h - hy) * frac
-            t = frac ** 1.6
-            p.drawLine(QPointF(cx - spread / 2 * t, y), QPointF(cx + spread / 2 * t, y))
-
+        QPainter(self).fillRect(self.rect(), PAL["bg0"])
         super().paintEvent(event)  # type: ignore[misc]
 
 
@@ -221,7 +230,6 @@ class GlassPanel(QFrame):
         super().__init__(parent)
         self._radius = radius
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet("background: transparent; border: none;")
         track_theme(self)
 
     def paintEvent(self, event):  # noqa: N802
@@ -232,90 +240,33 @@ class GlassPanel(QFrame):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(r, self._radius, self._radius)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(PAL["border"], 1.2))
-        p.drawRoundedRect(r.adjusted(0.6, 0.6, -0.6, -0.6), self._radius, self._radius)
+        p.setPen(QPen(PAL["border"], 1))
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius)
         super().paintEvent(event)
 
 
 # ---------------------------------------------------------------------------
-# PolyButton – slanted parallelogram push-button (primary / ghost / danger)
+# PolyButton – push button (primary / ghost / danger); drawn by app_stylesheet()
 # ---------------------------------------------------------------------------
 
 class PolyButton(QPushButton):
 
-    SKEW = 14
-
     def __init__(self, text: str = "", variant: str = "primary",
                  small: bool = False, parent=None):
         super().__init__(text, parent)
-        self.variant = variant
-        self.small = small
-        self._hovered = False
-        self._pressed = False
-        h = 36 if small else 46
-        self.setMinimumHeight(h)
-        self.setMinimumWidth(108 if small else 150)
-        self.setFont(_ui(11 if small else 12, bold=True))
+        self.setProperty("variant", variant)
+        self.setProperty("small", small)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self.setStyleSheet("background: transparent; border: none;")
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        track_theme(self)
+        register_style(self, lambda w: w.setFont(_ui(12 if small else 14, bold=True)))
 
-    def enterEvent(self, e):  # noqa: N802
-        self._hovered = True; self.update(); super().enterEvent(e)
 
-    def leaveEvent(self, e):  # noqa: N802
-        self._hovered = self._pressed = False; self.update(); super().leaveEvent(e)
-
-    def mousePressEvent(self, e):  # noqa: N802
-        self._pressed = True; self.update(); super().mousePressEvent(e)
-
-    def mouseReleaseEvent(self, e):  # noqa: N802
-        self._pressed = False; self.update(); super().mouseReleaseEvent(e)
-
-    def paintEvent(self, event):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h, sk = self.width(), self.height(), self.SKEW
-        path = QPainterPath()
-        path.moveTo(sk, 0); path.lineTo(w, 0); path.lineTo(w - sk, h); path.lineTo(0, h)
-        path.closeSubpath()
-
-        enabled = self.isEnabled()
-        if self.variant == "primary":
-            base = PAL["yellow_hover"] if self._hovered else PAL["yellow"]
-            if self._pressed:
-                base = base.darker(115)
-            border = QColor(0, 0, 0, 60)
-            text_col = PAL["ink"]
-        elif self.variant == "danger":
-            base = QColor(PAL["err"]); base.setAlpha(40 if not self._hovered else 70)
-            border = PAL["err"]
-            text_col = PAL["err"]
-        else:  # ghost
-            base = QColor(PAL["yellow"]); base.setAlpha(30 if self._hovered else 0)
-            border = PAL["yellow"]
-            text_col = PAL["yellow"]
-
-        if not enabled:
-            base.setAlpha(min(base.alpha(), 40))
-            text_col = PAL["text_dim"]
-            border = PAL["border"]
-
-        p.setBrush(QBrush(base))
-        p.setPen(QPen(border, 1.4))
-        p.drawPath(path)
-        p.setPen(QPen(text_col))
-        p.setFont(self.font())
-        p.drawText(path.boundingRect().adjusted(sk / 2, 0, -sk / 2, 0),
-                   Qt.AlignmentFlag.AlignCenter, self.text())
-
-    def sizeHint(self) -> QSize:
-        fm = self.fontMetrics()
-        text_w = fm.horizontalAdvance(self.text()) + self.SKEW * 2 + 36
-        h = 36 if self.small else 46
-        return QSize(max(text_w, 108 if self.small else 150), h)
+def _focus_ring(widget: QWidget, painter: QPainter, radius: float) -> None:
+    """Shows which hand-painted control the keyboard acts on."""
+    if widget.hasFocus():
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(PAL["focus"], 2))
+        painter.drawRoundedRect(QRectF(widget.rect()).adjusted(1, 1, -1, -1), radius, radius)
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +281,7 @@ class ToggleSwitch(QWidget):
         super().__init__(parent)
         self._checked = checked
         self.setFixedSize(46, 26)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         track_theme(self)
 
@@ -344,17 +296,26 @@ class ToggleSwitch(QWidget):
 
     def mouseReleaseEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
-            self._checked = not self._checked
-            self.update()
-            self.toggled.emit(self._checked)
+            self._flip()
         super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):  # noqa: N802
+        if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._flip()
+        else:
+            super().keyPressEvent(e)
+
+    def _flip(self):
+        self._checked = not self._checked
+        self.update()
+        self.toggled.emit(self._checked)
 
     def paintEvent(self, _e):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(1, 1, self.width() - 2, self.height() - 2)
         if self._checked:
-            p.setBrush(QBrush(PAL["yellow"]))
+            p.setBrush(QBrush(PAL["accent"]))
             p.setPen(Qt.PenStyle.NoPen)
         else:
             p.setBrush(QBrush(PAL["field"]))
@@ -363,8 +324,9 @@ class ToggleSwitch(QWidget):
         d = self.height() - 8
         x = self.width() - d - 4 if self._checked else 4
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(PAL["ink"] if self._checked else PAL["text_sec"]))
+        p.setBrush(QBrush(PAL["on_accent"] if self._checked else PAL["text_sec"]))
         p.drawEllipse(QRectF(x, 4, d, d))
+        _focus_ring(self, p, r.height() / 2)
 
 
 # ---------------------------------------------------------------------------
@@ -384,6 +346,7 @@ class Segmented(QWidget):
         self.setFont(_ui(11, bold=True))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(30)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         track_theme(self)
 
     def current(self) -> str:
@@ -399,19 +362,31 @@ class Segmented(QWidget):
 
     def mouseReleaseEvent(self, e):  # noqa: N802
         idx = int(e.position().x() // self._seg_width())
+        self._choose(idx)
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):  # noqa: N802
+        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(e.key())
+        if step:
+            self._choose(self._index + step)
+        else:
+            super().keyPressEvent(e)
+
+    def _choose(self, idx: int):
         idx = max(0, min(len(self._options) - 1, idx))
         if idx != self._index:
             self._index = idx
             self.update()
             self.changed.emit(self.current())
-        super().mouseReleaseEvent(e)
 
     def sizeHint(self) -> QSize:
         fm = self.fontMetrics()
         # segments are drawn equal-width, so size to the widest option × count
         widest = max(fm.horizontalAdvance(o) for o in self._options)
         w = (widest + 24) * len(self._options)
-        return QSize(max(160, w), 30)
+        return QSize(max(160, w), max(30, fm.height() + 12))
+
+    minimumSizeHint = sizeHint               # its words are never cut off
 
     def paintEvent(self, _e):  # noqa: N802
         p = QPainter(self)
@@ -424,14 +399,15 @@ class Segmented(QWidget):
         for i, opt in enumerate(self._options):
             seg = QRectF(i * sw, 0, sw, self.height())
             if i == self._index:
-                p.setBrush(QBrush(PAL["yellow"]))
+                p.setBrush(QBrush(PAL["accent"]))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawRoundedRect(seg.adjusted(2, 2, -2, -2), 5, 5)
-                p.setPen(QPen(PAL["ink"]))
+                p.setPen(QPen(PAL["on_accent"]))
             else:
                 p.setPen(QPen(PAL["text_sec"]))
             p.setFont(self.font())
             p.drawText(seg, Qt.AlignmentFlag.AlignCenter, opt)
+        _focus_ring(self, p, 7)
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +528,7 @@ class Slider(QWidget):
         self._value = self._clamp(value)
         self.setMinimumHeight(30)
         self.setMinimumWidth(200)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFont(_mono(11))
         track_theme(self)
@@ -596,6 +573,13 @@ class Slider(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(240, 30)
 
+    def keyPressEvent(self, e):  # noqa: N802
+        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(e.key())
+        if step:
+            self.set_value(self._value + step * self._step * (-1 if self._invert else 1), _emit=True)
+        else:
+            super().keyPressEvent(e)
+
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
@@ -623,13 +607,13 @@ class Slider(QWidget):
         frac = self._frac()
         if frac > 0:
             filled = QRectF(track.left(), track.top(), track.width() * frac, track.height())
-            p.setBrush(QBrush(PAL["yellow"]))
+            p.setBrush(QBrush(PAL["accent"]))
             p.drawRoundedRect(filled, track.height() / 2, track.height() / 2)
 
         cx = track.left() + track.width() * frac
         cy = track.center().y()
-        p.setBrush(QBrush(PAL["yellow"]))
-        p.setPen(QPen(PAL["ink"], 1.2))
+        p.setBrush(QBrush(PAL["accent"]))
+        p.setPen(QPen(PAL["on_accent"], 1.2))
         p.drawEllipse(QPointF(cx, cy), 8, 8)
 
         if self._display_fn is not None:
@@ -644,6 +628,7 @@ class Slider(QWidget):
         p.setFont(self.font())
         label_rect = QRectF(self.width() - self._label_width(), 0, self._label_width(), self.height())
         p.drawText(label_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, txt)
+        _focus_ring(self, p, 6)
 
 
 # ---------------------------------------------------------------------------
@@ -685,8 +670,8 @@ def _style_field(w: QWidget):
             color:{PAL['text_pri'].name()};
             border:1px solid {rgba(PAL['border'])};
             border-radius:7px; padding:4px 8px;
-            selection-background-color:{PAL['yellow'].name()};
-            selection-color:{PAL['ink'].name()};
+            selection-background-color:{PAL['accent'].name()};
+            selection-color:{PAL['on_accent'].name()};
         }}""")
 
 
@@ -694,11 +679,11 @@ def _style_stepbtn(w: QWidget):
     w.setStyleSheet(f"""
         QPushButton {{
             background:{rgba(PAL['field'])};
-            color:{PAL['yellow'].name()};
+            color:{PAL['accent'].name()};
             border:1px solid {rgba(PAL['border'])};
             border-radius:7px;
         }}
-        QPushButton:hover {{ background:{rgba(PAL['yellow'])}; color:{PAL['ink'].name()}; }}""")
+        QPushButton:hover {{ background:{rgba(PAL['accent'])}; color:{PAL['on_accent'].name()}; }}""")
 
 
 def _style_console(w: QWidget):
@@ -708,47 +693,84 @@ def _style_console(w: QWidget):
             color:{PAL['text_sec'].name()};
             border:1px solid {rgba(PAL['border'])};
             border-radius:8px; padding:8px;
-            selection-background-color:{PAL['yellow'].name()};
-            selection-color:{PAL['ink'].name()};
+            selection-background-color:{PAL['accent'].name()};
+            selection-color:{PAL['on_accent'].name()};
         }}""")
 
 
 def app_stylesheet() -> str:
+    c = {k: rgba(v) for k, v in PAL.items() if k != "scheme"}
+    pad = round(8 * TEXT_SCALE)
     return f"""
-        QWidget {{ font-family:"Helvetica Neue", Arial, sans-serif; font-size:12px;
-                   color:{PAL['text_pri'].name()}; }}
-        QScrollArea {{ background:transparent; border:none; }}
-        QScrollBar:vertical {{ background:transparent; width:10px; margin:2px; }}
-        QScrollBar::handle:vertical {{ background:{rgba(PAL['border'])}; border-radius:5px; min-height:30px; }}
-        QScrollBar::handle:vertical:hover {{ background:{rgba(PAL['yellow'])}; }}
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
-        QScrollBar:horizontal {{ background:transparent; height:10px; margin:2px; }}
-        QScrollBar::handle:horizontal {{ background:{rgba(PAL['border'])}; border-radius:5px; min-width:30px; }}
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width:0; }}
-        QComboBox {{ background:{rgba(PAL['field'])}; color:{PAL['text_pri'].name()};
-                     border:1px solid {rgba(PAL['border'])}; border-radius:7px; padding:4px 10px; }}
-        QComboBox QAbstractItemView {{ background:{PAL['bg1'].name()}; color:{PAL['text_pri'].name()};
-                     selection-background-color:{PAL['yellow'].name()}; selection-color:{PAL['ink'].name()}; }}
-        QToolTip {{ background:{PAL['bg1'].name()}; color:{PAL['text_pri'].name()};
-                    border:1px solid {PAL['yellow'].name()}; border-radius:4px; padding:4px; }}
-        QMessageBox, QInputDialog {{ background:{PAL['bg1'].name()}; color:{PAL['text_pri'].name()}; }}
+        QMainWindow, QDialog, QMessageBox, QInputDialog {{ background:{c['bg0']}; }}
+        QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; border:none; }}
+        QScrollBar:vertical {{ background:transparent; width:12px; margin:2px; }}
+        QScrollBar::handle:vertical {{ background:{c['border']}; border-radius:4px; min-height:30px; }}
+        QScrollBar:horizontal {{ background:transparent; height:12px; margin:2px; }}
+        QScrollBar::handle:horizontal {{ background:{c['border']}; border-radius:4px; min-width:30px; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
+
+        QPushButton {{ background:{c['glass']}; color:{c['text_pri']}; border:1px solid {c['border']};
+                       border-radius:8px; padding:{pad}px 16px; }}
+        QPushButton[small="true"] {{ padding:{pad - 3}px 12px; border-radius:7px; }}
+        QPushButton:hover {{ background:{c['soft']}; }}
+        QPushButton[variant="primary"] {{ background:{c['accent']}; color:{c['on_accent']}; border-color:{c['accent']}; }}
+        QPushButton[variant="primary"]:hover {{ background:{c['accent_hover']}; }}
+        QPushButton[variant="danger"] {{ color:{c['err']}; }}
+        QPushButton[variant="stop"] {{ background:{c['err']}; color:{c['on_accent']}; border-color:{c['err']}; }}
+        QPushButton[variant="link"] {{ background:transparent; border-color:transparent; color:{c['accent']}; padding:4px 6px; }}
+        QPushButton[variant="link"]:hover {{ text-decoration:underline; }}
+        QPushButton[variant="choice"] {{ text-align:left; border-width:2px; padding:{pad + 2}px 14px; }}
+        QPushButton[variant="choice"]:checked {{ background:{c['soft']}; border-color:{c['accent']}; }}
+        QPushButton[variant="answer"] {{ border:2px solid {c['accent']}; color:{c['accent']}; padding:{pad + 4}px 14px; }}
+        QPushButton[variant="answer"]:checked {{ background:{c['accent']}; color:{c['on_accent']}; }}
+        QPushButton[variant="card"] {{ text-align:left; border-radius:12px; }}
+        QPushButton[variant="step"] {{ text-align:left; background:transparent; border-color:transparent; border-radius:9px; }}
+        QPushButton[variant="step"]:hover {{ background:{c['soft']}; }}
+        QPushButton[variant="step"]:checked {{ background:{c['glass']}; border-color:{c['border']}; }}
+        QPushButton:disabled {{ color:{c['text_dim']}; background:{c['bg1']}; border-color:{c['border']}; }}
+        QPushButton[variant="step"]:disabled {{ background:transparent; border-color:transparent; }}
+        QPushButton:focus {{ border:2px solid {c['focus']}; }}
+
+        QLineEdit {{ background:{c['field']}; border:1px solid {c['border']}; border-radius:7px;
+                       padding:{pad - 3}px 9px; selection-background-color:{c['accent']}; selection-color:{c['on_accent']}; }}
+        QLineEdit:focus {{ border:2px solid {c['focus']}; }}
+        QCheckBox, QRadioButton {{ spacing:9px; padding:{pad - 3}px 4px; border:2px solid transparent; border-radius:6px; }}
+        QCheckBox:focus, QRadioButton:focus {{ border-color:{c['focus']}; }}
+        QCheckBox::indicator, QRadioButton::indicator {{ width:16px; height:16px; background:{c['field']};
+                       border:1px solid {c['text_dim']}; border-radius:4px; }}
+        QRadioButton::indicator {{ border-radius:9px; }}
+        QCheckBox::indicator:checked {{ background:{c['accent']}; border-color:{c['accent']}; }}
+        QRadioButton::indicator:checked {{ width:8px; height:8px; border:5px solid {c['accent']}; }}
+
+        QTableView, QListView {{ outline:0; background:{c['glass']}; border:1px solid {c['border']}; border-radius:8px;
+                       gridline-color:{c['bg1']}; selection-background-color:{c['soft']}; selection-color:{c['text_pri']}; }}
+        QTableView:focus, QListView:focus {{ border:2px solid {c['focus']}; }}
+        QTableView::item, QListView::item {{ padding:{pad - 2}px 10px; }}
+        QHeaderView {{ background:{c['glass']}; border:none; }}
+        QHeaderView::section {{ background:{c['glass']}; color:{c['text_sec']}; border:none;
+                       border-bottom:1px solid {c['border']}; padding:{pad - 2}px 10px; }}
+        QTableCornerButton::section {{ background:{c['glass']}; border:none; }}
+        QProgressBar {{ background:{c['bg1']}; border:none; border-radius:7px; min-height:14px; max-height:14px; }}
+        QProgressBar::chunk {{ background:{c['accent']}; border-radius:7px; }}
+        QToolTip {{ background:{c['glass']}; color:{c['text_pri']}; border:1px solid {c['border']}; padding:5px; }}
     """
 
 
 def _label(text: str, size: int = 12, bold: bool = False, tone: str = "text_pri") -> QLabel:
     lbl = QLabel(text)
-    lbl.setFont(_ui(size, bold))
-    register_style(lbl, lambda w: w.setStyleSheet(f"color:{PAL[tone].name()}; background:transparent;"))
+
+    def style(w):
+        w.setFont(_ui(size, bold))
+        w.setStyleSheet(f"color:{PAL[tone].name()}; background:transparent;")
+
+    register_style(lbl, style)
     return lbl
 
 
 def _eyebrow(text: str) -> QLabel:
-    lbl = QLabel(text.upper())
-    f = _ui(10, bold=True)
-    f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
-    lbl.setFont(f)
-    register_style(lbl, lambda w: w.setStyleSheet(f"color:{PAL['text_dim'].name()}; background:transparent;"))
-    return lbl
+    """A small heading."""
+    return _label(text, size=12, bold=True, tone="text_sec")
 
 
 # ---------------------------------------------------------------------------
@@ -798,6 +820,12 @@ def _info_marker(tooltip: str) -> QLabel:
 
 def form_row(title: str, desc: str, control: QWidget) -> QWidget:
     row = QWidget()
+    control.setAccessibleName(title)
+    control.setAccessibleDescription(desc)
+    for part in control.findChildren(QWidget):          # the fields inside a composite control
+        says = isinstance(part, QAbstractButton) and part.text()
+        if part.focusPolicy() != Qt.FocusPolicy.NoFocus and not part.accessibleName() and not says:
+            part.setAccessibleName(title)
     h = QHBoxLayout(row)
     h.setContentsMargins(0, 8, 0, 8)
     h.setSpacing(16)

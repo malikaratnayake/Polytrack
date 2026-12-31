@@ -81,8 +81,8 @@ def _video_folders(root: Path) -> list[Path]:
 
 
 def _tracks(folder: Path) -> list[dict]:
-    """The tracks of one video: path, insect, species, confirmed, and whether
-    someone marked the track as not an insect in Review (removed)."""
+    """The tracks of one video: path, insect, species, confirmed, and the answer
+    given in Review ("insect", "not_insect", "unsure" or "")."""
     from polytrack.track_stitching import _parse_species, stitched_folder
     stitched = stitched_folder(folder)
     rows = discover_verification_rows(stitched or folder)
@@ -100,7 +100,7 @@ def _tracks(folder: Path) -> list[dict]:
             "insect": name[len(folder.name) + 1:] if name.startswith(folder.name + "_") else name,
             "species": _parse_species(name, folder.name) or "",
             "confirmed": "yes" if row["verified"] or answer == "insect" else "no",
-            "removed": answer == "not_insect",
+            "answer": answer or "",
         }
     return list(tracks.values())
 
@@ -213,7 +213,7 @@ def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]
     common = {"status": "incomplete" if stopped_early(stats) else "finished", "video_minutes": _minutes(folder)}
     counts: dict[str, dict] = defaultdict(lambda: dict.fromkeys((*SUMMARY_COLUMNS[3:8], "removed_in_review"), 0))
     for track in tracks:
-        if track["removed"]:
+        if track["answer"] == "not_insect":
             counts[track["species"]]["removed_in_review"] += 1
             continue
         counts[track["species"]]["insects" if track["confirmed"] == "yes" else "insects_unconfirmed"] += 1
@@ -271,7 +271,7 @@ def _rows(folder: Path, fingerprint: list, rebuild: bool) -> dict:
         except (OSError, ValueError, KeyError, TypeError):
             pass
     tracks = _tracks(folder)
-    visits = _visits(folder, [t for t in tracks if not t["removed"]])
+    visits = _visits(folder, [t for t in tracks if t["answer"] != "not_insect"])
     for track in tracks:
         del track["path"]
     rows = {"insects": tracks, "visits": visits, "summary": _summary(folder, tracks, visits)}

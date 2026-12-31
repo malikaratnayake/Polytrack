@@ -116,7 +116,7 @@ class VideoOverlayWidget(QLabel):
         self.speed_factor = 1.0
         self.loop_enabled = True
         # cv2 draws BGR; default matches the brand yellow via
-        # set_outline_color_from_qcolor(PAL["yellow"]), set by the caller
+        # set_outline_color_from_qcolor(PAL["accent"]), set by the caller
         # (screen.py) after construction so it stays theme-correct.
         self._outline_color_bgr = (21, 204, 250)
 
