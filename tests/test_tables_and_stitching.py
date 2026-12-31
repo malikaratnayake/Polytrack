@@ -1,6 +1,7 @@
 """visits.csv and summary.csv, and stitching one video at a time."""
 import csv
 import json
+import os
 import shutil
 
 import pytest
@@ -195,9 +196,13 @@ def test_one_recording_is_counted_once(tmp_path):
         summary = json.loads((folder / "run_summary.json").read_text())
         summary["video"] = {"size_bytes": 5, "sha256_first_16MB": "x"}
         (folder / "run_summary.json").write_text(json.dumps(summary))
+        os.utime(folder / "run_summary.json", (100, 200 if name == "d1" else 100))
     done = write_tables(tmp_path)
     assert done["visits"] == 1 and done["duplicates"] == [("siteA/d1", "d1")]
     assert [r["status"] for r in _read(tmp_path / "summary.csv")] == ["finished", "same video as d1"]
+    # The better result counts, whatever its name: here d1 is only a short trial.
+    (tmp_path / "d1" / "config_copy.yaml").write_text("source: {start_frame: 200}")
+    assert write_tables(tmp_path)["duplicates"] == [("d1", "siteA/d1")]
 
 
 def test_minutes_start_at_the_start_frame_and_unknown_frame_rates_stay_empty(tmp_path):
@@ -233,3 +238,50 @@ def test_stitched_tracks_cannot_go_where_they_would_replace_others(tmp_path, out
         _video(tmp_path, name, {"bee_1": (False, [(10, 39, 100, 1)])})
     with pytest.raises(ValueError):
         stitch_results(tmp_path, StitchConfig(), out=out)
+
+
+def test_stitching_again_after_a_rerun_keeps_the_carried_labels(tmp_path):
+    folder = _joined(tmp_path)
+    (folder / "stitched").mkdir()
+    labels = folder / "stitched" / "stitched-annotations.csv"
+    labels.write_text("file,label\n")
+    assert cli.stitch([str(tmp_path)]) == 0 and labels.exists() and is_stitched(folder, StitchConfig(), {})
+
+
+def test_one_video_that_cannot_be_stitched_does_not_stop_the_others(tmp_path, capsys):
+    folder = _joined(tmp_path)
+    (folder / "stitched").mkdir()
+    (folder / "stitched" / "mine.csv").write_text("x\n")
+    _video(tmp_path, "b", {"bee_1": (True, [(10, 39, 100, 1)])})
+    assert cli.stitch([str(tmp_path)]) == 1
+    out = capsys.readouterr()
+    assert "a was not stitched" in out.err and "1 video(s): 1 tracks became 1" in out.out
+
+
+def test_a_confirmation_made_later_counts_and_survives_stitching(tmp_path):
+    folder = _video(tmp_path, "a", {"bee_1": (True, [(10, 39, 100, 1)]), "fly_2": (True, [(100, 139, 10, 1)])})
+    info = folder / "a_verification_Info.csv"
+    info.write_text(info.read_text().replace("a_fly_2.csv,True", "a_fly_2.csv,False"))
+    stitch_results(tmp_path, StitchConfig())
+    write_tables(tmp_path)
+    assert [(r["species"], r["insects"]) for r in _read(tmp_path / "summary.csv")] == [("bee", "1"), ("fly", "0")]
+    info.write_text(info.read_text().replace("a_fly_2.csv,False", "a_fly_2.csv,True"))
+    for again in (False, True):
+        if again:
+            stitch_results(tmp_path, StitchConfig())
+            assert is_stitched(folder, StitchConfig(), {})
+        write_tables(tmp_path)
+        assert [r["insects"] for r in _read(tmp_path / "summary.csv")] == ["1", "1"]
+
+
+def test_each_video_is_worked_out_once(tmp_path, monkeypatch):
+    folder = _joined(tmp_path)
+    calls, real = [], tables._tracks
+    monkeypatch.setattr(tables, "_tracks", lambda f: calls.append(f) or real(f))
+    write_tables(folder, rebuild=True)                            # tables written into the video's own folder
+    assert len(calls) == 1
+    running = _video(tmp_path, "b", {}, finished=False)
+    write = tables._write
+    monkeypatch.setattr(tables, "_write", lambda *a: ((running / "b_bee_9.csv").write_text(str(len(calls))), write(*a)))
+    write_tables(tmp_path, rebuild=True)
+    assert len(calls) == 2

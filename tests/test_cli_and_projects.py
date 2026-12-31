@@ -122,6 +122,7 @@ def test_check_finds_what_would_stop_the_run(tmp_path):
     cases = [({"directories": {"source": "v", "output": "file/out"}}, "cannot be saved"),
              ({"directories": {"source": "v"}}, "Choose where to save"),
              ({"source": {"start_frame": 999}}, "past its end"),
+             ({"source": {"start_frame": "abc"}}, "start_frame"),
              ({"flower_tracking": {"track": True, "position_source": "annotation", "annotation_directory": "ann"}},
               "No .txt annotation files"),
              ({"insect_tracking": {"detector_properties": {"dl_detection": {"model": "bad.pt"}}}}, "cannot be read")]
@@ -146,3 +147,12 @@ def test_results_beside_videos_in_several_folders_are_found(tmp_path):
 def test_options_before_the_project_are_refused():
     with pytest.raises(SystemExit, match="project file first"):
         cli.run(["--output-dir", "x", "p.yaml"])
+
+
+def test_check_accepts_an_rfdetr_model_saved_as_pt(tmp_path):
+    import torch
+    make_clip(tmp_path / "v" / "a.mp4")
+    torch.save({"model": {}, "args": {"encoder": "dinov2", "num_classes": 1}}, tmp_path / "rf.pt")
+    p = _write(tmp_path / "p.yaml", {"polytrack_project": 1, "directories": {"source": "v", "output": "o"},
+               "insect_tracking": {"detector_properties": {"dl_detection": {"model": "rf.pt", "architecture": "rfdetr"}}}})
+    assert "cannot be read" not in _polytrack("check", p).stdout

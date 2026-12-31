@@ -225,6 +225,7 @@ def check(argv: list[str]) -> int:
             problems.append(str(exc.code))
     warnings += [f"{where}: {message}" for level, where, message in lint(config) if level == "warn"]
 
+    from polytrack.detection_backends import BACKEND_YOLO, resolve_backend
     insects, flowers = config["insect_tracking"], config["flower_tracking"]
     uses = [("insect", insects, (insects.get("detector_properties") or {}).get("dl_detection") or {},
              "dl_detection" in (insects.get("detectors") or [])),
@@ -234,7 +235,8 @@ def check(argv: list[str]) -> int:
         model = detector.get("model") or ""
         names = model_class_names(model) if used and Path(model).is_file() else None
         if not names:
-            if used and Path(model).is_file() and Path(model).suffix.lower() == ".pt":
+            if used and Path(model).is_file() and Path(model).suffix.lower() == ".pt" \
+                    and resolve_backend(detector.get("architecture"), model) == BACKEND_YOLO:
                 problems.append(f"The {what} model cannot be read: {model}")
             continue
         labels, classes = section.get("labels") or [], section.get("classes") or []
@@ -248,7 +250,8 @@ def check(argv: list[str]) -> int:
             problems.append(f"{what}_tracking: {len(labels)} labels but {len(classes)} classes")
 
     from polytrack.video_check import check_video
-    start = int(config["source"].get("start_frame") or 0)
+    start = config["source"].get("start_frame")
+    start = start if isinstance(start, int) else 0       # anything else was reported above
     minutes = 0.0
     for video in videos:
         r = check_video(video)
@@ -348,10 +351,16 @@ def stitch(argv: list[str]) -> int:
     finished = [f for f in folders if output_is_finished(f)]
     if len(finished) < len(folders):
         print(f"{len(folders) - len(finished)} unfinished video(s) left out")
-    results = [stitch_video(f, *settings) for f in finished]
+    results, failed = [], 0
+    for folder in finished:
+        try:
+            results.append(stitch_video(folder, *settings))
+        except (ValueError, OSError) as exc:
+            failed += 1
+            print(f"PROBLEM  {folder.name} was not stitched: {exc}", file=sys.stderr)
     before, after = sum(r.tracklets for r in results), sum(r.tracks for r in results)
     print(f"{len(results)} video(s): {before} tracks became {after}")
-    return _export(roots, None)
+    return _export(roots, None) or int(failed > 0)
 
 
 def export(argv: list[str]) -> int:

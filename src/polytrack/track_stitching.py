@@ -545,7 +545,7 @@ def _remove_earlier_stitching(out_dir: Path) -> None:
     nothing else: labels given to stitched tracks stay."""
     old_map = out_dir / STITCH_MAP
     if not old_map.exists():
-        if any(out_dir.glob("*.csv")):
+        if any(not p.name.endswith("-annotations.csv") for p in out_dir.glob("*.csv")):
             raise ValueError(f"{out_dir} holds other files; choose a new folder for the stitched tracks")
         return
     for path in [out_dir / _SETTINGS, *out_dir.glob("*_verification_Info.csv")]:
@@ -557,7 +557,8 @@ def _remove_earlier_stitching(out_dir: Path) -> None:
 def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path,
                        verified_ratio_threshold: float = 0.25,
                        stationary_max_displacement: float = 6.0,
-                       stationary_min_spread: float = 0.0) -> Path:
+                       stationary_min_spread: float = 0.0,
+                       confirmed: dict[str, bool] | None = None) -> Path:
     """Write every chain's merged trajectory as a CSV under out_dir (same
     Polytrack schema as the input, so analyze_run.py, evaluate_annotations.py,
     and the Validation UI can run on it unchanged), a regenerated
@@ -565,8 +566,9 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
     original tracklet, with its resulting merged id and, for every link in
     its chain, the cost breakdown that justified it) for auditability. A
     merged track keeps its earliest member's own filename stem as its new
-    id, for continuity with the original run. Returns the stitch_map.csv
-    path."""
+    id, for continuity with the original run. `confirmed` holds the original
+    tracks' verification: a track that was not joined keeps its own, and joining
+    never takes a confirmation away. Returns the stitch_map.csv path."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     _remove_earlier_stitching(out_dir)
@@ -600,9 +602,12 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
     for chain in chains:
         merged = _reorder_for_polytrack_schema(merge_tracklets(chain, by_key))
         merged.to_csv(out_dir / f"{chain[0]}.csv", index=False)
-        verification_rows.append(_verification_row(f"{chain[0]}.csv", merged,
-                                                   verified_ratio_threshold, stationary_max_displacement,
-                                                   stationary_min_spread))
+        row = _verification_row(f"{chain[0]}.csv", merged, verified_ratio_threshold,
+                                stationary_max_displacement, stationary_min_spread)
+        known = [confirmed[key] for key in chain if key in confirmed] if confirmed else []
+        if any(known) or (known and len(chain) == 1):
+            row["verification"] = str(any(known))
+        verification_rows.append(row)
     pd.DataFrame(verification_rows, columns=VERIFICATION_COLUMNS).to_csv(
         out_dir / f"{video_name}_verification_Info.csv", index=False
     )
@@ -646,7 +651,8 @@ def stitch_video(folder: Path, cfg: StitchConfig, rules: dict | None = None,
     chains, accepted = resolve_chains(tracklets, links)
     result = StitchResult(folder, len(tracklets), len(chains), chains, accepted, len(links))
     if tracklets and not dry_run:
-        result.map_path = write_stitched_run(tracklets, chains, accepted, folder / out, **(rules or {}))
+        result.map_path = write_stitched_run(tracklets, chains, accepted, folder / out, **(rules or {}),
+                                             confirmed={k: v for k, v in sources.items() if v is not None})
         (folder / out / _SETTINGS).write_text(
             json.dumps({"settings": {**asdict(cfg), **(rules or {})}, "tracks": sources}, sort_keys=True))
     return result
@@ -655,23 +661,26 @@ def stitch_video(folder: Path, cfg: StitchConfig, rules: dict | None = None,
 _SETTINGS = "stitch_settings.json"
 
 
-def _own_tracks(folder: Path) -> list[str]:
-    """The names of one video's original tracks."""
-    return sorted(p.stem for p in discover_track_csvs(folder) if video_folder(p) == folder)
+def _own_tracks(folder: Path) -> dict[str, bool | None]:
+    """{name: confirmed} of one video's original tracks; None if not recorded."""
+    confirmed = {r["file"]: r["verified"] for r in discover_verification_rows(folder)}
+    return {p.stem: confirmed.get(norm_path(str(p))) for p in discover_track_csvs(folder) if video_folder(p) == folder}
 
 
 def stitched_folder(folder: Path) -> Path | None:
     """The stitched tracks of one video, if they are complete and were made from
-    exactly the tracks it has now; otherwise None, and the originals count."""
+    exactly the tracks it has now, confirmed as they are now; otherwise None, and
+    the originals count."""
     folder = Path(folder)
     out = folder / STITCHED_DIRNAME
     if not (out / STITCH_MAP).exists() or not any(out.glob("*_verification_Info.csv")):
         return None
+    tracks = _own_tracks(folder)
     try:
-        made_from = json.loads((out / _SETTINGS).read_text())["tracks"]
+        same = json.loads((out / _SETTINGS).read_text())["tracks"] == tracks
     except (OSError, ValueError, KeyError, TypeError):           # made by 6.3.0
-        made_from = pd.read_csv(out / STITCH_MAP, dtype=str)["old_id"].dropna().tolist()
-    return out if sorted(made_from) == _own_tracks(folder) else None
+        same = set(pd.read_csv(out / STITCH_MAP, dtype=str)["old_id"].dropna()) == set(tracks)
+    return out if same else None
 
 
 def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:

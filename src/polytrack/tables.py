@@ -208,8 +208,11 @@ _CACHE_VERSION = 1
 
 def _fingerprint(folder: Path) -> list:
     """Name, size and time of every file one video's rows are made from."""
-    files = [folder / "run_summary.json", folder / "config_copy.yaml", folder / "INTERRUPTED",
-             *(p for d in (folder, folder / "unverified", folder / "stitched") for p in d.glob("*.csv")),
+    if not output_is_finished(folder):
+        return []                        # its files change all the time, its row does not
+    files = [folder / "run_summary.json", folder / "config_copy.yaml",
+             *(p for d in (folder, folder / "unverified", folder / "stitched") for p in d.glob("*.csv")
+               if p.name not in ("visits.csv", "summary.csv")),
              folder / "stitched" / "stitch_settings.json"]
     found = []
     for p in files:
@@ -223,7 +226,7 @@ def _fingerprint(folder: Path) -> list:
 
 def _rows(folder: Path, fingerprint: list, rebuild: bool) -> dict:
     """One video's rows, without its name: {"visits": [...], "summary": [...]}."""
-    if not output_is_finished(folder):
+    if not fingerprint:
         return {"visits": [], "summary": [{"status": "not finished"}]}
     cache = folder / _CACHE
     if not rebuild:
@@ -248,6 +251,28 @@ def _recording(folder: Path) -> tuple | None:
     video = read_summary(folder).get("video") or {}
     size, start = video.get("size_bytes"), video.get("sha256_first_16MB")
     return (size, start) if size and start else None
+
+
+def _choose(folders: list[Path]) -> dict[Path, Path]:
+    """{folder: the folder to count instead}, for a recording that is there more
+    than once. The best result counts: read to its end, then most of the video
+    tracked, then newest."""
+    groups: dict[tuple, list[Path]] = defaultdict(list)
+    for folder in folders:
+        recording = _recording(folder) if output_is_finished(folder) else None
+        if recording:
+            groups[recording].append(folder)
+
+    def worth(folder: Path):
+        return (not stopped_early(read_summary(folder).get("stats") or {}), _minutes(folder) or 0,
+                (folder / "run_summary.json").stat().st_mtime)
+
+    instead = {}
+    for same in groups.values():
+        if len(same) > 1:
+            best = max(same, key=worth)
+            instead.update({f: best for f in same if f != best})
+    return instead
 
 
 def _check_ours(path: Path, columns) -> None:
@@ -292,17 +317,14 @@ def write_tables(root: str | Path, out: str | Path | None = None, rebuild: bool 
 
     state = {f: _fingerprint(f) for f in folders}
     for _ in range(5):
-        visits, summary, duplicates, seen = [], [], [], {}
-        for folder in state:
-            name = folder.name if folder == root else folder.relative_to(root).as_posix()
-            recording = _recording(folder) if output_is_finished(folder) else None
-            if recording and recording in seen:
-                # Counting one recording twice would inflate every total.
-                duplicates.append((name, seen[recording]))
-                summary.append({"video": name, "status": f"same video as {seen[recording]}"})
+        visits, summary, duplicates = [], [], []
+        names = {f: f.name if f == root else f.relative_to(root).as_posix() for f in state}
+        instead = _choose(list(state))
+        for folder, name in names.items():
+            if folder in instead:        # counting a recording twice would inflate every total
+                duplicates.append((name, names[instead[folder]]))
+                summary.append({"video": name, "status": f"same video as {names[instead[folder]]}"})
                 continue
-            if recording:
-                seen[recording] = name
             rows = _rows(folder, state[folder], rebuild)
             visits += [{"video": name, **r} for r in rows["visits"]]
             summary += [{"video": name, **r} for r in rows["summary"]]
@@ -313,7 +335,7 @@ def write_tables(root: str | Path, out: str | Path | None = None, rebuild: bool 
         now = {f: _fingerprint(f) for f in _video_folders(root)}
         if now == state:
             break
-        state = now
+        state, rebuild = now, False
     guide = out / GUIDE_NAME
     if not guide.exists() or guide.read_text(encoding="utf-8", errors="replace").startswith(GUIDE[:40]):
         guide.write_text(GUIDE, encoding="utf-8")
