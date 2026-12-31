@@ -25,6 +25,44 @@ was being developed. They map to releases as follows:
 | v6.0 | 6.1.0 |
 | v6.1 | 6.2.0 |
 
+## [Unreleased] (7.0.0)
+
+Runs are safer and say truthfully what happened. Tracking results are unchanged.
+
+### Added
+- `.mov`, `.mkv`, `.m4v` and other video types, and extensions in any case
+  (`.MP4`). Before, such files were silently ignored.
+- A summary of every video (done, incomplete, skipped, failed, stopped, not
+  started) with the reason, and exit codes that scripts can rely on.
+- `--events` and `--control-file`, for programs that start Polytrack.
+- `--skip-existing` warns when finished results were made with different settings.
+
+### Changed
+- **Exit codes:** a batch with a failed video now exits with 1 (it was 0), a
+  mistake in the settings or a folder without videos with 2, a stopped run with
+  130 or 143.
+- Ctrl-C and Stop end the whole batch, not just the current video, and save the
+  tracks found so far. Ctrl-C now also works when Polytrack is started from a
+  shell script.
+- Earlier results are kept in `_previous` until their replacement is complete.
+  The results of a different recording with the same name are never replaced.
+- Videos in one folder that differ only in extension get separate output
+  folders (`clip_avi`, `clip_mp4`); before, one replaced the other.
+- A second run cannot use an output folder that another run is writing to.
+- A worker process that crashes costs only the video it was on.
+- Labels follow the insect when a video is tracked again, instead of the file
+  name, which could belong to another insect.
+
+### Fixed
+- The app showed crashed and damaged videos as done, started the next video
+  after Stop, froze while stopping, and let two runs start at once. Pause now
+  also works on Windows.
+- Validation could play the annotated copy, another video with a similar name,
+  or the previous track's clip.
+- Plain messages instead of tracebacks for a missing or incomplete config, a
+  start frame past the end, and existing results with no terminal to ask in.
+- A run without a display no longer fails at the end with headless OpenCV.
+
 ## [6.3.0] - 2026-12-18
 
 Documentation and repository clean-up. Tracking results are unchanged.

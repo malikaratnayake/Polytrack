@@ -4,7 +4,12 @@
 
 ```
 src/polytrack/           the installed package
-  main.py                  the `polytrack` command: config loading, video loop, workers
+  main.py                  the `polytrack` command: config loading, video loop
+  videos.py                which files are videos, and their output folder names
+  run_control.py           progress events, pause/stop, exit codes, video statuses
+  worker_pool.py           several videos at once
+  results_folder.py        replacing earlier results safely
+  run_process.py           how the app starts, follows and stops a run
   insect_tracker.py        insect detection (DL and FGBG) and association
   insect_recorder.py       track storage, output files, annotated video
   flower_tracker.py        flower detection and tracking
@@ -27,7 +32,8 @@ docs/                    user documentation; configuration.md is generated
 
 Modules under `validation/` are layered so a headless install never imports
 Qt: `configpath`, `discovery`, `scoring`, `evaluate` and `feedback` use only
-the standard library; `tracks` and `dataset` add pandas and OpenCV; only
+the standard library (`discovery` loads `tracks` only when it matches labels
+to tracks); `tracks` and `dataset` add pandas and OpenCV; only
 `video` and `screen` import PySide6.
 
 ## Set-up, lint and tests
@@ -41,6 +47,13 @@ pytest -q                          # QT_QPA_PLATFORM=offscreen on a machine with
 CI (`.github/workflows/ci.yml`) runs the same two commands on every push to
 `main` and every pull request. `pyproject.toml` explains which ruff rules are
 enabled.
+
+## Following a run from another program
+
+`polytrack --events` prints one JSON message per line instead of text meant for
+people, and `--control-file PATH` lets you pause or stop the run by writing
+`pause`, `run` or `stop` to that file. The desktop app uses exactly these.
+`run_control.py` lists every message.
 
 ## Adding a config key
 

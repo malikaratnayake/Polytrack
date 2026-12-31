@@ -147,12 +147,15 @@ polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
 ```
 
 - `--config` takes a config whose `directories.source` is a video file or a
-  folder of videos. Videos in sub-folders keep the same sub-folders in the
-  output.
+  folder of videos (`.mp4`, `.mov`, `.avi`, `.mkv`, `.mts` and similar, in
+  upper or lower case). If the folder itself has no videos, its sub-folders are
+  searched, and the output keeps the same sub-folders.
 - `--input-dir` / `--output-dir` override the folders in the config.
 - `--skip-existing` skips videos that already have a finished output and
   redoes interrupted ones, so a stopped batch can simply be restarted.
-  `--override-output` reprocesses everything.
+  `--override-output` reprocesses everything. Earlier results are deleted only
+  once the new ones are complete; until then they are kept in a `_previous`
+  folder next to the video's output folder.
 - `--num-workers N` processes N videos at once, each in its own process. The
   GPU is idle for much of a single video, so this scales batch throughput
   almost linearly on one GPU. `--gpu-ids 0,1` spreads workers over several
@@ -162,6 +165,23 @@ polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
   own YAML overlay. It can be given more than once.
 - `--record-detections` / `--replay-detections` save detector output once and
   re-run tracking from it, for fast experiments with tracking settings.
+
+### Stopping, and how a run ended
+
+Ctrl-C (or a cluster time limit) ends the whole batch after saving the tracks
+found so far. Run the same command with `--skip-existing` to continue.
+
+At the end, Polytrack says how many videos were *done*, *skipped*, *incomplete*
+(the file could not be read to its end) or *failed*, and why. Scripts can use the
+exit code:
+
+| Code | Meaning |
+|---|---|
+| 0 | Every video was processed or skipped (check the summary for incomplete ones) |
+| 1 | At least one video failed; the others were processed |
+| 2 | Nothing was run: a mistake in the settings, or no videos found |
+| 130 | Stopped by the user |
+| 143 | Stopped by the system, such as a cluster time limit |
 
 Run `polytrack --help` for details. For a SLURM cluster, see
 [`examples/run_tracking.slurm`](examples/run_tracking.slurm).

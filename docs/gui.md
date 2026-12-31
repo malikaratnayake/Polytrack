@@ -111,7 +111,9 @@ the app warns you if **Show preview** or the FGBG debug window is on.
 - **Stat cards** show whole-job progress, videos completed, throughput (frames
   per second), saved tracks and estimated time remaining.
 - **Job queue** lists every video with its own progress bar and state
-  (queued, running, done, skipped or failed).
+  (queued, running, done, skipped, incomplete, failed, stopped or not started).
+  Hover over a video for the reason and any warnings. *Incomplete* means the
+  file could not be read to its end; the part that could be read was tracked.
 - **Preview** shows the annotated frames as they are produced, when **Show
   preview** is on in Setup and only one worker is used.
 - **Console** shows Polytrack's live output and the log level in use.
@@ -120,12 +122,12 @@ Controls:
 
 | Button | What it does |
 |---|---|
-| **❚❚ Pause / ▶ Resume** | Suspend and continue the run (macOS and Linux) |
-| **■ Stop** | Stop the run cleanly: tracks found so far are saved and the output video is closed |
+| **❚❚ Pause / ▶ Resume** | Suspend and continue the run |
+| **■ Stop** | Stop the whole batch: tracks found so far are saved and the output video is closed. This can take a moment; the button then reads **■ End now**, which ends the run without saving |
 | **Validation →** | Go to Validation to review the output |
 
 If **Stitching enabled** is on, the app runs `tools/stitch_tracks.py` on the
-output folder after a successful run. The stitched tracks go to
+output folder when the run has finished (not when you stopped it). The stitched tracks go to
 `<output>/stitched/` and the raw output is not changed.
 
 To resume a stopped batch, turn on **Skip existing output** in Setup and
@@ -173,6 +175,11 @@ and median), number of DL detections, DL-confirmed ratio, length and category.
 
 Labels are saved immediately to `<tracks folder>/<tracks folder name>-annotations.csv`,
 so you can close the app and continue later.
+
+If you process the videos again, your labels are matched to the new tracks by
+where and when each insect first appears, not by file name. A label that fits no
+new track is kept in the labels file but not used, and the app tells you how
+many there are.
 
 ### Evaluate & tune
 
@@ -232,6 +239,11 @@ background images from tracks labelled not an insect.
   worker.
 - **Videos are skipped**: their output folder already holds a finished run.
   Turn off **Skip existing output** to process them again (the old output is
-  overwritten).
+  replaced once the new one is complete).
+- **"holds the results of a different video"**: two recordings have the same
+  file name, which happens when cameras restart their numbering. Use a separate
+  output folder for each camera or card.
+- **"another Polytrack run is processing this video"**: wait for that run, or
+  stop it. The message names a file to delete if you are sure none is running.
 - **Validation shows no tracks**: check that **Tracks** points at the output
   folder that holds the `*_verification_Info.csv` files, then **Reload**.
