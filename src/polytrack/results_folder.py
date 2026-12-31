@@ -94,7 +94,7 @@ def _track_files(folder: Path) -> int:
     """How many tracks `folder` holds. A CSV that Polytrack does not recognise
     counts too: this decides which results are worth keeping."""
     from polytrack.track_stitching import _NON_TRACK_SUFFIXES
-    return sum(1 for p in folder.rglob("*.csv") if p.name != "visits.csv" and not p.stem.endswith(_NON_TRACK_SUFFIXES))
+    return sum(1 for p in folder.rglob("*.csv") if not p.stem.endswith(_NON_TRACK_SUFFIXES))
 
 
 def _carry_labels(source: Path, target: Path) -> None:

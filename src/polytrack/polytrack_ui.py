@@ -1640,11 +1640,12 @@ class SetupScreen(BackgroundMixin, QWidget):
     def _load_config(self, path: str):
         try:
             data = project.read_yaml(path)
-            self._is_project = project.is_project(data)
-            self._config = project.load_config(path) if self._is_project else data
+            is_project = project.is_project(data)
+            config = project.load_config(path) if is_project else data
         except (Exception, SystemExit) as exc:
             QMessageBox.critical(self, "Load error", str(exc))
             return
+        self._is_project, self._config = is_project, config
         self._config_path = path
         self._config_as_loaded = copy.deepcopy(self._config)
         self._file_lbl.setText(os.path.basename(path))
@@ -2074,7 +2075,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         try:
             if src and src.exists():
                 data = project.read_yaml(src)
-                if not all(section in data for section in project.SECTIONS):
+                if project.is_project(data):
+                    data = project.to_project(project.load_config(src), Path(dest).parent)
+                elif not all(section in data for section in project.SECTIONS):
                     # A preset holds only the settings it changes.
                     data = deep_merge(project.read_yaml(resources.default_config()), data)
             else:
@@ -2132,7 +2135,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         if errors:
             QMessageBox.warning(self, "Invalid config", "Some fields could not be read:\n" + "\n".join(errors[:8]))
             return
-        source = (get_path(self._config, ["directories", "source"]) or "").strip()
+        config = self._config
+        if self._is_project:             # a relative folder means the same as on the command line
+            config = project.absolute(config, Path(self._config_path).parent)
+        source = (get_path(config, ["directories", "source"]) or "").strip()
         if not self._video_count_for(source):
             QMessageBox.warning(self, "No videos found",
                                 f"There are no videos in:\n{source or '(no folder chosen)'}\n\n"
@@ -2143,8 +2149,8 @@ class SetupScreen(BackgroundMixin, QWidget):
         # write working run config
         fd, run_path = tempfile.mkstemp(suffix=".yaml", prefix="polytrack_run_")
         os.close(fd)
-        _write_yaml_atomic(run_path, self._config)
-        self._on_continue(run_path, self._config, self._skip_existing.isChecked(),
+        _write_yaml_atomic(run_path, config)
+        self._on_continue(run_path, config, self._skip_existing.isChecked(),
                            self._num_workers.value(), self._gpu_ids.text().strip())
 
 

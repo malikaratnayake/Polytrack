@@ -80,7 +80,10 @@ def main():
 
     cfg = StitchConfig(**cfg_kwargs)
 
-    results = stitch_results(args.tracks_dir, cfg, rules, out=args.out, dry_run=args.dry_run)
+    try:
+        results = stitch_results(args.tracks_dir, cfg, rules, out=str(args.out), dry_run=args.dry_run)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     if not results:
         print(f"No tracks found in {args.tracks_dir}")
     for r in results:

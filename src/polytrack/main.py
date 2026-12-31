@@ -1200,27 +1200,7 @@ def _run_batch(argv: list[str] | None = None) -> int:
                "Run those folders separately, or move the videos into sub-folders of their own.", "warning")
     check_output_folder(DIRECTORY_CONFIG.output)
 
-    position_source = getattr(FLOWER_CONFIG, "position_source", "detection")
-    video_to_annotation = {}
-    if getattr(FLOWER_CONFIG, "track", False) and position_source == "annotation":
-        annotation_directory = getattr(FLOWER_CONFIG, "annotation_directory", "") or ""
-        annotation_dir_path = Path(annotation_directory)
-        if not annotation_dir_path.is_dir():
-            raise SystemExit(f"flower_tracking.annotation_directory not found: {annotation_dir_path}")
-
-        annotation_files = sorted(
-            (str(p) for p in annotation_dir_path.iterdir() if p.suffix == ".txt"),
-            key=lambda p: Path(p).stem,
-        )
-        if not annotation_files:
-            raise SystemExit(f"No .txt annotation files found in {annotation_dir_path}")
-
-        video_to_annotation = map_annotations_to_videos(video_source, annotation_files)
-        EventLogger.temp_log(
-            'info',
-            f"Using {len(annotation_files)} flower annotation file(s) from {annotation_dir_path} "
-            f"for {len(video_source)} video(s).",
-        )
+    video_to_annotation = flower_annotations(FLOWER_CONFIG, video_source)
 
     # Videos found in sub-folders of an input folder keep those sub-folders in the output.
     relative_dirs = relative_output_dirs(video_source, source_path if source_path.is_dir() else None)
@@ -1278,7 +1258,14 @@ def _run_batch(argv: list[str] | None = None) -> int:
         stopped = _run_in_parallel(work_items, num_workers, on_start, on_result)
 
     if not run_control.terminated:           # a cluster gives only seconds before it kills the job
-        _finish_results(work_items, outcomes, yaml_config, DIRECTORY_CONFIG.output, stitch=not stopped)
+        for stitch in ((False,) if stopped else (True, False)):
+            try:
+                _finish_results(work_items, outcomes, yaml_config, DIRECTORY_CONFIG.output, stitch)
+                break
+            except KeyboardInterrupt:        # stopped while stitching: still write the tables
+                stopped = True
+                if run_control.terminated:
+                    break
 
     if stopped:
         code = run_control.EXIT_TERMINATED if run_control.terminated else run_control.EXIT_INTERRUPTED
@@ -1316,8 +1303,12 @@ def _finish_results(work_items: list[dict], outcomes: dict[int, VideoOutcome], c
             continue
         try:
             done = write_tables(root)
+            for again, first in done["duplicates"]:
+                notice(f"{again} is the same recording as {first} and is counted once", "warning")
             notice(f"{done['visits']} flower visits in {done['videos']} video(s): see visits.csv and summary.csv "
                    f"in {done['folder']}")
+        except FileExistsError as exc:
+            notice(f"The tables were not written: {exc}", "warning")
         except PermissionError as exc:
             notice(f"{exc.filename or root} could not be written. If it is open in Excel, close it, then run: "
                    f'polytrack export "{root}"', "warning")
@@ -1356,6 +1347,20 @@ def _run_in_parallel(work_items: list[dict], num_workers: int, on_start, on_resu
         return run_videos(process_video, work_items, num_workers, control_file, orders, on_start, on_result)
 
 
+def flower_annotations(flower_config: Config, videos: list[str]) -> dict[str, str]:
+    """{video: its flower annotation file}; empty unless flowers come from annotations."""
+    if not getattr(flower_config, "track", False) or getattr(flower_config, "position_source", "detection") != "annotation":
+        return {}
+    folder = Path(getattr(flower_config, "annotation_directory", "") or "")
+    if not folder.is_dir():
+        raise SystemExit(f"flower_tracking.annotation_directory not found: {folder}")
+    files = sorted((str(p) for p in folder.iterdir() if p.suffix == ".txt"), key=lambda p: Path(p).stem)
+    if not files:
+        raise SystemExit(f"No .txt annotation files found in {folder}")
+    EventLogger.temp_log('info', f"Using {len(files)} flower annotation file(s) from {folder} for {len(videos)} video(s).")
+    return map_annotations_to_videos(videos, files)
+
+
 def check_output_folder(output, create: bool = True) -> None:
     """Fail before the first video, not at every one, if nothing can be written."""
     output = str(output).strip() if output is not None else ""
@@ -1363,7 +1368,10 @@ def check_output_folder(output, create: bool = True) -> None:
         return
     if output.startswith("REPLACE_WITH_"):
         raise SystemExit("Choose where to save the results: set directories.output in the config, or use --output-dir.")
-    if not create and not Path(output).exists():
+    if not create:
+        there = next((p for p in (Path(output).absolute(), *Path(output).absolute().parents) if p.exists()), None)
+        if there is None or not there.is_dir() or not os.access(there, os.W_OK):
+            raise SystemExit(f"Results cannot be saved in {output}: {there or output} is not a folder that can be written to")
         return
     try:
         Path(output).mkdir(parents=True, exist_ok=True)

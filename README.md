@@ -211,7 +211,8 @@ A run is described by one YAML file, of either kind:
 
 - a **project file**, made by `polytrack init`, holds only the settings that
   differ from the defaults. It starts with `polytrack_project: 1`, and paths in
-  it are relative to the file, so a project folder can be moved or shared;
+  it are relative to the file, so a folder that holds the project file, videos
+  and models can be moved or shared;
 - a **complete config** holds every setting, as in earlier versions. It is read
   exactly as written. `config/default.yaml` is the annotated template.
 

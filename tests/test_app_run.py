@@ -4,7 +4,7 @@ import time
 
 import pytest
 import yaml
-from batch_helpers import make_clip, make_config
+from batch_helpers import REPO_ROOT, make_clip, make_config
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
@@ -119,4 +119,22 @@ def test_a_project_file_opened_and_saved_in_the_app_stays_small(tmp_path, monkey
     assert screen._config["directories"]["source"] == str(tmp_path.resolve() / "in")
     assert screen._save_config() == str(path)
     assert yaml.safe_load(path.read_text()) == text
+
+    # A file that cannot be opened leaves the open one, and its kind, alone.
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a: None))
+    (tmp_path / "bad.yaml").write_text("directories: [")
+    screen._load_config(str(tmp_path / "bad.yaml"))
+    full = tmp_path / "full.yaml"
+    full.write_text((REPO_ROOT / "config" / "example.yaml").read_text())
+    screen._load_config(str(full))
+    (tmp_path / "bad.yaml").write_text("polytrack_project: 1\npresets: [nope]")
+    screen._load_config(str(tmp_path / "bad.yaml"))
+    assert not screen._is_project and screen._config_path == str(full)
+
+    # A new project from another one keeps its preset's settings and its folders.
+    monkeypatch.setattr(polytrack_ui.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(tmp_path / "n/q.yaml"), "")))
+    path.write_text(yaml.safe_dump({**text, "presets": ["windy_site"]}))
+    from polytrack.config.project import load_config
+    screen._new_config_from(path, "")
+    assert screen._is_project and load_config(tmp_path / "n/q.yaml") == load_config(path)
     app.processEvents()

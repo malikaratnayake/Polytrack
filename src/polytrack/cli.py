@@ -155,7 +155,8 @@ def init(argv: list[str]) -> int:
     if not find_videos(videos).videos:
         raise SystemExit(f"No videos found in {videos}.")
 
-    beside = str((Path(videos) if Path(videos).is_dir() else Path(videos).parent).parent / "polytrack_results")
+    # Named after the videos: two sites side by side must not share one folder.
+    beside = str(Path(videos).parent / f"{Path(videos).stem if Path(videos).is_file() else Path(videos).name}_results")
     output = args.output or (_ask("Where should the results go?", beside) if ask else beside)
     model = args.model
     if not model and not args.motion_only:
@@ -165,6 +166,8 @@ def init(argv: list[str]) -> int:
     flower_model = args.flower_model
     if not flower_model and ask and _ask("Do you want to record flower visits? (yes/no)", "no").lower() in ("y", "yes"):
         flower_model = _ask("Flower detection model file")
+        if not flower_model:
+            raise SystemExit("Recording flower visits needs a flower detection model. Nothing was written.")
 
     changes: dict = {"directories": {"source": videos, "output": str(Path(output).expanduser().resolve())}}
     if model:
@@ -183,7 +186,8 @@ def init(argv: list[str]) -> int:
         changes["flower_tracking"] = {"track": True, "labels": labels, "classes": classes,
                                       "detector_properties": {"model": flower_model}}
 
-    data = {project.MARKER: 1, **({"presets": args.preset} if args.preset else {}), **changes}
+    data = {project.MARKER: 1, **({"presets": args.preset} if args.preset else {}),
+            **project.relative(changes, path.parent)}
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("# Polytrack project. Only settings that differ from the defaults are listed here.\n"
@@ -205,12 +209,20 @@ def check(argv: list[str]) -> int:
     problems, warnings = [], []
 
     from polytrack import main as engine
+    from polytrack.videos import find_videos
     try:
         engine.validate_config(engine.Config(config["directories"]), engine.Config(config["insect_tracking"]),
                                engine.Config(config["flower_tracking"]), args.project, config)
         engine.check_output_folder(config["directories"].get("output"), create=False)
     except SystemExit as exc:
         problems.append(str(exc.code))
+    source = config["directories"].get("source") or ""
+    videos = find_videos(source).videos if source else []
+    try:
+        engine.flower_annotations(engine.Config(config["flower_tracking"]), videos)
+    except SystemExit as exc:
+        if not any("annotation_directory" in p for p in problems):
+            problems.append(str(exc.code))
     warnings += [f"{where}: {message}" for level, where, message in lint(config) if level == "warn"]
 
     insects, flowers = config["insect_tracking"], config["flower_tracking"]
@@ -222,6 +234,8 @@ def check(argv: list[str]) -> int:
         model = detector.get("model") or ""
         names = model_class_names(model) if used and Path(model).is_file() else None
         if not names:
+            if used and Path(model).is_file() and Path(model).suffix.lower() == ".pt":
+                problems.append(f"The {what} model cannot be read: {model}")
             continue
         labels, classes = section.get("labels") or [], section.get("classes") or []
         print(f"{what.capitalize()} model: " + ", ".join(
@@ -234,14 +248,14 @@ def check(argv: list[str]) -> int:
             problems.append(f"{what}_tracking: {len(labels)} labels but {len(classes)} classes")
 
     from polytrack.video_check import check_video
-    from polytrack.videos import find_videos
-    source = config["directories"].get("source") or ""
-    videos = find_videos(source).videos if source else []
+    start = int(config["source"].get("start_frame") or 0)
     minutes = 0.0
     for video in videos:
         r = check_video(video)
         if r["fps"] > 0:
             minutes += r["frames"] / r["fps"] / 60
+        if 0 < r["frames"] < start:
+            problems.append(f"{Path(video).name}: the start frame {start} is past its end ({r['frames']} frames)")
         for issue in r["issues"]:
             (warnings if r["ok"] else problems).append(f"{Path(video).name}: {issue}")
     if source and Path(source).exists() and not videos:
@@ -259,6 +273,8 @@ def run(argv: list[str]) -> int:
     ap = _parser("run", "Track every video, then make the tables. Finished videos are skipped, so running it "
                         "again continues where it stopped. Other options are those of 'polytrack --help-all'.")
     ap.add_argument("project")
+    if argv and argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
+        raise SystemExit("Put the project file first: polytrack run PROJECT.yaml [options]")
     ap.add_argument("--again", action="store_true", help="track finished videos again, for example with new settings")
     ap.add_argument("--workers", type=int, default=1, help="videos to track at the same time (default 1)")
     args, more = ap.parse_known_args(argv)
@@ -270,20 +286,22 @@ def run(argv: list[str]) -> int:
 
 # ------------------------------------------- status, stitch, export, tools
 
-def _results_folder(project_or_folder: str) -> tuple[Path, dict | None]:
-    """(results folder, config or None) for a project file or a results folder."""
+def _results_folders(project_or_folder: str) -> tuple[list[Path], dict | None]:
+    """(results folders, config or None) for a project file or a results folder.
+    Without an output folder, results are beside the videos, in several places."""
     path = Path(project_or_folder).expanduser()
     if path.is_dir():
-        return (path / "Polytrack" if (path / "Polytrack").is_dir() else path), None
+        return [path / "Polytrack" if (path / "Polytrack").is_dir() else path], None
     from polytrack.config.project import load_config
-    from polytrack.videos import output_root
+    from polytrack.videos import find_videos, output_root
     config = load_config(path)
-    directories = config["directories"]
-    source = Path(directories.get("source") or "")
-    root = output_root(source / "x" if source.is_dir() else source, directories.get("output"))
-    if not root.is_dir():
-        raise SystemExit(f"There are no results yet in {root}.")
-    return root, config
+    source, output = config["directories"].get("source") or "", config["directories"].get("output")
+    roots = {output_root(source, output)} if str(output or "").strip() else \
+        {output_root(v, None) for v in find_videos(source).videos}
+    found = sorted(r for r in roots if r.is_dir())
+    if not found:
+        raise SystemExit(f"There are no results yet in {output or source}.")
+    return found, config
 
 
 def status(argv: list[str]) -> int:
@@ -295,6 +313,7 @@ def status(argv: list[str]) -> int:
     from polytrack.config.project import load_config
     from polytrack.results_folder import FolderLock
     from polytrack.run_summary import output_is_complete, output_is_finished
+    from polytrack.video_check import check_video
     from polytrack.videos import output_folders
     directories = load_config(args.project)["directories"]
     source = directories.get("source") or ""
@@ -309,7 +328,7 @@ def status(argv: list[str]) -> int:
         elif output_is_finished(folder):
             state = "finished" if output_is_complete(folder) else "incomplete"
         else:
-            state = "stopped" if folder.is_dir() else "not started"
+            state = "stopped" if folder.is_dir() else "not started" if check_video(video)["ok"] else "unreadable"
         counts[state] += 1
         print(f"{state:<12} {os.path.relpath(video, source) if Path(source).is_dir() else Path(video).name}")
     print(f"\n{len(folders)} video(s): " + ", ".join(f"{n} {state}" for state, n in counts.items()))
@@ -321,12 +340,18 @@ def stitch(argv: list[str]) -> int:
                            "tracks are kept; the tables are made again from the rejoined ones.")
     ap.add_argument("project", help="a project file, or a results folder (then with default settings)")
     args = ap.parse_args(argv)
-    from polytrack.track_stitching import stitch_results, stitch_settings
-    root, config = _results_folder(args.project)
-    results = stitch_results(root, *stitch_settings(config or {}))
+    from polytrack.run_summary import output_is_finished
+    from polytrack.track_stitching import stitch_settings, stitch_video, video_folders
+    roots, config = _results_folders(args.project)
+    settings = stitch_settings(config or {})
+    folders = [f for root in roots for f in video_folders(root)]
+    finished = [f for f in folders if output_is_finished(f)]
+    if len(finished) < len(folders):
+        print(f"{len(folders) - len(finished)} unfinished video(s) left out")
+    results = [stitch_video(f, *settings) for f in finished]
     before, after = sum(r.tracklets for r in results), sum(r.tracks for r in results)
     print(f"{len(results)} video(s): {before} tracks became {after}")
-    return _export(root, None)
+    return _export(roots, None)
 
 
 def export(argv: list[str]) -> int:
@@ -334,17 +359,26 @@ def export(argv: list[str]) -> int:
     ap.add_argument("project", help="a project file, or a results folder")
     ap.add_argument("--to", help="folder to write them to (default: the results folder)")
     args = ap.parse_args(argv)
-    return _export(_results_folder(args.project)[0], args.to)
+    return _export(_results_folders(args.project)[0], args.to)
 
 
-def _export(root: Path, to: str | None) -> int:
+def _export(roots: list[Path], to: str | None) -> int:
     from polytrack.tables import write_tables
-    try:
-        done = write_tables(root, to, rebuild=True)
-    except OSError as exc:
-        raise SystemExit(f"The tables could not be written ({exc}). If one is open in Excel, close it and "
-                         "try again.") from None
-    print(f"{done['videos']} video(s), {done['visits']} flower visits: visits.csv and summary.csv in {done['folder']}")
+    if to and len(roots) > 1:
+        raise SystemExit("These results are in several folders, so --to cannot be used. Export each folder on its own.")
+    for root in roots:
+        try:
+            done = write_tables(root, to, rebuild=True)
+        except FileExistsError as exc:
+            raise SystemExit(f"{exc}.") from None
+        except OSError as exc:
+            raise SystemExit(f"The tables could not be written ({exc}). If one is open in Excel, close it and "
+                             "try again.") from None
+        if not done["videos"]:
+            raise SystemExit(f"There are no Polytrack results in {root}.")
+        for again, first in done["duplicates"]:
+            print(f"Warning: {again} is the same recording as {first} and is counted once")
+        print(f"{done['videos']} video(s), {done['visits']} flower visits: visits.csv and summary.csv in {done['folder']}")
     return 0
 
 

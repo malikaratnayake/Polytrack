@@ -67,15 +67,13 @@ def _paths(config: dict):
         for key in keys[:-1]:
             section = section.get(key) if isinstance(section, dict) else None
         value = section.get(keys[-1]) if isinstance(section, dict) else None
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and value.strip() and not value.startswith("REPLACE_WITH_"):
             yield section, keys[-1]
 
 
 def expand(data: dict, folder: Path) -> dict:
     """The complete config a project file in `folder` stands for."""
-    changes = {k: v for k, v in data.items() if k not in (MARKER, "presets")}
-    for section, key in _paths(changes):
-        section[key] = str(folder / Path(section[key]).expanduser())     # an absolute path stays as it is
+    changes = absolute({k: v for k, v in data.items() if k not in (MARKER, "presets")}, folder)
     presets = data.get("presets") or []
     base = apply_presets(read_yaml(default_config()), [presets] if isinstance(presets, str) else list(presets))
     return deep_merge(base, changes)
@@ -110,13 +108,25 @@ def _changes(config: dict, base: dict) -> dict:
     return out
 
 
-def to_project(config: dict, folder: str | Path) -> dict:
-    """The project file for a complete config, to be saved in `folder`: only what
-    differs from the defaults, with paths inside `folder` written relative to it."""
-    changes = copy.deepcopy(_changes(config, read_yaml(default_config())))
-    folder = Path(folder).expanduser().resolve()
-    for section, key in _paths(changes):
+def absolute(config: dict, folder: str | Path) -> dict:
+    """A copy of `config` with every relative path resolved from `folder`."""
+    config = copy.deepcopy(config)
+    for section, key in _paths(config):
+        section[key] = str(Path(folder).expanduser().resolve() / Path(section[key]).expanduser())
+    return config
+
+
+def relative(config: dict, folder: str | Path) -> dict:
+    """A copy of `config` with every path inside `folder` written relative to it."""
+    config, folder = copy.deepcopy(config), Path(folder).expanduser().resolve()
+    for section, key in _paths(config):
         path = Path(section[key])
         if path.is_absolute() and path.is_relative_to(folder):
             section[key] = path.relative_to(folder).as_posix()
-    return {MARKER: 1, **changes}
+    return config
+
+
+def to_project(config: dict, folder: str | Path) -> dict:
+    """The project file for a complete config, to be saved in `folder`: only what
+    differs from the defaults, with paths inside `folder` written relative to it."""
+    return {MARKER: 1, **relative(_changes(config, read_yaml(default_config())), folder)}

@@ -67,7 +67,7 @@ def test_classes_are_chosen_by_name(monkeypatch):
 
 def test_from_nothing_to_a_spreadsheet(tmp_path):
     make_clip(tmp_path / "my videos" / "day1.MP4")
-    make_clip(tmp_path / "my videos" / "day2.mp4")
+    make_clip(tmp_path / "my videos" / "day2.mp4", frames=70)
     r = _polytrack("init", "p", "--videos", "my videos", "--motion-only", cwd=tmp_path)
     assert r.returncode == 0, r.stderr
     p = tmp_path / "p.yaml"
@@ -81,7 +81,7 @@ def test_from_nothing_to_a_spreadsheet(tmp_path):
 
     r = _polytrack("run", p)
     assert r.returncode == 0 and "2 done" in r.stdout and "visits.csv" in r.stdout, r.stdout + r.stderr
-    root = tmp_path / "polytrack_results" / "Polytrack"
+    root = tmp_path / "my videos_results" / "Polytrack"
     with open(root / "summary.csv", newline="") as f:
         rows = list(csv.DictReader(f))
     assert [(row["video"], row["insects_unconfirmed"]) for row in rows] == [("day1", "1"), ("day2", "1")]
@@ -110,3 +110,39 @@ def test_mistakes_get_plain_messages(tmp_path):
 def test_help_does_not_load_the_detectors():
     code = "import sys; from polytrack import cli; cli.main([]); assert not {'torch','cv2'} & set(sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], env=environment(), capture_output=True).returncode == 0
+
+
+def test_check_finds_what_would_stop_the_run(tmp_path):
+    make_clip(tmp_path / "v" / "a.mp4")
+    (tmp_path / "file").write_text("")
+    (tmp_path / "ann").mkdir()
+    (tmp_path / "bad.pt").write_text("not a model")
+    good = {"polytrack_project": 1, "directories": {"source": "v", "output": "out"},
+            "insect_tracking": {"detectors": ["fgbg_detection"]}}
+    cases = [({"directories": {"source": "v", "output": "file/out"}}, "cannot be saved"),
+             ({"directories": {"source": "v"}}, "Choose where to save"),
+             ({"source": {"start_frame": 999}}, "past its end"),
+             ({"flower_tracking": {"track": True, "position_source": "annotation", "annotation_directory": "ann"}},
+              "No .txt annotation files"),
+             ({"insect_tracking": {"detector_properties": {"dl_detection": {"model": "bad.pt"}}}}, "cannot be read")]
+    for change, message in cases:
+        r = _polytrack("check", _write(tmp_path / "p.yaml", {**good, **change}))
+        assert r.returncode == 1 and message in r.stdout, (message, r.stdout, r.stderr[-500:])
+    assert not (tmp_path / "out").exists()
+    assert _polytrack("check", _write(tmp_path / "p.yaml", good)).returncode == 0
+
+
+def test_results_beside_videos_in_several_folders_are_found(tmp_path):
+    make_clip(tmp_path / "v" / "s1" / "a.mp4")
+    make_clip(tmp_path / "v" / "s2" / "b.mp4", frames=70)
+    (tmp_path / "v" / "broken.txt").write_text("")
+    p = _write(tmp_path / "p.yaml", {"polytrack_project": 1, "directories": {"source": "v", "output": ""},
+                                     "insect_tracking": {"detectors": ["fgbg_detection"]}})
+    assert _polytrack("run", p).returncode == 0
+    r = _polytrack("export", p)
+    assert r.returncode == 0 and r.stdout.count("1 video(s)") == 2, r.stdout + r.stderr
+
+
+def test_options_before_the_project_are_refused():
+    with pytest.raises(SystemExit, match="project file first"):
+        cli.run(["--output-dir", "x", "p.yaml"])

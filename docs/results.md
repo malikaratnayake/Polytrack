@@ -4,7 +4,8 @@ Everything is in `<output folder>/Polytrack/`.
 
 ## The two tables
 
-Both are made again after every run, so keep your own work in a copy. To make
+Both are made again after every run, so keep your own work in a copy with another
+name. Times are left empty if the video's frame rate is not known. To make
 them yourself: `polytrack export my_project.yaml`.
 
 ### visits.csv: one row per stay on a flower
@@ -24,11 +25,11 @@ them yourself: `polytrack export my_project.yaml`.
 
 | Column | Meaning |
 |---|---|
-| `status` | `finished`; `incomplete` (the file could not be read to its end); or `not finished` (counts left empty) |
+| `status` | `finished`; `incomplete` (the file could not be read to its end); `not finished`; or `same video as ...` (the same recording is in the results twice; it is counted once). The last two have empty counts |
 | `insects`, `insects_unconfirmed` | Number of tracks |
 | `visits`, `visits_unconfirmed` | Stays on flowers |
 | `visit_seconds` | Total time on flowers, confirmed tracks only |
-| `video_minutes` | How much video was tracked |
+| `video_minutes` | How much video was tracked, from the start frame on |
 
 A video in which nothing was seen still has a row, with zeros. Keep those rows:
 "watched and saw nothing" is a result.

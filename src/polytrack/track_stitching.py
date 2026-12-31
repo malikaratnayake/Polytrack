@@ -183,14 +183,14 @@ def discover_track_csvs(tracks_dir: Path) -> list[Path]:
     for path in find_result_files(tracks_dir, "*.csv"):
         if any(path.stem.endswith(suffix) for suffix in _NON_TRACK_SUFFIXES):
             continue
-        if _has_track_header(path):
+        if re.search(r"_\d+$", path.stem) and _has_track_header(path):
             paths.append(path)
     return paths
 
 
 def _has_track_header(path: Path) -> bool:
-    """Tables such as visits.csv sit beside the tracks; only a track has a frame
-    number and a position in every row."""
+    """Exported tables can sit beside the tracks; only a track has a frame number
+    and a position in every row."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             columns = {c.strip().strip('"').lower() for c in re.split(r"[,;\t]", f.readline())}
@@ -545,12 +545,13 @@ def _remove_earlier_stitching(out_dir: Path) -> None:
     nothing else: labels given to stitched tracks stay."""
     old_map = out_dir / STITCH_MAP
     if not old_map.exists():
+        if any(out_dir.glob("*.csv")):
+            raise ValueError(f"{out_dir} holds other files; choose a new folder for the stitched tracks")
         return
+    for path in [out_dir / _SETTINGS, *out_dir.glob("*_verification_Info.csv")]:
+        path.unlink(missing_ok=True)
     for new_id in set(pd.read_csv(old_map, dtype=str)["new_id"].dropna()):
         (out_dir / f"{Path(new_id).name}.csv").unlink(missing_ok=True)
-    for path in out_dir.glob("*_verification_Info.csv"):
-        path.unlink()
-    old_map.unlink()
 
 
 def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accepted: list[Link], out_dir: Path,
@@ -574,15 +575,8 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
     video_name = _infer_video_name(tracklets, out_dir)
 
     map_rows = []
-    verification_rows = []
     for chain in chains:
         new_id = chain[0]
-        merged = _reorder_for_polytrack_schema(merge_tracklets(chain, by_key))
-        merged.to_csv(out_dir / f"{new_id}.csv", index=False)
-        verification_rows.append(_verification_row(f"{new_id}.csv", merged,
-                                                   verified_ratio_threshold, stationary_max_displacement,
-                                                   stationary_min_spread))
-
         for i, old_id in enumerate(chain):
             link = link_by_pair.get((old_id, chain[i + 1])) if i + 1 < len(chain) else None
             map_rows.append({
@@ -596,12 +590,22 @@ def write_stitched_run(tracklets: list[Tracklet], chains: list[list[str]], accep
                 "appearance_cost": link.appearance_cost if link else None,
             })
 
+    # The map comes first, because it marks the folder as stitched tracks, and
+    # the verification file last: without it the folder is incomplete, and the
+    # original tracks are used (see stitched_folder).
+    map_path = out_dir / STITCH_MAP
+    pd.DataFrame(map_rows).to_csv(map_path, index=False)
+
+    verification_rows = []
+    for chain in chains:
+        merged = _reorder_for_polytrack_schema(merge_tracklets(chain, by_key))
+        merged.to_csv(out_dir / f"{chain[0]}.csv", index=False)
+        verification_rows.append(_verification_row(f"{chain[0]}.csv", merged,
+                                                   verified_ratio_threshold, stationary_max_displacement,
+                                                   stationary_min_spread))
     pd.DataFrame(verification_rows, columns=VERIFICATION_COLUMNS).to_csv(
         out_dir / f"{video_name}_verification_Info.csv", index=False
     )
-
-    map_path = out_dir / STITCH_MAP
-    pd.DataFrame(map_rows).to_csv(map_path, index=False)
     return map_path
 
 
@@ -634,32 +638,55 @@ def stitch_video(folder: Path, cfg: StitchConfig, rules: dict | None = None,
     """Stitch the tracks of one video into ``<folder>/<out>``."""
     from polytrack.appearance import load_appearance_fn
     folder = Path(folder)
-    if (folder / out).resolve() == folder.resolve():
+    if (folder / out).resolve() in (folder.resolve(), (folder / "unverified").resolve()):
         raise ValueError("stitched tracks need a folder of their own, or they would replace the originals")
+    sources = _own_tracks(folder)
     tracklets = load_tracklets_from_dir(folder)
     links = generate_candidate_links(tracklets, cfg, load_appearance_fn(folder) if cfg.w_appearance else None)
     chains, accepted = resolve_chains(tracklets, links)
     result = StitchResult(folder, len(tracklets), len(chains), chains, accepted, len(links))
     if tracklets and not dry_run:
         result.map_path = write_stitched_run(tracklets, chains, accepted, folder / out, **(rules or {}))
-        (folder / out / _SETTINGS).write_text(json.dumps({**asdict(cfg), **(rules or {})}, sort_keys=True))
+        (folder / out / _SETTINGS).write_text(
+            json.dumps({"settings": {**asdict(cfg), **(rules or {})}, "tracks": sources}, sort_keys=True))
     return result
 
 
 _SETTINGS = "stitch_settings.json"
 
 
-def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:
-    """True when `folder` was stitched with these settings since it was tracked."""
-    out = Path(folder) / STITCHED_DIRNAME
+def _own_tracks(folder: Path) -> list[str]:
+    """The names of one video's original tracks."""
+    return sorted(p.stem for p in discover_track_csvs(folder) if video_folder(p) == folder)
+
+
+def stitched_folder(folder: Path) -> Path | None:
+    """The stitched tracks of one video, if they are complete and were made from
+    exactly the tracks it has now; otherwise None, and the originals count."""
+    folder = Path(folder)
+    out = folder / STITCHED_DIRNAME
+    if not (out / STITCH_MAP).exists() or not any(out.glob("*_verification_Info.csv")):
+        return None
     try:
-        same = json.loads((out / _SETTINGS).read_text()) == json.loads(json.dumps({**asdict(cfg), **rules}))
-        newest = max((p.stat().st_mtime for p in Path(folder).glob("*_verification_Info.csv")), default=0)
-        return same and (out / STITCH_MAP).stat().st_mtime >= newest
-    except (OSError, ValueError):
+        made_from = json.loads((out / _SETTINGS).read_text())["tracks"]
+    except (OSError, ValueError, KeyError, TypeError):           # made by 6.3.0
+        made_from = pd.read_csv(out / STITCH_MAP, dtype=str)["old_id"].dropna().tolist()
+    return out if sorted(made_from) == _own_tracks(folder) else None
+
+
+def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:
+    """True when `folder` has up-to-date stitched tracks made with these settings."""
+    out = stitched_folder(folder)
+    try:
+        made_with = json.loads((out / _SETTINGS).read_text())["settings"] if out else None
+    except (OSError, ValueError, KeyError, TypeError):
         return False
+    return made_with == json.loads(json.dumps({**asdict(cfg), **rules}))
 
 
 def stitch_results(tracks_dir: Path, cfg: StitchConfig, rules: dict | None = None, **kwargs) -> list[StitchResult]:
     """Stitch every video below (or at) `tracks_dir`, each on its own."""
-    return [stitch_video(folder, cfg, rules, **kwargs) for folder in video_folders(tracks_dir)]
+    folders = video_folders(tracks_dir)
+    if len(folders) > 1 and Path(kwargs.get("out", "")).is_absolute():
+        raise ValueError("--out must be a folder name, not a full path, when there are several videos")
+    return [stitch_video(folder, cfg, rules, **kwargs) for folder in folders]

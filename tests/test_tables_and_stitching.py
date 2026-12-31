@@ -1,9 +1,11 @@
 """visits.csv and summary.csv, and stitching one video at a time."""
 import csv
 import json
+import shutil
 
 import pytest
 
+from polytrack import cli, tables
 from polytrack.tables import GUIDE_NAME, write_tables
 from polytrack.track_stitching import StitchConfig, is_stitched, load_tracklets_from_dir, stitch_results
 from polytrack.validation.discovery import discover_verification_rows
@@ -117,3 +119,117 @@ def test_stitching_cannot_overwrite_the_originals(tmp_path):
     _video(tmp_path, "a", {"bee_1": (True, [(10, 39, 100, 1)])})
     with pytest.raises(ValueError, match="folder of their own"):
         stitch_results(tmp_path, StitchConfig(), out=".")
+
+
+def _joined(tmp_path):
+    return _video(tmp_path, "a", {"bee_1": (True, [(10, 39, 100, 1)]), "bee_2": (True, [(55, 84, 145, 1)])})
+
+
+def test_stitched_tracks_count_only_if_made_from_all_the_tracks_there_are(tmp_path):
+    folder = _joined(tmp_path)
+    stitch_results(tmp_path, StitchConfig())
+    assert write_tables(tmp_path)["visits"] == 1
+    third = (folder / "a_bee_1.csv").read_text()                  # as if stitched while still tracking
+    (folder / "a_bee_3.csv").write_text(third)
+    with open(folder / "a_verification_Info.csv", "a") as f:
+        f.write("a_bee_3.csv,True\n")
+    write_tables(tmp_path)
+    assert _read(tmp_path / "summary.csv")[0]["insects"] == "3"
+    assert not is_stitched(folder, StitchConfig(), {})
+
+
+def test_an_interrupted_stitching_is_ignored_and_can_be_repeated(tmp_path):
+    folder = _joined(tmp_path)
+    stitch_results(tmp_path, StitchConfig())
+    (folder / "stitched" / "a_verification_Info.csv").unlink()    # written last
+    write_tables(tmp_path)
+    assert _read(tmp_path / "summary.csv")[0]["insects"] == "2"
+    assert [r.tracks for r in stitch_results(tmp_path, StitchConfig())] == [1]
+    assert not (folder / "stitched" / "stitched").exists()
+
+
+def test_unfinished_videos_are_not_stitched(tmp_path, capsys):
+    _joined(tmp_path)
+    folder = _video(tmp_path, "b", {"bee_1": (True, [(10, 39, 100, 1)])}, finished=False)
+    assert cli.stitch([str(tmp_path)]) == 0
+    assert "1 unfinished video(s) left out" in capsys.readouterr().out and not (folder / "stitched").exists()
+
+
+def test_tables_follow_changes_in_a_video(tmp_path):
+    folder = _joined(tmp_path)
+    stitch_results(tmp_path, StitchConfig())
+    assert write_tables(tmp_path)["visits"] == 1
+    shutil.rmtree(folder / "stitched")
+    assert write_tables(tmp_path)["visits"] == 2
+    assert not (folder / "visits.csv").exists()                   # nothing in there to edit by mistake
+
+
+def test_files_polytrack_did_not_make_are_never_replaced(tmp_path):
+    (tmp_path / "summary.csv").write_text("mine,1\n")
+    with pytest.raises(SystemExit, match="no Polytrack results"):
+        cli.export([str(tmp_path)])
+    _joined(tmp_path)
+    with pytest.raises(SystemExit, match="not made by Polytrack"):
+        cli.export([str(tmp_path)])
+    assert (tmp_path / "summary.csv").read_text() == "mine,1\n" and not (tmp_path / "visits.csv").exists()
+    assert cli.export([str(tmp_path), "--to", str(tmp_path / "new")]) == 0
+
+
+def test_a_video_finished_meanwhile_by_another_job_is_not_lost(tmp_path, monkeypatch):
+    _joined(tmp_path)
+    write, late = tables._write, []
+
+    def slow_write(path, *args):
+        if not late:
+            late.append(_video(tmp_path, "b", {"bee_1": (True, [(10, 39, 100, 1)])}))
+        write(path, *args)
+
+    monkeypatch.setattr(tables, "_write", slow_write)
+    write_tables(tmp_path)
+    assert [r["video"] for r in _read(tmp_path / "summary.csv")] == ["a", "b"]
+
+
+def test_one_recording_is_counted_once(tmp_path):
+    for name in ("d1", "siteA/d1"):
+        folder = _video(tmp_path, name, {"bee_1": (True, [(10, 39, 100, 1)])})
+        summary = json.loads((folder / "run_summary.json").read_text())
+        summary["video"] = {"size_bytes": 5, "sha256_first_16MB": "x"}
+        (folder / "run_summary.json").write_text(json.dumps(summary))
+    done = write_tables(tmp_path)
+    assert done["visits"] == 1 and done["duplicates"] == [("siteA/d1", "d1")]
+    assert [r["status"] for r in _read(tmp_path / "summary.csv")] == ["finished", "same video as d1"]
+
+
+def test_minutes_start_at_the_start_frame_and_unknown_frame_rates_stay_empty(tmp_path):
+    folder = _video(tmp_path, "a", {"bee_1": (True, [(250, 290, 1, 1)])})
+    (folder / "config_copy.yaml").write_text("source: {start_frame: 241}")
+    other = _video(tmp_path, "b", {"bee_1": (True, [(1, 30, 1, 1)])})
+    (other / "run_summary.json").write_text('{"stats": {"frames_read": 300}}')
+    write_tables(tmp_path)
+    assert [r["video_minutes"] for r in _read(tmp_path / "summary.csv")] == ["0.1", ""]
+    visit = _read(tmp_path / "visits.csv")[1]
+    assert (visit["seconds"], visit["start_s"], visit["end_frame"]) == ("", "", "30")
+
+
+def test_exported_tables_beside_the_tracks_are_not_insects(tmp_path):
+    folder = _joined(tmp_path)
+    (folder / "tracks_units.csv").write_text("track,nframe,x,y\nq,1,2,3\n")
+    assert stitch_results(tmp_path, StitchConfig())[0].tracklets == 2
+
+
+def test_accents_are_marked_for_excel_only_when_there_are_any(tmp_path):
+    _joined(tmp_path)
+    write_tables(tmp_path)
+    assert not (tmp_path / "visits.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    _video(tmp_path, "forêt", {"bee_1": (True, [(10, 39, 100, 1)])})
+    write_tables(tmp_path)
+    assert (tmp_path / "visits.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    write_tables(tmp_path)                                        # and it still knows its own file
+
+
+@pytest.mark.parametrize("out", ["unverified", "/tmp/one_place"])
+def test_stitched_tracks_cannot_go_where_they_would_replace_others(tmp_path, out):
+    for name in "ab":
+        _video(tmp_path, name, {"bee_1": (False, [(10, 39, 100, 1)])})
+    with pytest.raises(ValueError):
+        stitch_results(tmp_path, StitchConfig(), out=out)
