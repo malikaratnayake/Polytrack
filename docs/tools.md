@@ -23,7 +23,7 @@ folder of such per-video folders.
    python tools/stitch_tracks.py /data/out/Polytrack/clip01 --config my_config.yaml
    python tools/analyze_run.py --compare /data/out/Polytrack/clip01 /data/out/Polytrack/clip01/stitched
    ```
-4. **Label and evaluate** in the desktop app's Validation screen, or score
+4. **Label and evaluate** in the desktop app's Review step, or score
    your labels from the command line.
    ```bash
    python tools/evaluate_annotations.py /data/out/Polytrack
@@ -117,7 +117,7 @@ agree. Agreement shows where the runs differ, not which is right.
 python tools/evaluate_annotations.py TRACKS_DIR [--annotations labels.csv] [--min-recall 0.99] [--rank 20]
 ```
 
-Uses the labels from the Validation screen (default
+Uses the answers from the app's Review step (default
 `TRACKS_DIR/<TRACKS_DIR name>-annotations.csv`) to report precision and recall
 of Polytrack's verified flag and the best DL-confirmed-ratio threshold at the
 required recall. `--rank N` prints the N most confident tracks without
@@ -202,7 +202,7 @@ python tools/export_dataset.py --tracks RUN_DIR --videos VIDEO_DIR --out dataset
     [--sample-rate 5] [--keep-species] [--hard-negatives 500] [--motion-out DIR]
 ```
 
-Builds a YOLO dataset from tracks labelled insect in the Validation screen.
+Builds a YOLO dataset from tracks answered *Insect* in the app's Review step.
 `--keep-species` keeps one class per species, `--hard-negatives N` adds up to
 N background images from tracks labelled not an insect, and `manifest.json`
 records what went in. Keep some labelled videos out of the dataset to test

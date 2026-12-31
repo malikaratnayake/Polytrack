@@ -1,252 +1,165 @@
 # Desktop app guide
 
-The Polytrack desktop app covers the whole workflow in one window: set up a
-run, process videos, then review and label the tracks it produced. It runs the
-same tracker as the `polytrack` command, so a config made in the app works on
-the command line (and on a cluster) unchanged.
+The app goes from a folder of videos to a table of flower visits, without typing
+a path or editing a file. It runs the same tracker as the `polytrack` command on
+the same project file, so both give identical results.
 
 - [Install and start](#install-and-start)
-- [The window](#the-window)
-- [1. Setup](#1-setup)
-- [2. Processing](#2-processing)
-- [3. Validation](#3-validation)
-- [A typical first session](#a-typical-first-session)
+- [Your first result](#your-first-result)
+- [The steps](#the-steps): [Setup](#setup), [Check](#check), [Run](#run), [Review](#review), [Results](#results)
+- [Settings](#settings)
+- [Text size, colours and keyboard](#text-size-colours-and-keyboard)
+- [Improve the detection from your answers](#improve-the-detection-from-your-answers)
 - [Troubleshooting](#troubleshooting)
 
 ## Install and start
 
-The app needs the `ui` extra, which adds PySide6:
-
 ```bash
 pip install -e ".[ui]"
-polytrack-ui                       # or: python -m polytrack.polytrack_ui
+polytrack-ui
 ```
 
-In a clone of the repository, your own configs are kept in `config/sites/`;
-otherwise in a `Polytrack` folder in your home folder.
+`polytrack-ui my_project.yaml` opens a project directly.
 
-## The window
+## Your first result
 
-The header bar shows three numbered steps: **① Setup → ② Processing →
-③ Validation**. Click a step to move between them. The header also has a
-theme switch (**Auto** follows the operating system, or choose **Light** or
-**Dark**) and a status pill that shows the source folder and run state.
+Click **Try the sample** on the Home page. Polytrack draws a short video of insects
+on strawberry flowers, puts it in `Polytrack sample` in your Documents folder, and
+opens it. Press **Looks good, run all videos**, then **See results**. It takes about a
+minute, and needs no recognition file.
 
-The app opens on Setup and loads a config automatically. It tries the first
-file in `config/sites/` (a git-ignored folder for your own site configs), then
-`config/example.yaml`, then `config/default.yaml`.
+For your own videos, click **New project**.
 
-## 1. Setup
+## The steps
 
-Setup builds the run config: a YAML file with every setting Polytrack uses.
-The left rail has five sections:
+The steps are on the left. A tick means the step is really finished. You can go back
+to any step, and to Home by clicking **Polytrack** at the top.
 
-| Section | What it holds |
+### Setup
+
+Three questions:
+
+1. **Where are your videos?** Choose a folder, one video, or drop either on the
+   window. Your videos are never changed.
+2. **What are you looking for?**
+   - **Particular insects** needs a *recognition file* (also called a model, usually
+     ending in `.pt`) that has learned what your insects look like. Tick the kinds you
+     want. If you have none, **Download the starter file** opens the published one for
+     honeybees, syrphids, Lepidoptera and vespids.
+   - **Anything that moves** needs no file. It also follows leaves and shadows, and
+     cannot tell which insect it is, so everything it finds is marked unsure.
+3. **Do you want to record flower visits?** This needs a recognition file for your
+   flowers.
+
+The project is saved as one small file beside your videos. Results go to a folder
+beside them too, unless you choose another.
+
+### Check
+
+Polytrack tracks 20 seconds of one video, so that you see a mistake now and not after
+a night of tracking. Every insect should have a box and a path. Say what you see:
+
+| Answer | What Polytrack does |
 |---|---|
-| **A · Input & Output** | Source and output folders, skip existing output, parallel workers and GPU IDs, compressed (EcoMotionZip) video, start frame, compute device, output video resolution and codec, saving the annotated video and insect snapshots, live preview, log level |
-| **B · Insect Tracking** | The insect species and class ids to track, motion model (Kalman filter, constant velocity and others) and assignment (Hungarian or ABP), distances and occlusion limits, rules for which tracks are saved as verified, how new tracks start, include and exclude zones |
-| **C · Detection Models** | Which detectors run (**AI detector**, **Motion detection**, or both), the model file and architecture (YOLO or RF-DETR, or auto-detect), confidence thresholds, optional second-opinion model, native-resolution crops, motion-detection (FGBG) settings, wind handling |
-| **D · Flower Tracking** | Whether to track flowers, flower species and classes, flower model, how flowers are matched between detections, visit dwell times |
-| **E · Stitching** | Offline reconnection of tracks that an occlusion split in two. When **Stitching enabled** is on, the app stitches the output after each run |
+| **Looks right** | Nothing changes |
+| **Missing insects** | Accepts weaker evidence, and checks again |
+| **Too many false ones** | Asks for stronger evidence, and checks again |
+| **Windy site** | Uses the settings for moving plants, and checks again |
 
-Every field has a one-line description under its name. Hover over the small
-**i** after a field name for the full explanation. Fields that have no effect
-with the current settings are greyed out, and the description says which
-setting turns them on.
+It then tells you how many insects it finds now, and which settings changed. **Go back
+to the original settings** undoes all of it. **Ignore an area** lets you draw a box over
+something that disturbs, such as a flapping label. **Try another part of the video**
+moves to a different 20 seconds. Nothing is saved until you press **Looks good, run all
+videos**.
 
-### Showing more or fewer fields
+### Run
 
-Each field belongs to one of three levels:
+One bar for the whole run and a line for each video. You can pause, or stop and
+continue another day: finished videos are kept, and the one that was interrupted is
+tracked again from its start. If you close the window, Polytrack asks, saves, and
+then quits.
 
-- **Essential** fields are always shown. A run cannot give correct results
-  until these are set (folders, model files, what to track).
-- **Tuning** fields have sensible defaults that you may want to change after
-  your first run. Each section has a **Tuning options** switch at the top to
-  show or hide them.
-- **Advanced** fields are algorithm internals. They appear only when **Show
-  advanced fields** (bottom of the rail) is on. Changing them without labelled
-  data to measure the effect usually makes tracking worse.
+- **Done in part**: the file could not be read to its end; the part before that was tracked.
+- **Did not work**: the reason is on the line. The other videos are not affected.
+- If settings changed since a video was tracked, the page says so. **Track finished
+  videos again** makes the results comparable.
 
-### Editing species and classes
+**Show details** has the number of videos to track at the same time (2 to 4 is often
+faster on a computer with a graphics card), the command that runs this project without
+the app, and all messages.
 
-In **Insect Tracking** and **Flower Tracking**, the species row shows the
-current labels and class ids (for example `bee · class 0`). Click **Edit**
-and enter comma-separated labels, then the matching comma-separated class
-ids from your detection model.
+### Review
 
-### Config buttons
+Plays the clip of each insect Polytrack was unsure about, and says why.
 
-The bar at the bottom of Setup shows the loaded file and a **valid** /
-**invalid** pill (invalid means required sections are missing).
-
-| Button | What it does |
-|---|---|
-| **Load config** | Open an existing YAML config |
-| **New template** | Create a new config from `config/default.yaml` and save it where you choose (by default in `config/sites/`) |
-| **New from preset** | Create a new config from `config/example.yaml`, a file in `config/presets/`, or one of your configs in `config/sites/`. Its tracking settings are copied; then change the folders and model files to your own |
-| **Save config** | Write the current settings to the loaded file (or choose a file) |
-| **Continue to Processing →** | Start the run with the current settings |
-
-You do not have to save before running: **Continue** runs a temporary copy of
-the current settings. Save if you want to keep them or use them on the command
-line.
-
-Optional settings you never touched are not written to the saved file, so the
-code's own defaults still apply to them.
-
-### Running several videos at once
-
-**Parallel workers** (Input & Output, under Tuning options) processes that many
-videos at the same time. The GPU is idle for much of each video, so 2 to 4
-workers on one GPU usually raises throughput almost proportionally. Enter
-**GPU IDs** (for example `0,1`, an advanced field) to spread workers over
-several GPUs. With more than one worker the live preview is turned off, and
-the app warns you if **Show preview** or the FGBG debug window is on.
-
-## 2. Processing
-
-**Continue to Processing** starts the run and switches to this screen.
-
-- **Stat cards** show whole-job progress, videos completed, throughput (frames
-  per second), saved tracks and estimated time remaining.
-- **Job queue** lists every video with its own progress bar and state
-  (queued, running, done, skipped, incomplete, failed, stopped or not started).
-  Hover over a video for the reason and any warnings. *Incomplete* means the
-  file could not be read to its end; the part that could be read was tracked.
-- **Preview** shows the annotated frames as they are produced, when **Show
-  preview** is on in Setup and only one worker is used.
-- **Console** shows Polytrack's live output and the log level in use.
-
-Controls:
-
-| Button | What it does |
-|---|---|
-| **❚❚ Pause / ▶ Resume** | Suspend and continue the run |
-| **■ Stop** | Stop the whole batch: tracks found so far are saved and the output video is closed. This can take a moment; the button then reads **■ End now**, which ends the run without saving |
-| **Validation →** | Go to Validation to review the output |
-
-When the run ends, `visits.csv` and `summary.csv` for all videos are in the output
-folder's `Polytrack` folder; see [Understanding your results](results.md). If
-**Stitching enabled** is on, split tracks are rejoined first (not when you stopped
-the run). They go to a `stitched` folder in each video's folder, and the original
-tracks are not changed.
-
-To resume a stopped batch, turn on **Skip existing output** in Setup and
-continue again. Videos with a complete output are skipped; interrupted ones
-are processed again.
-
-## 3. Validation
-
-Validation lets you check the tracks a run produced, label them, and use the
-labels to tune the config.
-
-### Loading tracks
-
-At the top, **Tracks** is the run's output folder and **Videos** is the folder
-with the source videos. Both are filled in from the current config the first
-time you open the screen. Click **↻ Reload** after changing either. The status
-pill shows how many tracks are labelled.
-
-### Reviewing the queue
-
-The **Queue** lists every saved track. **Sort** orders it by:
-
-- **Confidence**: most confident tracks first (the default);
-- **Uncertain**: tracks closest to the decision threshold first, which are the
-  most useful to label;
-- **Random**: a random order, for an unbiased sample.
-
-**Track filters** show or hide tracks by evidence: **DL verified**, **DL
-unverified** and **FGBG only** (found by motion detection alone).
-
-Select a track to play it. **Playback** shows a cropped clip around the insect
-with its path drawn on top; use **▶ Play** and the speed buttons (0.25x to 2x).
-The **Track** panel shows the track's combined confidence, DL confidence (mean
-and median), number of DL detections, DL-confirmed ratio, length and category.
-
-### Labelling
-
-| Action | Button | Keys |
+| Answer | Key | In the results |
 |---|---|---|
-| Label as insect | **🐝 Insect** | J or 1 |
-| Label as not an insect | **✕ Not insect** | L or 2 |
-| Undo the last label | **↶ Undo** | Ctrl+Z |
-| Play or pause | **▶ Play** | Space |
-| Previous / next track | | ← / → |
+| **Insect** | J | Counted as confirmed |
+| **Not an insect** | L | Left out, with its visits |
+| **Unsure** | K | Stays unsure |
 
-Labels are saved immediately to `<tracks folder>/<tracks folder name>-annotations.csv`,
-so you can close the app and continue later.
+Space plays and pauses. After an answer the next insect opens. Every answer is saved at
+once, and you can change it: choose **Answered** or **All** in the list. If you track the
+videos again, an answer is kept where the same insect is found again.
 
-If you process the videos again, your labels are matched to the new tracks by
-where and when each insect first appears, not by file name. A label that fits no
-new track is kept in the labels file but not used, and the app tells you how
-many there are.
+You do not have to answer all of them. Confirmed and unsure insects are always shown
+separately.
 
-### Evaluate & tune
+### Results
 
-After labelling some tracks (a few dozen of each kind is a useful start),
-click **Evaluate & tune →**. The report shows how well Polytrack's own
-signals (the verified flag and the DL-confirmed ratio) agree with your labels:
-precision, recall and the best threshold at the required recall.
+The number of visits and insects, the insects of each kind, activity over time, and
+visits by flower. Click a kind, or double-click a flower, to see the clips behind the
+number. Activity is shown by hour of the day if every file name contains the time of
+recording (such as `Site_20260512_091530.mp4`).
 
-Below the report, **Proposed config changes** lists suggested settings, such
-as a new verification threshold or blob-area limits, each with its current
-value, proposed value and reason. Tick the ones you want and click **Apply
-selected →**. They are written into the config in Setup; go back to Setup and
-**Save config** to keep them, then run again.
+**Export spreadsheets** saves `visits.csv` and `summary.csv` where you like; they are in
+the results folder as well. [Understanding your results](results.md) explains every
+column. Visit counts are provisional: read that page before you publish.
 
-The same evaluation is available on the command line:
+## Settings
 
-```bash
-python tools/evaluate_annotations.py <tracks folder>
-```
+Most projects need no changes here. Changes are saved when you leave the page; **Undo my
+changes** goes back to how it was when you opened it.
 
-### Create a training dataset
+- The settings you see first are the ones a project cannot do without.
+- **Fine-tune** shows settings you may want to change after your first results.
+- **Expert settings** shows everything, including the inner workings of the tracking.
 
-**Create dataset →** exports the labelled insect tracks as a YOLO training
-dataset: images of sampled frames plus label files with one box per insect.
-Choose an output folder and a sampling rate (**Sample every N frames**), then
-click **Generate →**. Use it to retrain the detector on footage from your own
-site. Keep some labelled videos out of the dataset to test the new model.
-`tools/export_dataset.py` does the same from the command line and can also add
-background images from tracks labelled not an insect.
+Point at the small **i** after a name for the full explanation. The [configuration
+reference](configuration.md) lists every setting.
 
-## A typical first session
+## Text size, colours and keyboard
 
-1. Start `polytrack-ui`. Click **New from preset**, choose
-   `Example`, and save it as `config/sites/my_site.yaml`.
-2. In **Input & Output**, set **Source folder** to a folder with a few short
-   videos and **Output folder** to an empty folder.
-3. In **Detection Models**, set the insect **Model file**. In **Insect
-   Tracking** click **Edit** and enter your model's insect labels and class
-   ids. Turn off **Track flowers** in **Flower Tracking** unless you have a
-   flower model.
-4. **Save config**, then **Continue to Processing**. Watch the console for
-   warnings.
-5. Open **Validation**, label 50 to 100 tracks, and run **Evaluate & tune**.
-   Apply the proposals you agree with, save, and process the full dataset,
-   from the app or with `polytrack --config config/sites/my_site.yaml`.
+The **View** menu has larger and smaller text (Ctrl or ⌘ with + and −) and a light or dark
+appearance. Everything works from the keyboard: Tab moves, Space or Enter presses, and
+the arrow keys choose within a list.
+
+## Improve the detection from your answers
+
+For advanced users: **Tools › Improve the detection from your answers** opens a window with
+the measurements behind every track.
+
+- **Evaluate & tune** compares Polytrack's decisions with your answers and proposes
+  settings. The ones you tick are saved in the project; track the videos again to use them.
+  A few dozen answers of each kind is a useful start.
+- **Create dataset** exports the insects you confirmed as a YOLO training dataset, to train
+  a recognition file on your own site. Keep some videos out of it to test the new file.
+
+`polytrack tool evaluate_annotations` and `polytrack tool export_dataset` do the same on the
+command line.
 
 ## Troubleshooting
 
-- **The app does not start / `No module named PySide6`**: install the UI
-  extra with `pip install -e ".[ui]"`.
-- **On Linux, Qt reports a missing platform plugin**: install the system
-  libraries Qt needs (for example `libegl1` and `libgl1` on Ubuntu).
-- **The run stops at once with a config error**: the console lists every
-  problem found (missing model file, mistyped key, invalid value). Fix them in
-  Setup, or check the file with `python -m polytrack.config.lint <config>`.
-- **No preview**: turn on **Show preview** in Input & Output and use one
-  worker.
-- **Videos are skipped**: their output folder already holds a finished run.
-  Turn off **Skip existing output** to process them again (the old output is
-  replaced once the new one is complete).
-- **"holds the results of a different video"**: two recordings have the same
-  file name, which happens when cameras restart their numbering. Use a separate
-  output folder for each camera or card.
-- **"contains the results of another video"**: a video and a folder of videos
-  share a name. Rename one of them, or use another output folder.
-- **"another Polytrack run is processing this video"**: wait for that run, or
-  stop it. The message names a file to delete if you are sure none is running.
-- **Validation shows no tracks**: check that **Tracks** points at the output
-  folder that holds the `*_verification_Info.csv` files, then **Reload**.
+- **The app does not start, or `No module named PySide6`**: install the app with
+  `pip install -e ".[ui]"`.
+- **On Linux, Qt reports a missing platform plugin**: install the system libraries Qt
+  needs (for example `libegl1` and `libgl1` on Ubuntu).
+- **The spreadsheets could not be brought up to date**: one is open in Excel. Close it and
+  open Results again.
+- **"holds the results of a different video"**: two recordings have the same file name,
+  which happens when cameras restart their numbering. Use a separate results folder for
+  each camera or card.
+- **"contains the results of another video"**: a video and a folder of videos share a
+  name. Rename one of them, or use another results folder.
+- **"another Polytrack run is processing this video"**: wait for that run, or stop it. The
+  message names a file to delete if you are sure none is running.

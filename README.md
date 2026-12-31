@@ -42,9 +42,9 @@ precision agriculture
   reused, with any number of insect and flower classes.
 - **Flower visits.** Flowers are tracked and every insect visit is recorded, in
   a spreadsheet covering all your videos.
-- **Desktop app** for setting up runs, watching progress, and reviewing and
-  labelling the resulting tracks. Labels can tune the config and become a
-  training dataset for your detector.
+- **Desktop app** that needs no programming: answer three questions, check a short
+  clip, and get your results. Your answers about unsure insects count in the
+  results, can tune the settings, and can become a training dataset.
 - **Handles difficult footage**: wind, camera shake, sudden exposure changes,
   and small distant insects (native-resolution crops). Settings can scale
   automatically with video resolution and frame rate.
@@ -103,9 +103,10 @@ and the [Spatial monitoring and insect behavioural analysis dataset](https://doi
 polytrack-ui
 ```
 
-Click **New from preset**, choose *Example*, and save the new config. Set the
-source and output folders and your model file, then click **Continue to
-Processing**. See the [desktop app guide](docs/gui.md) for a full walkthrough.
+Click **Try the sample** for a first result in about a minute, or **New project** for
+your own videos. See the [desktop app guide](docs/gui.md).
+
+![The Check step: the sample video with a tracked insect](docs/images/check.png)
 
 **On the command line**
 
@@ -121,22 +122,19 @@ finished videos are skipped.
 
 ## Desktop app
 
-`polytrack-ui` opens a three-step workflow:
+`polytrack-ui` takes you from a folder of videos to a table of visits:
 
-1. **Setup**: build, load and save a run config in five sections (Input &
-   Output, Insect Tracking, Detection Models, Flower Tracking, Stitching).
-   Every setting has a description; rarely changed ones are hidden until you
-   ask for them.
-2. **Processing**: run Polytrack with a per-video queue, progress and
-   throughput, a live preview and a console. Pause, resume or stop at any
-   time. Tracks are stitched automatically afterwards if stitching is enabled.
-3. **Validation**: play back each saved track as a cropped clip, label it as
-   insect or not insect with one key press, measure how well Polytrack's
-   verification agrees with your labels, apply suggested thresholds to the
-   config, and export a YOLO training dataset.
+1. **Setup**: three questions about your videos, insects and flowers.
+2. **Check**: 20 seconds are tracked, and you say whether it looks right.
+3. **Run**: tracks every video. Pause, stop and continue at any time.
+4. **Review**: plays the insects Polytrack was unsure about; you say what they are.
+5. **Results**: insects, visits by flower and activity over time, each with its clips,
+   and spreadsheets to export.
 
-The full guide, with every screen, button and keyboard shortcut, is in
-[docs/gui.md](docs/gui.md).
+![The Results step](docs/images/results.png)
+
+Every setting is still there, under **Settings**. The app and the command line use the
+same project file and give identical results. The guide is in [docs/gui.md](docs/gui.md).
 
 ## Command line
 
@@ -160,7 +158,7 @@ same options:
 
 ```
 polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
-          [--override-output | --skip-existing] [--start-frame N]
+          [--override-output | --skip-existing] [--start-frame N] [--max-frames N]
           [--num-workers N] [--gpu-ids 0,1,2] [--preset NAME ...]
           [--record-detections DIR | --replay-detections DIR]
 ```
@@ -175,6 +173,7 @@ polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
   `--override-output` reprocesses everything. Earlier results are deleted only
   once the new ones are complete; until then they are kept in a `_previous`
   folder next to the video's output folder.
+- `--max-frames N` tracks only N frames of each video, to try settings quickly.
 - `--num-workers N` processes N videos at once, each in its own process. The
   GPU is idle for much of a single video, so this scales batch throughput
   almost linearly on one GPU. `--gpu-ids 0,1` spreads workers over several
@@ -216,7 +215,7 @@ A run is described by one YAML file, of either kind:
 - a **complete config** holds every setting, as in earlier versions. It is read
   exactly as written. `config/default.yaml` is the annotated template.
 
-- Every key, its type, default, valid range and Setup-screen location is
+- Every key, its type, default, valid range and place in Settings is
   listed in the [configuration reference](docs/configuration.md).
 - `python -m polytrack.config.lint my_config.yaml` warns about settings that
   are valid but probably not what you meant.
@@ -251,7 +250,7 @@ containing:
   verification rules are written to an `unverified/` sub-folder.
 - **`<video>_verification_Info.csv`**: one row per saved track with its
   verification result, confidence statistics, length, distance and
-  DL-confirmed ratio. The Validation screen and the evaluation tools read
+  DL-confirmed ratio. The app and the evaluation tools read
   this file.
 - **`<video>_flower_tracks.csv`** and **`<video>_flower_positions.csv`**:
   flower species, ids and positions, when flower tracking is on.
@@ -275,7 +274,7 @@ Run these with `polytrack tool NAME`, or from a clone with
 | `clean_tracks.py` | Report duplicate tracks and write smoothed paths |
 | `analyze_run.py` | Diagnostics for an output folder when no labels are available |
 | `compare_runs.py` | Compare two runs of the same video, for example two configs |
-| `evaluate_annotations.py` | Precision and recall of the verification against your Validation labels |
+| `evaluate_annotations.py` | Precision and recall of the verification against your Review answers |
 | `train_verifier.py` | Train a track verifier on your labels; sort tracks into accept, review and reject |
 | `evaluate_tracking.py` | Score a run against frame-level ground truth (MOTA, IDF1 and more) |
 | `evaluate_visits.py` | Score flower visits against event-level ground truth |
@@ -291,7 +290,7 @@ See [docs/tools.md](docs/tools.md) for what each tool reads and writes.
 
 | Document | Contents |
 |---|---|
-| [docs/gui.md](docs/gui.md) | Desktop app guide: setup, processing, validation, shortcuts |
+| [docs/gui.md](docs/gui.md) | Desktop app guide: first result, every step, shortcuts |
 | [docs/results.md](docs/results.md) | What the tables and files mean, and how far to trust them |
 | [docs/cluster.md](docs/cluster.md) | Running on a SLURM cluster |
 | [docs/tools.md](docs/tools.md) | Post-processing tools and a typical analysis workflow |

@@ -15,7 +15,7 @@ them yourself: `polytrack export my_project.yaml`.
 | `video` | The video, with its sub-folder if there is one |
 | `insect` | The insect's track in that video |
 | `species` | As named in your settings |
-| `confirmed` | `yes` if the insect detector recognised the insect often enough |
+| `confirmed` | `yes` if the insect detector recognised the insect often enough, or you answered *Insect* in the app's Review |
 | `flower`, `flower_species` | The flower's number in that video, and its species |
 | `start_s`, `end_s`, `seconds` | Seconds from the start of the video, and how long the stay lasted |
 | `start_time` | Date and time, if the file name contains them (such as `20260512_091530`) |
@@ -30,6 +30,7 @@ them yourself: `polytrack export my_project.yaml`.
 | `visits`, `visits_unconfirmed` | Stays on flowers |
 | `visit_seconds` | Total time on flowers, confirmed tracks only |
 | `video_minutes` | How much video was tracked, from the start frame on |
+| `removed_in_review` | Tracks left out because you answered *Not an insect* in the app's Review |
 
 A video in which nothing was seen still has a row, with zeros. Keep those rows:
 "watched and saw nothing" is a result.
@@ -40,7 +41,8 @@ A video in which nothing was seen still has a row, with zeros. Keep those rows:
   back gets a new track, so `insects` counts appearances.
 - **Confirmed or not.** Unconfirmed tracks may be shadows, leaves, or insects the
   detector was unsure about. For most analyses use confirmed rows only, and
-  report that you did. With motion detection alone, nothing can be confirmed.
+  report that you did. With motion detection alone, nothing is
+  confirmed until you do it in Review.
 - **Visits are provisional in this version.** Flying low over a flower can count
   as a visit, and one visit can be split in two when the insect is lost from
   sight for a moment. Compare a sample of clips with the table before you

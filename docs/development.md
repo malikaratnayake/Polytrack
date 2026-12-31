@@ -22,8 +22,10 @@ src/polytrack/           the installed package
   track_verification.py    the rule that decides whether a track is verified
   config/                  schema (every config key), validation, lint, presets
   validation/              track review, labelling and evaluation (the app's
-                           Validation screen and the evaluation tools)
-  polytrack_ui.py          the `polytrack-ui` desktop app; uikit.py holds its widgets
+                           Tools window and the evaluation tools)
+  app/                     the `polytrack-ui` desktop app, one module per page; window.py
+                           is the main window, scene.py draws the sample video
+  polytrack_ui.py          the app's Settings screen; uikit.py holds colours and widgets
 tools/                   standalone command-line scripts (see docs/tools.md)
 config/                  default.yaml (template), example.yaml, presets/;
                          config/sites/ is a git-ignored folder for your own configs
@@ -37,7 +39,7 @@ Modules under `validation/` are layered so a headless install never imports
 Qt: `configpath`, `discovery`, `scoring`, `evaluate` and `feedback` use only
 the standard library (`discovery` loads `tracks` only when it matches labels
 to tracks); `tracks` and `dataset` add pandas and OpenCV; only
-`video` and `screen` import PySide6.
+`video` and `screen` import PySide6. In `app/`, `answers` has no widgets.
 
 ## Set-up, lint and tests
 
@@ -61,15 +63,15 @@ people, and `--control-file PATH` lets you pause or stop the run by writing
 ## Adding a config key
 
 1. Declare one `Field(...)` in `src/polytrack/config/schema.py`: path, type,
-   default, range or choices, Setup-screen section and group, label, help text
+   default, range or choices, Settings section and group, label, help text
    and tier.
 2. Add it to `config/default.yaml` (commented out if it is optional).
-3. Add its Setup-screen control in `polytrack_ui.py`.
+3. Add its control in `polytrack_ui.py`.
 4. Regenerate the reference:
    `python -m polytrack.config.generate --emit-docs > docs/configuration.md`.
 
 The tests fail if a key the code reads has no `Field`, if a `Field` has no
-Setup-screen control, or if `docs/configuration.md` is out of date.
+control in Settings, or if `docs/configuration.md` is out of date.
 
 ## Releases
 

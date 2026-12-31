@@ -27,11 +27,18 @@ was being developed. They map to releases as follows:
 
 ## [Unreleased] (7.0.0)
 
-Runs are safer and say truthfully what happened, every run ends with
-spreadsheets, and simple commands cover the whole workflow. Tracking results are
+A new desktop app that needs no programming. Runs are safer and say truthfully
+what happened, every run ends with spreadsheets, and simple commands cover the
+whole workflow. Tracking results are
 unchanged.
 
 ### Added
+- Desktop app, redesigned: Home, Setup with three questions, Check on a short
+  clip, Run, Review and Results. A sample project gives a first result without
+  any files of your own. Larger text, keyboard use and names for screen readers.
+- Answers given in Review count in the tables; `summary.csv` has a new last column,
+  `removed_in_review`.
+- `--max-frames N` tracks only the first N frames, to try settings.
 - Commands: `polytrack init`, `check`, `run`, `status`, `stitch`, `export` and
   `tool`. `polytrack --config ...` keeps working.
 - `visits.csv` and `summary.csv` for all videos after every run, with a guide to
@@ -77,7 +84,6 @@ unchanged.
   are now confirmed by the limits in your config, not by fixed ones.
 - `export_run.py` stopped on runs with flowers and mixed confirmed and unconfirmed
   tracks; flower ids written as `1.0` did not match `register_flowers.py`.
-- New from preset in the app made an incomplete config from a preset.
 - The app showed crashed and damaged videos as done, started the next video
   after Stop, froze while stopping, and let two runs start at once. Pause now
   also works on Windows.
