@@ -203,7 +203,7 @@ def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]
 # video to a large results folder stays quick. They are used only while every
 # file they were made from is unchanged.
 _CACHE = ".tables.json"
-_CACHE_VERSION = 1
+_CACHE_VERSION = 2                       # raise it whenever the counting changes
 
 
 def _fingerprint(folder: Path) -> list:

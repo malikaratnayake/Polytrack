@@ -119,7 +119,9 @@ def test_check_finds_what_would_stop_the_run(tmp_path):
     (tmp_path / "bad.pt").write_text("not a model")
     good = {"polytrack_project": 1, "directories": {"source": "v", "output": "out"},
             "insect_tracking": {"detectors": ["fgbg_detection"]}}
-    cases = [({"directories": {"source": "v", "output": "file/out"}}, "cannot be saved"),
+    detection = {"model": "bad.pt", "architecture": "typo"}
+    cases = [({"insect_tracking": {"detector_properties": {"dl_detection": detection}}}, "typo"),
+             ({"directories": {"source": "v", "output": "file/out"}}, "cannot be saved"),
              ({"directories": {"source": "v"}}, "Choose where to save"),
              ({"source": {"start_frame": 999}}, "past its end"),
              ({"source": {"start_frame": "abc"}}, "start_frame"),

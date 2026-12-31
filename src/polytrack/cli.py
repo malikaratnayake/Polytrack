@@ -225,7 +225,7 @@ def check(argv: list[str]) -> int:
             problems.append(str(exc.code))
     warnings += [f"{where}: {message}" for level, where, message in lint(config) if level == "warn"]
 
-    from polytrack.detection_backends import BACKEND_YOLO, resolve_backend
+    from polytrack.detection_backends import BACKEND_YOLO, UnsupportedArchitectureError, resolve_backend
     insects, flowers = config["insect_tracking"], config["flower_tracking"]
     uses = [("insect", insects, (insects.get("detector_properties") or {}).get("dl_detection") or {},
              "dl_detection" in (insects.get("detectors") or [])),
@@ -235,9 +235,12 @@ def check(argv: list[str]) -> int:
         model = detector.get("model") or ""
         names = model_class_names(model) if used and Path(model).is_file() else None
         if not names:
-            if used and Path(model).is_file() and Path(model).suffix.lower() == ".pt" \
-                    and resolve_backend(detector.get("architecture"), model) == BACKEND_YOLO:
-                problems.append(f"The {what} model cannot be read: {model}")
+            if used and Path(model).is_file() and Path(model).suffix.lower() == ".pt":
+                try:
+                    if resolve_backend(detector.get("architecture"), model) == BACKEND_YOLO:
+                        problems.append(f"The {what} model cannot be read: {model}")
+                except UnsupportedArchitectureError:
+                    pass                 # reported above
             continue
         labels, classes = section.get("labels") or [], section.get("classes") or []
         print(f"{what.capitalize()} model: " + ", ".join(
@@ -355,7 +358,7 @@ def stitch(argv: list[str]) -> int:
     for folder in finished:
         try:
             results.append(stitch_video(folder, *settings))
-        except (ValueError, OSError) as exc:
+        except (ValueError, TypeError, OSError) as exc:
             failed += 1
             print(f"PROBLEM  {folder.name} was not stitched: {exc}", file=sys.stderr)
     before, after = sum(r.tracklets for r in results), sum(r.tracks for r in results)
