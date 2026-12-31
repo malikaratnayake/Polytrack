@@ -43,7 +43,7 @@ def test_pause_and_stop(tmp_path, window, monkeypatch):  # noqa: F811
     until(lambda: page.videos[0].share > 0.05)
 
     other = tmp_path / "other.yaml"
-    other.write_text(cfg.read_text())
+    other.write_text(cfg.read_text(encoding="utf-8"), encoding="utf-8")
     assert not window.open_project(other) and said           # one run at a time
     window.go_home()
     assert window.open_project(cfg) and window.here == "run"    # but always a way back to it
@@ -96,9 +96,9 @@ def test_videos_tracked_with_other_settings_are_pointed_out(tmp_path, window):  
     until(lambda: not page._looking)
     assert "found" in page.table.item(0, 2).text()           # still there once the folder was read again
     assert page._other_settings == 0                         # the app and the engine agree on what "same" means
-    config = yaml.safe_load(cfg.read_text())
+    config = yaml.safe_load(cfg.read_text(encoding="utf-8"))
     config["insect_tracking"]["max_occlusions"] = 7
-    cfg.write_text(yaml.safe_dump(config))
+    cfg.write_text(yaml.safe_dump(config), encoding="utf-8")
     assert window.open_project(cfg)
     window.go("run")
     until(lambda: not page._looking)

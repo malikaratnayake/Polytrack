@@ -27,9 +27,9 @@ def test_registry_from_run_folders_writes_both_tables(tmp_path):
                        ("cam_20260512_100000", "1,flower,101,100,15\n")):
         d = tmp_path / "runs" / name
         d.mkdir(parents=True)
-        (d / f"{name}_flower_positions.csv").write_text("flower_num, species, cx, cy, radius\n" + rows)
+        (d / f"{name}_flower_positions.csv").write_text("flower_num, species, cx, cy, radius\n" + rows, encoding="utf-8")
     reg = build_registry(tmp_path / "runs")
     reg.write(tmp_path / "out")
-    sites = (tmp_path / "out" / "site_flowers.csv").read_text().splitlines()
+    sites = (tmp_path / "out" / "site_flowers.csv").read_text(encoding="utf-8").splitlines()
     assert len(sites) == 3 and sites[1].endswith(",2")                 # flower 1 seen in 2 videos
-    assert len((tmp_path / "out" / "flower_map.csv").read_text().splitlines()) == 4
+    assert len((tmp_path / "out" / "flower_map.csv").read_text(encoding="utf-8").splitlines()) == 4

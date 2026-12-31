@@ -16,7 +16,7 @@ from evaluate_annotations import (  # noqa: E402
 
 
 def _write(path: Path, content: str) -> None:
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
 
 
 def _build_sample_run(tmp_path: Path) -> Path:
@@ -144,7 +144,7 @@ def test_threshold_sweep_skips_rows_with_missing_score(tmp_path):
         "1,10,10,,50,fgbg,\n",
     )
     labels_path = tracks_dir / "tracks-annotations.csv"
-    existing = labels_path.read_text()
+    existing = labels_path.read_text(encoding="utf-8")
     _write(labels_path, existing + f"{_norm_path(str(output_dir / 'bee_5.csv'))},not_insect\n")
 
     result = evaluate(tracks_dir, annotations_path=None, min_recall=0.99)

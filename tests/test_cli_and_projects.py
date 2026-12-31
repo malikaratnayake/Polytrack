@@ -19,7 +19,7 @@ def _polytrack(*args, cwd=None):
 
 
 def _write(path, data):
-    path.write_text(yaml.safe_dump(data))
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path
 
 
@@ -28,8 +28,8 @@ def test_a_project_holds_only_changes_and_paths_are_relative_to_it(tmp_path):
                                         "directories": {"source": "videos", "output": str(tmp_path / "abs")},
                                         "insect_tracking": {"max_occlusions": 7}})
     config = project.load_config(path)
-    default = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text())
-    preset = yaml.safe_load((REPO_ROOT / "config" / "presets" / "windy_site.yaml").read_text())
+    default = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
+    preset = yaml.safe_load((REPO_ROOT / "config" / "presets" / "windy_site.yaml").read_text(encoding="utf-8"))
     assert config["directories"] == {"source": str((tmp_path / "videos").resolve()), "output": str(tmp_path / "abs")}
     assert config["insect_tracking"]["max_occlusions"] == 7
     assert config["insect_tracking"]["min_track_length"] == default["insect_tracking"]["min_track_length"]
@@ -38,7 +38,7 @@ def test_a_project_holds_only_changes_and_paths_are_relative_to_it(tmp_path):
 
 
 def test_a_complete_config_is_read_exactly_as_written(tmp_path):
-    full = yaml.safe_load((REPO_ROOT / "config" / "example.yaml").read_text())
+    full = yaml.safe_load((REPO_ROOT / "config" / "example.yaml").read_text(encoding="utf-8"))
     del full["insect_tracking"]["max_occlusions"]                # nothing may be filled in
     assert project.load_config(_write(tmp_path / "c.yaml", full)) == full
 
@@ -71,7 +71,7 @@ def test_from_nothing_to_a_spreadsheet(tmp_path):
     r = _polytrack("init", "p", "--videos", "my videos", "--motion-only", cwd=tmp_path)
     assert r.returncode == 0, r.stderr
     p = tmp_path / "p.yaml"
-    assert set(yaml.safe_load(p.read_text())) == {"polytrack_project", "directories", "insect_tracking"}
+    assert set(yaml.safe_load(p.read_text(encoding="utf-8"))) == {"polytrack_project", "directories", "insect_tracking"}
     again = _polytrack("init", "p", "--videos", "my videos", "--motion-only", cwd=tmp_path)
     assert again.returncode == 2 and "already exists" in again.stderr
 
@@ -82,7 +82,7 @@ def test_from_nothing_to_a_spreadsheet(tmp_path):
     r = _polytrack("run", p)
     assert r.returncode == 0 and "2 done" in r.stdout and "visits.csv" in r.stdout, r.stdout + r.stderr
     root = tmp_path / "my videos_results" / "Polytrack"
-    with open(root / "summary.csv", newline="") as f:
+    with open(root / "summary.csv", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [(row["video"], row["insects_unconfirmed"]) for row in rows] == [("day1", "1"), ("day2", "1")]
     assert "2 skipped" in _polytrack("run", p).stdout            # running again continues
@@ -114,9 +114,9 @@ def test_help_does_not_load_the_detectors():
 
 def test_check_finds_what_would_stop_the_run(tmp_path):
     make_clip(tmp_path / "v" / "a.mp4")
-    (tmp_path / "file").write_text("")
+    (tmp_path / "file").write_text("", encoding="utf-8")
     (tmp_path / "ann").mkdir()
-    (tmp_path / "bad.pt").write_text("not a model")
+    (tmp_path / "bad.pt").write_text("not a model", encoding="utf-8")
     good = {"polytrack_project": 1, "directories": {"source": "v", "output": "out"},
             "insect_tracking": {"detectors": ["fgbg_detection"]}}
     detection = {"model": "bad.pt", "architecture": "typo"}
@@ -138,7 +138,7 @@ def test_check_finds_what_would_stop_the_run(tmp_path):
 def test_results_beside_videos_in_several_folders_are_found(tmp_path):
     make_clip(tmp_path / "v" / "s1" / "a.mp4")
     make_clip(tmp_path / "v" / "s2" / "b.mp4", frames=70)
-    (tmp_path / "v" / "broken.txt").write_text("")
+    (tmp_path / "v" / "broken.txt").write_text("", encoding="utf-8")
     p = _write(tmp_path / "p.yaml", {"polytrack_project": 1, "directories": {"source": "v", "output": ""},
                                      "insect_tracking": {"detectors": ["fgbg_detection"]}})
     assert _polytrack("run", p).returncode == 0

@@ -128,7 +128,7 @@ def generate_yolo_dataset(
     species_of = (lambda row: _species_name_for(row["file"])) if keep_species else (lambda row: CLASS_NAME)
     names = sorted({species_of(r) for r in insect_rows}) or [CLASS_NAME]
     class_id = {name: i for i, name in enumerate(names)}
-    (output_dir / "classes.txt").write_text("".join(f"{n}\n" for n in names))
+    (output_dir / "classes.txt").write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
 
     result = DatasetResult(output_dir=str(output_dir))
 
@@ -217,7 +217,7 @@ def generate_yolo_dataset(
             stub = f"{stem}_{frame_idx}"
             cv2.imwrite(str(images_dir / f"{stub}{IMAGE_EXT}"), frame,
                         [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-            (labels_dir / f"{stub}.txt").write_text("\n".join(lines) + "\n")
+            (labels_dir / f"{stub}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
             result.images_written += 1
 
             done += 1
@@ -239,9 +239,9 @@ def write_manifest(output_dir: Path, **fields) -> Path:
     from datetime import datetime, timezone
 
     path = Path(output_dir) / "manifest.json"
-    existing = json.loads(path.read_text()) if path.exists() else {}
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     existing.update({"written_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), **fields})
-    path.write_text(json.dumps(existing, indent=2, default=str))
+    path.write_text(json.dumps(existing, indent=2, default=str), encoding="utf-8")
     return path
 
 
@@ -311,7 +311,7 @@ def generate_hard_negatives(
                 continue
             stub = f"neg_{Path(video_path).stem}_{frame_idx}"
             cv2.imwrite(str(images_dir / f"{stub}{IMAGE_EXT}"), frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-            (labels_dir / f"{stub}.txt").write_text("")
+            (labels_dir / f"{stub}.txt").write_text("", encoding="utf-8")
             result.images_written += 1
         cap.release()
     write_manifest(output_dir, hard_negative_images=result.images_written,
@@ -363,13 +363,14 @@ def convert_to_motion_dataset(dataset_dir: Path, output_dir: Path, videos_dir: P
         image = compose(current, grey_at(cap, idx - 1), grey_at(cap, idx - 2))
         cv2.imwrite(str(output_dir / "images" / image_path.name), image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         label = dataset_dir / "labels" / f"{stub}.txt"
-        (output_dir / "labels" / f"{stub}.txt").write_text(label.read_text() if label.exists() else "")
+        (output_dir / "labels" / f"{stub}.txt").write_text(
+            label.read_text(encoding="utf-8") if label.exists() else "", encoding="utf-8")
         result.images_written += 1
     for cap in caps.values():
         if cap is not None:
             cap.release()
     classes = dataset_dir / "classes.txt"
     if classes.exists():
-        (output_dir / "classes.txt").write_text(classes.read_text())
+        (output_dir / "classes.txt").write_text(classes.read_text(encoding="utf-8"), encoding="utf-8")
     write_manifest(output_dir, motion_input=True, source_dataset=str(dataset_dir), images=result.images_written)
     return result

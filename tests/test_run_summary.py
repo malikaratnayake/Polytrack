@@ -35,7 +35,7 @@ def _make_repo(tmp_path: Path) -> tuple[Path, Path]:
     repo = tmp_path / "repo"
     pkg = repo / "src" / "pkg"
     pkg.mkdir(parents=True)
-    (pkg / "a.py").write_text("x = 1\n")
+    (pkg / "a.py").write_text("x = 1\n", encoding="utf-8")
     _git(repo, "init", "-q")
     _git(repo, "symbolic-ref", "HEAD", "refs/heads/testbranch")
     _git(repo, "add", "-A")
@@ -55,18 +55,18 @@ def test_git_info_reports_commit_branch_and_a_clean_tree(tmp_path):
 @needs_git
 def test_git_info_flags_edits_and_new_files_under_the_package(tmp_path):
     repo, pkg = _make_repo(tmp_path)
-    (pkg / "a.py").write_text("x = 2\n")
+    (pkg / "a.py").write_text("x = 2\n", encoding="utf-8")
     assert git_info(repo, pkg)["git_dirty"] is True
     _git(repo, "checkout", "--", ".")
     assert git_info(repo, pkg)["git_dirty"] is False
-    (pkg / "new_module.py").write_text("y = 1\n")     # an untracked source file changes the code too
+    (pkg / "new_module.py").write_text("y = 1\n", encoding="utf-8")     # an untracked source file changes the code too
     assert git_info(repo, pkg)["git_dirty"] is True
 
 
 @needs_git
 def test_git_info_ignores_changes_outside_the_package(tmp_path):
     repo, pkg = _make_repo(tmp_path)
-    (repo / "notes.txt").write_text("not code\n")
+    (repo / "notes.txt").write_text("not code\n", encoding="utf-8")
     assert git_info(repo, pkg)["git_dirty"] is False
 
 
@@ -91,7 +91,7 @@ def test_commit_is_found_from_packed_refs_and_detached_heads(tmp_path, monkeypat
     assert not (repo / ".git" / "refs" / "heads" / "testbranch").exists()
     monkeypatch.setattr(run_summary, "_run_git", lambda *a, **k: None)
     assert git_info(repo, pkg)["git_commit"] == expected
-    (repo / ".git" / "HEAD").write_text(expected + "\n")   # detached
+    (repo / ".git" / "HEAD").write_text(expected + "\n", encoding="utf-8")   # detached
     detached = git_info(repo, pkg)
     assert detached["git_commit"] == expected and detached["git_branch"] is None
 
@@ -108,25 +108,25 @@ def test_code_flags_name_the_two_provenance_problems():
 
 
 def test_code_fingerprint_follows_the_source_and_nothing_else(tmp_path):
-    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "b.py").write_text("y = 2\n")
+    (tmp_path / "sub" / "b.py").write_text("y = 2\n", encoding="utf-8")
     first, count = code_fingerprint(tmp_path)
     assert count == 2 and len(first) == 16
     assert code_fingerprint(tmp_path)[0] == first
 
     (tmp_path / "__pycache__").mkdir()
-    (tmp_path / "__pycache__" / "a.cpython-311.py").write_text("junk\n")
-    (tmp_path / "notes.md").write_text("docs\n")
+    (tmp_path / "__pycache__" / "a.cpython-311.py").write_text("junk\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("docs\n", encoding="utf-8")
     assert code_fingerprint(tmp_path)[0] == first
 
-    (tmp_path / "a.py").write_text("x = 2\n")
+    (tmp_path / "a.py").write_text("x = 2\n", encoding="utf-8")
     assert code_fingerprint(tmp_path)[0] != first
     assert code_fingerprint(tmp_path / "nothing") == (None, 0)
 
 
 def test_the_two_version_strings_agree():
-    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     declared = next(line.split("=", 1)[1].strip().strip('"') for line in text.splitlines()
                     if line.startswith("version"))
     assert polytrack.__version__ == declared
@@ -143,8 +143,8 @@ def test_settings_hash_ignores_the_paths_that_differ_per_video():
 def test_build_run_summary_records_code_and_the_per_video_config(tmp_path):
     out = tmp_path / "Polytrack" / "clip"
     out.mkdir(parents=True)
-    (out / "config_copy.yaml").write_text("insect_tracking: {}\n")
-    (tmp_path / "Polytrack" / "config_copy.yaml").write_text("someone else's config\n")   # the old shared file
+    (out / "config_copy.yaml").write_text("insect_tracking: {}\n", encoding="utf-8")
+    (tmp_path / "Polytrack" / "config_copy.yaml").write_text("someone else's config\n", encoding="utf-8")   # the old shared file
     summary = build_run_summary(video_source=str(tmp_path / "clip.mp4"), output_directory=str(out),
                                 stats={"frames_processed": 10, "tracks_saved": 1},
                                 config_settings_hash="abcd1234abcd1234")
@@ -231,12 +231,12 @@ from polytrack.run_summary import (INTERRUPTED_FILENAME, SUMMARY_FILENAME, mark_
 
 
 def test_a_folder_with_a_run_summary_is_finished(tmp_path):
-    (tmp_path / SUMMARY_FILENAME).write_text("{}")
+    (tmp_path / SUMMARY_FILENAME).write_text("{}", encoding="utf-8")
     assert output_is_finished(tmp_path)
 
 
 def test_a_folder_without_a_summary_or_plot_is_not_finished(tmp_path):
-    (tmp_path / "clip_bee_1.csv").write_text("nframe,x,y\n")
+    (tmp_path / "clip_bee_1.csv").write_text("nframe,x,y\n", encoding="utf-8")
     assert not output_is_finished(tmp_path)
     assert not output_is_finished(tmp_path / "missing")
 
@@ -248,9 +248,9 @@ def test_a_folder_from_before_run_summary_existed_counts_by_its_track_plot(tmp_p
 
 def test_an_interrupted_run_is_never_finished(tmp_path):
     (tmp_path / "clip-track_plot.jpg").write_bytes(b"x")       # an interrupt still draws the plot
-    (tmp_path / SUMMARY_FILENAME).write_text("{}")
+    (tmp_path / SUMMARY_FILENAME).write_text("{}", encoding="utf-8")
     mark_interrupted(tmp_path, "stopped at frame 10 of 100")
-    assert (tmp_path / INTERRUPTED_FILENAME).read_text().strip().endswith("stopped at frame 10 of 100")
+    assert (tmp_path / INTERRUPTED_FILENAME).read_text(encoding="utf-8").strip().endswith("stopped at frame 10 of 100")
     assert not output_is_finished(tmp_path)
 
 

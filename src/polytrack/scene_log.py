@@ -68,7 +68,7 @@ class SceneLog:
     def write_csv(self, path) -> Path:
         self._flush()
         path = Path(path)
-        with open(path, "w", newline="") as f:
+        with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(COLUMNS)
             for row in self.rows:

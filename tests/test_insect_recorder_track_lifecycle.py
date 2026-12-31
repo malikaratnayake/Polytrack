@@ -77,7 +77,7 @@ def _verification_info_rows(recorder: Recorder) -> list[dict]:
     matches = sorted(Path(recorder.output_directory).glob("*_verification_Info.csv"))
     if not matches:
         return []
-    with open(matches[0], "r", newline="") as f:
+    with open(matches[0], "r", newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -480,7 +480,7 @@ def test_append_widens_preexisting_old_header(tmp_path):
         "dl_confirmed_ratio,trait_score,trait_label\n"
     )
     old_row = "old_track.csv,True,0.800000,20,20,15.000,10.000,1.000000,,\n"
-    info_path.write_text(old_header + old_row)
+    info_path.write_text(old_header + old_row, encoding="utf-8")
 
     insect_id = _new_insect(recorder)
     position = recorder._find_track_position(insect_id)

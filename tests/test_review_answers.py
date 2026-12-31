@@ -24,7 +24,7 @@ def _answer(out, row, label):
 
 def _summary(root):
     tables.write_tables(root)
-    with open(root / "summary.csv", newline="") as f:
+    with open(root / "summary.csv", newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -65,7 +65,7 @@ def test_a_short_run_gives_the_same_tracks_as_far_as_it_goes(tmp_path):
     r = run(cfg, "--override-output", "--output-dir", tmp_path / "try", "--max-frames", 30, "--start-frame", 5)
     assert r.returncode == 0, r.stderr
     folder = tmp_path / "try" / "Polytrack" / "a"
-    stats = json.loads((folder / "run_summary.json").read_text())["stats"]
+    stats = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))["stats"]
     assert stats["frames_read"] == 34
     [row] = discover_verification_rows(folder)
     frames = pd.read_csv(row["file"])["nframe"]

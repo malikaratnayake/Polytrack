@@ -75,6 +75,14 @@ class VideoOutcome:
 
 # ---------------------------------------------------------------- reporting
 
+def print_any_name() -> None:
+    """Print a letter the terminal does not have as ``?`` instead of stopping the
+    run (Windows, when the output goes to a file)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+
 def events_enabled() -> bool:
     return os.environ.get(ENV_EVENTS) == "1"
 
@@ -171,14 +179,14 @@ def send_order(path: str | Path, order: str) -> None:
     """Write an order ("run", "pause" or "stop") so a reader never sees half of it."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(order)
+    tmp.write_text(order, encoding="utf-8")
     for attempt in range(20):
         try:
             os.replace(tmp, path)
             return
         except PermissionError:      # Windows, while a worker has the file open
             time.sleep(0.02)
-    path.write_text(order)
+    path.write_text(order, encoding="utf-8")
 
 
 class RunControl:
@@ -202,7 +210,7 @@ class RunControl:
         if now >= self._next_check:
             self._next_check = now + self.interval
             try:
-                self._order = self.path.read_text().strip().lower()
+                self._order = self.path.read_text(encoding="utf-8").strip().lower()
             except FileNotFoundError:
                 self._order = ""
             except OSError:          # being replaced right now: keep the last order

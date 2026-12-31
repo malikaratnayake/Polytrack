@@ -94,7 +94,7 @@ def test_new_track_is_logged_with_sightings_and_activity(tmp_path):
     assert r.track_stats["tracks_born_dl_after_extra_hits"] == 0
     files = list(tmp_path.glob("*_track_birth.csv"))
     assert len(files) == 1
-    rows = list(csv.DictReader(open(files[0])))
+    rows = list(csv.DictReader(open(files[0], encoding="utf-8")))
     assert rows[0]["source"] == "dl" and rows[0]["sightings_base"] == "2" and rows[0]["sightings"] == "2"
     assert float(rows[0]["activity_frame"]) == 1.0
 

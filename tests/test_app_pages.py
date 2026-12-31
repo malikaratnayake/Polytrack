@@ -54,10 +54,10 @@ def test_from_the_sample_to_results_and_the_command_line_agrees(window, tracked)
     assert check._wanted() != window.project.config
     check._undo()
     until(lambda: not check.run.running and check.count is not None)
-    before = window.project.path.read_text()
+    before = window.project.path.read_text(encoding="utf-8")
     check._accept()
     assert window.here == "run" and check.note()[0]
-    assert window.project.path.read_text() == before          # nothing was changed, so nothing is written
+    assert window.project.path.read_text(encoding="utf-8") == before          # nothing was changed, so nothing is written
     until(lambda: not window.run_page.busy)
     until(lambda: window.review_page.insects)
     assert window.steps["run"].done and not window.steps["review"].done
@@ -130,10 +130,10 @@ def test_results_open_the_clips_and_export(window, project, tmp_path):  # noqa: 
 
 def test_settings_are_saved_on_leaving_and_only_what_changed(window, project):  # noqa: F811
     window.open_project(project)
-    before, old = project.read_text(), load_config(project)
+    before, old = project.read_text(encoding="utf-8"), load_config(project)
     window.go("settings")
     window.go("setup")
-    assert project.read_text() == before
+    assert project.read_text(encoding="utf-8") == before
     window.go("settings")
     editor = window.settings_page.editor
     binding = next(b for b in editor._bindings if tuple(b["path"]) == ("output", "save"))
@@ -141,14 +141,14 @@ def test_settings_are_saved_on_leaving_and_only_what_changed(window, project):  
     binding["control"].setChecked(not was)
     window.settings_page._undo()
     window.go("setup")
-    assert project.read_text() == before
+    assert project.read_text(encoding="utf-8") == before
     window.go("settings")
     binding["control"].setChecked(not was)
     window.go("setup")
     new = load_config(project)
     assert new["output"].pop("save") is (not old["output"].pop("save"))
     assert new == old
-    assert "max_occlusions" not in project.read_text()        # defaults stay out of the file
+    assert "max_occlusions" not in project.read_text(encoding="utf-8")        # defaults stay out of the file
 
 
 def test_no_settings_page_is_ever_blank(window, project):  # noqa: F811
@@ -166,14 +166,14 @@ def test_no_settings_page_is_ever_blank(window, project):  # noqa: F811
 
 def test_a_file_that_is_no_project_leaves_the_open_one_alone(window, project, tmp_path, monkeypatch):  # noqa: F811
     bad = tmp_path / "bad.yaml"
-    bad.write_text("directories: [")
+    bad.write_text("directories: [", encoding="utf-8")
     assert not window.open_project(bad)
     assert window.here == "home" and window.home.message.text()
     window.open_project(project)
     said = []
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: said.append(a[1])))
     for words in ("directories: [", "polytrack_project: 1\npresets: [nope]", "a: 1", ""):
-        bad.write_text(words)
+        bad.write_text(words, encoding="utf-8")
         assert not window.open_project(bad)
     assert len(said) == 4 and window.project.path == project.resolve()
 
@@ -214,7 +214,7 @@ def test_every_control_has_a_name_for_screen_readers(window, project):  # noqa: 
 def _edit(path, change):
     config = load_config(path)
     change(config)
-    path.write_text(yaml.safe_dump(config))
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
 
 
 def test_settings_keep_what_they_cannot_show(window, project):  # noqa: F811
@@ -232,21 +232,21 @@ def test_settings_keep_what_they_cannot_show(window, project):  # noqa: F811
         config["output"].pop("log_level", None)
         config.pop("polytrack_project", None)
     other = project.with_name("complete.yaml")
-    other.write_text(project.read_text())
+    other.write_text(project.read_text(encoding="utf-8"), encoding="utf-8")
     _edit(other, change)
-    before = other.read_text()
+    before = other.read_text(encoding="utf-8")
     assert window.open_project(other)
     window.go("settings")
     editor = window.settings_page.editor
     window.go("run")
-    assert other.read_text() == before
+    assert other.read_text(encoding="utf-8") == before
     window.go("settings")
     binding = next(b for b in editor._bindings if tuple(b["path"]) == ("insect_tracking", "max_occlusions"))
     binding["control"].set_value(77)
     assert editor.current_config()["insect_tracking"]["max_occlusions"] == 77
     binding["control"].set_value(binding["populated_value"])
     window.go("run")
-    assert other.read_text() == before                          # changed, and changed back
+    assert other.read_text(encoding="utf-8") == before                          # changed, and changed back
 
 
 def test_setup_shows_and_keeps_what_settings_changed(window, project, tmp_path):  # noqa: F811
@@ -365,7 +365,7 @@ def test_results_in_every_sub_folder_need_an_output_folder(window, tmp_path):  #
     make_clip(tmp_path / "v" / "n1" / "a.mp4")
     path = tmp_path / "p.yaml"
     path.write_text(yaml.safe_dump({"polytrack_project": 1, "directories": {"source": str(tmp_path / "v"), "output": ""},
-                                    "insect_tracking": {"detectors": ["fgbg_detection"]}}))
+                                    "insect_tracking": {"detectors": ["fgbg_detection"]}}), encoding="utf-8")
     window.open_project(path)
     window.go("run")
     window.run_page.start()

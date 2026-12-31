@@ -87,7 +87,7 @@ def discover_verification_rows(tracks_dir: Path) -> list[dict]:
     """
     rows = []
     for info_path in find_result_files(tracks_dir, "*_verification_Info.csv"):
-        with open(info_path, "r", newline="") as f:
+        with open(info_path, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for raw in reader:
                 row = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw.items() if k is not None}
@@ -127,7 +127,7 @@ def load_annotations(path: Path) -> dict[str, str]:
     if not Path(path).exists():
         return {}
     labels = {}
-    with open(path, "r", newline="") as f:
+    with open(path, "r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             file_value = row.get("file")
@@ -145,7 +145,7 @@ def load_labels(path: Path) -> dict[str, dict]:
     if not Path(path).exists():
         return {}
     labels = {}
-    with open(path, "r", newline="") as f:
+    with open(path, "r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             file_value = row.get("file")
@@ -184,7 +184,7 @@ def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[di
     """
     entries: dict[tuple, dict] = {}
     if Path(path).exists():
-        with open(path, "r", newline="") as f:
+        with open(path, "r", newline="", encoding="utf-8") as f:
             for raw in csv.DictReader(f):
                 file, label = raw.get("file"), raw.get("label")
                 if not file or not label:
@@ -299,7 +299,7 @@ def append_label(path: Path, file_path: str, label: str, track_key: str | None =
     path = Path(path)
     should_write_header = not path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", newline="") as f:
+    with open(path, "a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["file", "label", "track_key"])
         if should_write_header:
             writer.writeheader()
@@ -317,7 +317,7 @@ def rewrite_labels_compact(path: Path, labels: dict[str, dict], orphans: list[di
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.stem}.tmp{path.suffix}")
-    with open(tmp_path, "w", newline="") as f:
+    with open(tmp_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["file", "label", "track_key"])
         writer.writeheader()
         for entry in orphans or []:
@@ -350,7 +350,7 @@ def write_human_labels_to_info(info_path: str, labels: dict[str, str | None]) ->
     if not path.exists():
         return
     try:
-        with open(path, "r", newline="") as f:
+        with open(path, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             fieldnames = list(reader.fieldnames or [])
             rows = list(reader)
@@ -367,7 +367,7 @@ def write_human_labels_to_info(info_path: str, labels: dict[str, str | None]) ->
         if not matched:
             return
         tmp_path = path.with_name(f"{path.stem}.tmp{path.suffix}")
-        with open(tmp_path, "w", newline="") as f:
+        with open(tmp_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             for row in rows:

@@ -26,7 +26,7 @@ def test_bins_aggregate_and_csv_round_trips(tmp_path):
         log.observe(i, _frame(seed=i), blobs=i % 4, activity_scale=1.0 + (i == 3), wind=i < 5,
                     gain=1.0, shake_px=0.0, dl_ran=False)
     path = log.write_csv(tmp_path / "scene.csv")
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 + 3                         # 10 + 10 + 5 frames
     assert log.rows[0][4] == 0.5 and log.rows[0][3] == 2.0     # wind fraction, activity max
 

@@ -40,7 +40,7 @@ def load_mot_challenge(path: str | Path) -> FrameTracks:
     box centre becomes the point. A 4-column file (frame,id,x,y) is read as
     points directly."""
     out: FrameTracks = defaultdict(dict)
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         for row in csv.reader(f):
             if not row or row[0].strip().startswith("#"):
                 continue

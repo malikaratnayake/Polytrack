@@ -70,7 +70,9 @@ pip install -e ".[ui]"              # + the desktop app
 pip install -e ".[ui,dev]"          # + pytest and ruff, for development
 ```
 
-This installs the `polytrack` and `polytrack-ui` commands. If you cannot
+This installs the `polytrack` and `polytrack-ui` commands. On a Mac, the optional
+insect/not-insect score (`insect_tracking.trait`) also needs `brew install libomp`;
+without it the score is left blank. If you cannot
 install packages (for example on a shared cluster module), install the
 dependencies with `pip install -r requirements.txt` (plus
 `requirements-ui.txt` for the app) and run `python -m polytrack.main` with

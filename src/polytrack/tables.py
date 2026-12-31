@@ -140,7 +140,7 @@ def _flower_species(folder: Path) -> dict[str, str]:
     names = {str(c): str(n) for c, n in zip(flowers.get("classes") or [], flowers.get("labels") or [])}
     species = {}
     for path in folder.glob("*_flower_positions.csv"):
-        with open(path, newline="") as f:
+        with open(path, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f, skipinitialspace=True):
                 value = (row.get("species") or "").strip().removesuffix(".0")
                 species[(row.get("flower_num") or "").strip().removesuffix(".0")] = names.get(value, value)

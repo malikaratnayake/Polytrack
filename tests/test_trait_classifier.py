@@ -94,7 +94,7 @@ def _verification_info_rows(recorder: Recorder) -> list[dict]:
     matches = sorted(Path(recorder.output_directory).glob("*_verification_Info.csv"))
     if not matches:
         return []
-    with open(matches[0], "r", newline="") as f:
+    with open(matches[0], "r", newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 

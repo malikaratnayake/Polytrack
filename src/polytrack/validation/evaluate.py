@@ -102,7 +102,7 @@ def _track_fgbg_areas(track_csv_path: str) -> list[float]:
     particular tuning question."""
     areas: list[float] = []
     try:
-        with open(track_csv_path, "r", newline="") as f:
+        with open(track_csv_path, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for raw in reader:
                 row = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw.items() if k is not None}

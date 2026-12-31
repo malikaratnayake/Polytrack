@@ -135,7 +135,7 @@ def make_sample(folder: Path) -> Path:
     writer.release()
     part.replace(video)
     (positions / f"{video.stem}.txt").write_text("".join(
-        f"0 {x / W:.5f} {y / H:.5f} {2 * r / W:.5f} {2 * r / H:.5f}\n" for x, y, r in FLOWERS))
+        f"0 {x / W:.5f} {y / H:.5f} {2 * r / W:.5f} {2 * r / H:.5f}\n" for x, y, r in FLOWERS), encoding="utf-8")
     changes = new_project.settings(str(videos), str(folder / "Sample results"))
     changes["insect_tracking"].update(labels=["insect"], classes=[0])
     changes["flower_tracking"] = {"track": True, "position_source": "annotation", "labels": ["strawberry-flower"],

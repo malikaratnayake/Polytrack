@@ -78,17 +78,17 @@ def _head_from_files(repo: Path) -> tuple[str | None, str | None]:
     if not git_dir.is_dir():
         return None, None
     try:
-        head = (git_dir / "HEAD").read_text().strip()
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
         if not head.startswith("ref:"):
             return (head[:COMMIT_CHARS] or None), None
         ref = head.split(None, 1)[1].strip()
         branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
         loose = git_dir / ref
         if loose.is_file():
-            return loose.read_text().strip()[:COMMIT_CHARS] or None, branch
+            return loose.read_text(encoding="utf-8").strip()[:COMMIT_CHARS] or None, branch
         packed = git_dir / "packed-refs"
         if packed.is_file():
-            for line in packed.read_text().splitlines():
+            for line in packed.read_text(encoding="utf-8").splitlines():
                 parts = line.split()
                 if len(parts) == 2 and parts[1] == ref:
                     return parts[0][:COMMIT_CHARS], branch
@@ -266,7 +266,7 @@ def write_run_summary(**kwargs) -> Path:
     # like a finished run.
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(summary, indent=2, default=str))
+        tmp.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -284,7 +284,7 @@ def mark_interrupted(output_directory, detail: str) -> None:
     the UI's Stop button or a SLURM time limit). Never raises."""
     try:
         (Path(output_directory) / INTERRUPTED_FILENAME).write_text(
-            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {detail}\n")
+            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {detail}\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -303,7 +303,7 @@ def output_is_finished(output_directory) -> bool:
         return False
     if (out / SUMMARY_FILENAME).exists():
         try:
-            return isinstance(json.loads((out / SUMMARY_FILENAME).read_text()), dict)
+            return isinstance(json.loads((out / SUMMARY_FILENAME).read_text(encoding="utf-8")), dict)
         except (OSError, ValueError):
             return False                 # cut off while being written
     return any(out.glob("*-track_plot.jpg"))
@@ -312,7 +312,7 @@ def output_is_finished(output_directory) -> bool:
 def read_summary(output_directory) -> dict:
     """The run_summary.json of an output folder; {} if missing or unreadable."""
     try:
-        summary = json.loads((Path(output_directory) / SUMMARY_FILENAME).read_text())
+        summary = json.loads((Path(output_directory) / SUMMARY_FILENAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return summary if isinstance(summary, dict) else {}

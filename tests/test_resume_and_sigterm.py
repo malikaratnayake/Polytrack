@@ -13,13 +13,13 @@ from polytrack.run_summary import INTERRUPTED_FILENAME, SUMMARY_FILENAME
 def _folder(tmp_path, name="clip", summary=False, plot=False, marker=False):
     d = tmp_path / name
     d.mkdir()
-    (d / f"{name}_bee_1.csv").write_text("nframe,x,y\n1,1,1\n")
+    (d / f"{name}_bee_1.csv").write_text("nframe,x,y\n1,1,1\n", encoding="utf-8")
     if summary:
-        (d / SUMMARY_FILENAME).write_text("{}")
+        (d / SUMMARY_FILENAME).write_text("{}", encoding="utf-8")
     if plot:
         (d / f"{name}-track_plot.jpg").write_bytes(b"x")
     if marker:
-        (d / INTERRUPTED_FILENAME).write_text("x")
+        (d / INTERRUPTED_FILENAME).write_text("x", encoding="utf-8")
     return d
 
 

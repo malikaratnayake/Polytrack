@@ -27,13 +27,13 @@ def make_clip(path: Path, frames=60, size=(480, 270)) -> Path:
 
 
 def make_config(folder: Path, source, output, **insect) -> Path:
-    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text())
+    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
     cfg["directories"] = {"source": str(source), "output": str(output)}
     cfg["insect_tracking"]["detectors"] = ["fgbg_detection"]
     cfg["insect_tracking"].update(insect)
     cfg["output"].update(save=False, save_insect_snapshots=False, resolution=[480, 270])
     path = folder / "cfg.yaml"
-    path.write_text(yaml.safe_dump(cfg))
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     return path
 
 

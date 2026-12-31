@@ -27,6 +27,7 @@ from polytrack.config.new_project import label_for, model_class_names
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
+    run_control.print_any_name()
     if argv and argv[0] in COMMANDS:
         try:
             code = COMMANDS[argv[0]](argv[1:])

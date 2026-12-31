@@ -8,7 +8,7 @@ from polytrack.validation.tracks import compute_track_key
 def _track(folder, name, frame, x, y):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
-    path.write_text(f"nframe,x,y\n{frame},{x},{y}\n{frame + 1},{x},{y}\n")
+    path.write_text(f"nframe,x,y\n{frame},{x},{y}\n{frame + 1},{x},{y}\n", encoding="utf-8")
     return {"file": str(path.resolve()), "station": folder.name}
 
 

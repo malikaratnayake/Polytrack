@@ -114,7 +114,7 @@ def test_low_confidence_hit_for_a_filled_track_is_not_counted_twice(tmp_path):
 
 def _saved_rows(tmp_path):
     f = next(p for p in tmp_path.rglob("*_bee_*.csv"))
-    return f.read_text().splitlines()[1:]
+    return f.read_text(encoding="utf-8").splitlines()[1:]
 
 
 def test_trailing_empty_rows_are_trimmed_when_enabled(tmp_path):

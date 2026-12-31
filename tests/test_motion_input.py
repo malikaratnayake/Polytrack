@@ -42,10 +42,10 @@ def test_dataset_conversion_pairs_each_image_with_its_two_predecessors(tmp_path)
     (ds / "images").mkdir(parents=True)
     (ds / "labels").mkdir()
     cv2.imwrite(str(ds / "images" / "vid_5.jpg"), np.zeros((48, 64, 3), np.uint8))
-    (ds / "labels" / "vid_5.txt").write_text("0 0.5 0.5 0.2 0.2\n")
+    (ds / "labels" / "vid_5.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
     cv2.imwrite(str(ds / "images" / "gone_3.jpg"), np.zeros((48, 64, 3), np.uint8))
     r = convert_to_motion_dataset(ds, tmp_path / "out", videos)
     assert r.images_written == 1 and r.skipped_no_video == 1
     img = cv2.imread(str(tmp_path / "out" / "images" / "vid_5.jpg"))
     assert img.shape == (48, 64, 3) and img[..., 1].max() > 100          # motion channel populated
-    assert (tmp_path / "out" / "labels" / "vid_5.txt").read_text().startswith("0 0.5")
+    assert (tmp_path / "out" / "labels" / "vid_5.txt").read_text(encoding="utf-8").startswith("0 0.5")

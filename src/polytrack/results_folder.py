@@ -67,7 +67,7 @@ def start_afresh(output_directory: Path, video: str | Path | None = None) -> Non
     if video is not None:
         mark_interrupted(output_directory, "processing began and has not finished")
         (output_directory / _VIDEO_RECORD).write_text(json.dumps(
-            {"name": Path(video).name, "size_bytes": Path(video).stat().st_size}))
+            {"name": Path(video).name, "size_bytes": Path(video).stat().st_size}), encoding="utf-8")
 
 
 def discard_previous(output_directory: Path) -> None:
@@ -113,7 +113,7 @@ def recorded_video(folder: Path) -> dict:
     record = read_summary(folder).get("video")
     if not isinstance(record, dict):
         try:
-            record = json.loads((folder / _VIDEO_RECORD).read_text())
+            record = json.loads((folder / _VIDEO_RECORD).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             record = None
     return record if isinstance(record, dict) else {}
@@ -152,7 +152,7 @@ class FolderLock:
                 if self.in_use() or not self._remove_stale():
                     break
                 continue
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(json.dumps({"host": socket.gethostname(), "pid": os.getpid()}))
             self._last_beat = time.monotonic()
             self._held = True
@@ -190,7 +190,7 @@ class FolderLock:
         if age > _STALE_SECONDS:
             return False
         try:
-            owner = json.loads(path.read_text())
+            owner = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return True                  # being written at this moment
         return not (isinstance(owner, dict) and owner.get("host") == socket.gethostname()

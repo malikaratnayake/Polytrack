@@ -76,6 +76,11 @@ unchanged.
   name, which could belong to another insect.
 
 ### Fixed
+- **Windows, names with accents:** files are written and read in the same encoding on
+  every system, so videos and species with names such as `forêt` are matched to
+  their tracks. Results of such videos made on Windows by an earlier version should
+  be made again.
+- On Windows, `verification_Info.csv` names files with `/`, as on a Mac and Linux.
 - **Stitching joined tracks of different videos** when given a folder with
   several, which the app did after every run with stitching on. Run
   `polytrack stitch` on such results again. The faulty tracks are in

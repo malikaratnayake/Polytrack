@@ -654,7 +654,7 @@ def stitch_video(folder: Path, cfg: StitchConfig, rules: dict | None = None,
         result.map_path = write_stitched_run(tracklets, chains, accepted, folder / out, **(rules or {}),
                                              confirmed={k: v for k, v in sources.items() if v is not None})
         (folder / out / _SETTINGS).write_text(
-            json.dumps({"settings": {**asdict(cfg), **(rules or {})}, "tracks": sources}, sort_keys=True))
+            json.dumps({"settings": {**asdict(cfg), **(rules or {})}, "tracks": sources}, sort_keys=True), encoding="utf-8")
     return result
 
 
@@ -677,7 +677,7 @@ def stitched_folder(folder: Path) -> Path | None:
         return None
     tracks = _own_tracks(folder)
     try:
-        same = json.loads((out / _SETTINGS).read_text())["tracks"] == tracks
+        same = json.loads((out / _SETTINGS).read_text(encoding="utf-8"))["tracks"] == tracks
     except (OSError, ValueError, KeyError, TypeError):           # made by 6.3.0
         same = set(pd.read_csv(out / STITCH_MAP, dtype=str)["old_id"].dropna()) == set(tracks)
     return out if same else None
@@ -687,7 +687,7 @@ def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:
     """True when `folder` has up-to-date stitched tracks made with these settings."""
     out = stitched_folder(folder)
     try:
-        made_with = json.loads((out / _SETTINGS).read_text())["settings"] if out else None
+        made_with = json.loads((out / _SETTINGS).read_text(encoding="utf-8"))["settings"] if out else None
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return made_with == json.loads(json.dumps({**asdict(cfg), **rules}))
@@ -696,6 +696,6 @@ def is_stitched(folder: Path, cfg: StitchConfig, rules: dict) -> bool:
 def stitch_results(tracks_dir: Path, cfg: StitchConfig, rules: dict | None = None, **kwargs) -> list[StitchResult]:
     """Stitch every video below (or at) `tracks_dir`, each on its own."""
     folders = video_folders(tracks_dir)
-    if len(folders) > 1 and Path(kwargs.get("out", "")).is_absolute():
+    if len(folders) > 1 and Path(kwargs.get("out", "")).anchor:
         raise ValueError("--out must be a folder name, not a full path, when there are several videos")
     return [stitch_video(folder, cfg, rules, **kwargs) for folder in folders]

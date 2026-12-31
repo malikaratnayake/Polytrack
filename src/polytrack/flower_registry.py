@@ -64,12 +64,12 @@ class FlowerRegistry:
     def write(self, out_dir: Path) -> None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        with open(out_dir / "site_flowers.csv", "w", newline="") as f:
+        with open(out_dir / "site_flowers.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(REGISTRY_COLUMNS)
             for fl in self.flowers:
                 w.writerow([fl["site_flower"], round(fl["cx"], 1), round(fl["cy"], 1), round(fl["radius"], 1), fl["n"]])
-        with open(out_dir / "flower_map.csv", "w", newline="") as f:
+        with open(out_dir / "flower_map.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(MAP_COLUMNS)
             w.writerows(self.mapping)
@@ -77,7 +77,7 @@ class FlowerRegistry:
 
 def read_positions(path: Path) -> list[dict]:
     out = []
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f, skipinitialspace=True):
             try:
                 out.append({"flower_num": row["flower_num"], "cx": float(row["cx"]),

@@ -23,7 +23,7 @@ COLUMNS = ("video", "start_time", "flowers", "mean_radius_px", "total_area_px2")
 
 def summarise_positions(path: Path) -> dict:
     radii = []
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f, skipinitialspace=True):
             try:
                 radii.append(float(row["radius"]))
@@ -50,7 +50,7 @@ def build_phenology(root: Path, start_override: str | None = None) -> list[dict]
 
 
 def write_csv(rows: list[dict], path: Path) -> None:
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS)
         w.writeheader()
         w.writerows(rows)

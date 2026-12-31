@@ -22,7 +22,7 @@ def detector():
 
 def test_valid_row_denormalizes_to_expected_pixel_box(tmp_path):
     ann_file = tmp_path / "video001.txt"
-    ann_file.write_text("0 0.5 0.5 0.2 0.4\n")
+    ann_file.write_text("0 0.5 0.5 0.2 0.4\n", encoding="utf-8")
 
     detections = load_yolo_annotations(str(ann_file), frame_width=1000, frame_height=500)
 
@@ -38,7 +38,7 @@ def test_valid_row_denormalizes_to_expected_pixel_box(tmp_path):
 
 def test_row_with_trailing_confidence_is_accepted(tmp_path):
     ann_file = tmp_path / "video001.txt"
-    ann_file.write_text("1 0.5 0.5 0.1 0.1 0.87\n")
+    ann_file.write_text("1 0.5 0.5 0.1 0.1 0.87\n", encoding="utf-8")
 
     detections = load_yolo_annotations(str(ann_file), frame_width=100, frame_height=100)
 
@@ -57,7 +57,7 @@ def test_blank_and_malformed_lines_are_skipped(tmp_path):
         "0 abc 0.5 0.1 0.1\n"      # non-numeric
         "0 1.5 0.5 0.1 0.1\n"      # cx out of [0,1]
         "0 0.5 0.5 -0.1 0.1\n"     # non-positive width
-    )
+    , encoding="utf-8")
 
     detections = load_yolo_annotations(str(ann_file), frame_width=100, frame_height=100)
 
@@ -66,7 +66,7 @@ def test_blank_and_malformed_lines_are_skipped(tmp_path):
 
 def test_empty_file_returns_empty_array(tmp_path):
     ann_file = tmp_path / "video001.txt"
-    ann_file.write_text("")
+    ann_file.write_text("", encoding="utf-8")
 
     detections = load_yolo_annotations(str(ann_file), frame_width=100, frame_height=100)
 
@@ -86,7 +86,7 @@ def test_all_class_ids_are_imported_without_filtering(tmp_path):
     ann_file.write_text(
         "0 0.2 0.2 0.05 0.05\n"
         "5 0.8 0.8 0.05 0.05\n"
-    )
+    , encoding="utf-8")
 
     detections = load_yolo_annotations(str(ann_file), frame_width=100, frame_height=100)
 
@@ -128,7 +128,7 @@ def test_annotation_source_does_not_merge_overlapping_flowers(tmp_path):
     ann_file.write_text(
         "0 0.3 0.3 0.3 0.3\n"
         "0 0.35 0.35 0.3 0.3\n"
-    )
+    , encoding="utf-8")
 
     detector = DL_Flower_Detector(
         flower_detector="",

@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         print(__doc__)
         return 2
-    with open(argv[0]) as f:
+    with open(argv[0], encoding="utf-8") as f:
         findings = lint(yaml.safe_load(f))
     for level, path, message in findings:
         print(f"[{level}] {path}: {message}")

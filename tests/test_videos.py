@@ -7,7 +7,7 @@ from polytrack.videos import find_result_files, find_videos, is_video, output_na
 
 def _touch(path: Path, text="") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -57,7 +57,7 @@ def test_a_clip_of_another_recording_is_not_shown(tmp_path):
     track = _touch(tmp_path / "out" / "siteB" / "GX1" / "GX1_bee_1.csv")
     _touch(track.parent / "run_summary.json", '{"video": {"name": "GX1.mp4", "size_bytes": 3}}')
     assert find_video_for_csv(str(track), tmp_path / "in") is None
-    video.write_text("abc")
+    video.write_text("abc", encoding="utf-8")
     assert find_video_for_csv(str(track), tmp_path / "in") == video
 
 

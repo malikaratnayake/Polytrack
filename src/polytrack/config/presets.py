@@ -41,6 +41,6 @@ def resolve_preset(name_or_path: str) -> Path:
 
 def apply_presets(config: dict, presets: list[str]) -> dict:
     for preset in presets or []:
-        with open(resolve_preset(preset)) as f:
+        with open(resolve_preset(preset), encoding="utf-8") as f:
             config = deep_merge(config, yaml.safe_load(f) or {})
     return config

@@ -121,7 +121,7 @@ def test_every_shipped_config_round_trips_through_setup_screen_unchanged(setup_s
         ("flower_tracking", "labels"), ("flower_tracking", "classes"),
         ("insect_tracking", "detectors"),
     }
-    original = yaml.safe_load(open(REPO_ROOT / "config" / "example.yaml"))
+    original = yaml.safe_load(open(REPO_ROOT / "config" / "example.yaml", encoding="utf-8"))
 
     screen = setup_screen_cls()
     screen.set_config(_read(REPO_ROOT / "config" / "example.yaml"))
@@ -464,7 +464,7 @@ def test_hidden_rows_still_round_trip_their_values(expanded_screen):
     from polytrack.validation.configpath import get_path
 
     s = expanded_screen
-    original = yaml.safe_load(open(REPO_ROOT / "config" / "default.yaml"))
+    original = yaml.safe_load(open(REPO_ROOT / "config" / "default.yaml", encoding="utf-8"))
     s._detector_toggles["fgbg_detection"]._checked = False    # hides ~25 rows
     s._apply_dependencies()
 

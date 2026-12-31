@@ -228,7 +228,7 @@ class TracknRecord():
                               stats=stats,
                               model_paths=getattr(self.TrackInsects, "model_paths", []),
                               config_settings_hash=self.config_settings_hash)
-            self.warnings = json.loads(path.read_text())["flags"]
+            self.warnings = json.loads(path.read_text(encoding="utf-8"))["flags"]
         except Exception as exc:  # pragma: no cover - diagnostics only
             LOGGER.warning(f"Could not write run summary: {exc}")
 
@@ -701,7 +701,7 @@ def _track_video(directory_config, insect_config, flower_config, output_config, 
             device = str(config_device_override)
             LOGGER.info(f"Using device override: {device}")
 
-    with open(output_directory / "config_copy.yaml", 'w') as f:
+    with open(output_directory / "config_copy.yaml", 'w', encoding="utf-8") as f:
         yaml.dump(config_copy_yaml, f)
 
     # Update the output directory in the config file
@@ -718,7 +718,7 @@ def _track_video(directory_config, insect_config, flower_config, output_config, 
         LOGGER.info(
             f"Rescaled {len(scaling_report['changes'])} settings "
             f"(pixels x{scaling_report['pixel_factor']:.3f}, frames x{scaling_report['frame_factor']:.3f})")
-        with open(output_directory / "config_scaled.yaml", 'w') as f:
+        with open(output_directory / "config_scaled.yaml", 'w', encoding="utf-8") as f:
             yaml.dump({'insect_tracking': scaled_insect, 'flower_tracking': scaled_flower,
                        'scaling': scaling_report}, f)
 
@@ -988,6 +988,7 @@ def process_video(work_item: dict, live_progress: bool = False) -> VideoOutcome:
 def cli_main(argv: list[str] | None = None) -> None:
     """Run a batch from command-line arguments. ``polytrack run`` and the older
     ``polytrack --config`` both end up here (see cli.py)."""
+    run_control.print_any_name()
     try:
         code = _run_batch(argv)
     except SystemExit as exc:

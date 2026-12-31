@@ -38,7 +38,7 @@ def test_stop(tmp_path, how, workers, code):
                 if event["event"] == "progress" and event["frame"] >= 300 and "sent" not in text:
                     text.append("sent")
                     if how == "file":
-                        control.write_text("stop")
+                        control.write_text("stop", encoding="utf-8")
                     else:
                         os.killpg(p.pid, how)            # as a terminal or a scheduler does
         p.wait(timeout=60)
@@ -70,6 +70,6 @@ def test_stop_before_the_first_frame_and_two_runs_at_once(tmp_path):
                              text=True, env=environment()) for _ in range(2)]
     text = [r.communicate(timeout=100)[0] for r in runs]
     info = tmp_path / "out" / "Polytrack" / "a" / "a_verification_Info.csv"
-    rows = info.read_text().splitlines()
+    rows = info.read_text(encoding="utf-8").splitlines()
     assert len(rows) == len(set(rows)), text                     # never two runs writing one folder
     assert 0 in [r.returncode for r in runs]

@@ -105,16 +105,16 @@ def _ensure_verification_header(info_path: str, columns: tuple) -> None:
     """
     if not os.path.exists(info_path):
         return
-    with open(info_path, "r", newline="") as f:
+    with open(info_path, "r", newline="", encoding="utf-8") as f:
         first_line = f.readline()
     existing_fields = next(csv.reader([first_line]), [])
     if not existing_fields or existing_fields == list(columns):
         return
 
-    with open(info_path, "r", newline="") as f:
+    with open(info_path, "r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     tmp_path = f"{info_path}.tmp"
-    with open(tmp_path, "w", newline="") as f:
+    with open(tmp_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         for row in rows:
@@ -753,7 +753,7 @@ class Recorder(VideoWriter):
 
         verified_files = set()
         low_conf_files = set()
-        with open(info_path, "r", newline="") as f:
+        with open(info_path, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 filename = row.get("filename")
@@ -782,7 +782,7 @@ class Recorder(VideoWriter):
             insect_num = Path(filename).stem.split("_")[-1]
             xs = []
             ys = []
-            with open(track_path, "r", newline="") as f:
+            with open(track_path, "r", newline="", encoding="utf-8") as f:
                 reader = csv.reader(f)
                 next(reader, None)
                 for row in reader:
@@ -820,7 +820,7 @@ class Recorder(VideoWriter):
         )
         flower_border = getattr(self, "flower_border", 1.0)
         if os.path.exists(flower_positions_path):
-            with open(flower_positions_path, "r", newline="") as f:
+            with open(flower_positions_path, "r", newline="", encoding="utf-8") as f:
                 reader = csv.reader(f)
                 next(reader, None)
                 for row in reader:
@@ -1522,7 +1522,7 @@ class Recorder(VideoWriter):
             video_name = Path(self.video_source).stem if self.video_source else Path(self.output_directory).name
             path = os.path.join(self.output_directory, f"{video_name}_track_birth.csv")
             new_file = not self._birth_header_written and not os.path.exists(path)
-            with open(path, "a", newline="") as f:
+            with open(path, "a", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
                 if new_file:
                     w.writerow(["track", "first_frame", "graduated_frame", "source", "sightings",
@@ -1815,7 +1815,7 @@ class Recorder(VideoWriter):
                 for record in insect_track
             ]
 
-            with open(output_filepath, 'w') as f:
+            with open(output_filepath, 'w', encoding="utf-8") as f:
                 if self.record_yolo_bbox:
                     f.write('nframe,x,y,flower,insect_area,detection_method,confidence,yolo_x,yolo_y,yolo_w,yolo_h\n')
                 else:
@@ -1832,7 +1832,7 @@ class Recorder(VideoWriter):
             if self.compressed_video is True:
                 interpolated_output_filepath = os.path.join(save_directory, os.path.basename(self.output_directory))+'_'+str(filename)+'-post_processed.csv'
 
-                with open(interpolated_output_filepath, 'w') as f:
+                with open(interpolated_output_filepath, 'w', encoding="utf-8") as f:
                     insect_track = self.process_and_interpolate_track(insect_track)
                     if self.record_yolo_bbox:
                         f.write('nframe,x,y,flower,insect_area,detection_method,confidence,yolo_x,yolo_y,yolo_w,yolo_h\n')
@@ -1876,7 +1876,7 @@ class Recorder(VideoWriter):
             dl_hits_n = self.dl_hits.pop(track_id, 0)
             track_filename = (
                 os.path.basename(output_filepath) if verified
-                else os.path.join('unverified', os.path.basename(output_filepath))
+                else 'unverified/' + os.path.basename(output_filepath)     # the same on every system
             )
             self._append_verification_info(
                 track_filename,
@@ -2177,7 +2177,7 @@ class Recorder(VideoWriter):
             "spread": _fmt(spread, 3),
             "spread_windowed": _fmt(spread_windowed, 3),
         }
-        with open(info_path, "a", newline="") as f:
+        with open(info_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=VERIFICATION_COLUMNS)
             if should_write_header:
                 writer.writeheader()

@@ -43,12 +43,12 @@ def golden_run(tmp_path_factory):
     work = tmp_path_factory.mktemp("golden")
     clip = work / "clip.mp4"
     _make_clip(clip)
-    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text())
+    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
     cfg["directories"] = {"source": str(clip), "output": str(work / "out")}
     cfg["insect_tracking"]["detectors"] = ["fgbg_detection"]
     cfg["output"].update(save=False, save_insect_snapshots=False, resolution=[480, 270])
     cfg_path = work / "cfg.yaml"
-    cfg_path.write_text(yaml.safe_dump(cfg))
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg_path)],
                             capture_output=True, text=True, timeout=300)
     assert result.returncode == 0, result.stderr[-2000:]
@@ -80,7 +80,7 @@ def test_fgbg_only_run_reports_no_dl_hits(golden_run):
 
 
 def test_run_summary_is_written_and_healthy(golden_run):
-    summary = json.loads((golden_run / "run_summary.json").read_text())
+    summary = json.loads((golden_run / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["stats"]["frames_processed"] == N_FRAMES
     assert summary["stats"]["tracks_saved"] == 1
     assert summary["stats"]["dl_calls"] == 0
@@ -93,9 +93,9 @@ def test_each_video_keeps_its_own_config_copy_and_the_summary_hashes_it(golden_r
     copy = golden_run / "config_copy.yaml"
     assert copy.exists()
     assert not (golden_run.parent / "config_copy.yaml").exists()
-    config = yaml.safe_load(copy.read_text())
+    config = yaml.safe_load(copy.read_text(encoding="utf-8"))
     assert Path(config["directories"]["source"]).stem == "clip"
-    summary = json.loads((golden_run / "run_summary.json").read_text())
+    summary = json.loads((golden_run / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["config_copy_sha256"] == run_summary._sha256(copy)
     assert summary["config_settings_sha256"] == run_summary.config_settings_sha256(config)
     assert summary["polytrack_version"] == polytrack.__version__
@@ -105,13 +105,13 @@ def test_each_video_keeps_its_own_config_copy_and_the_summary_hashes_it(golden_r
 def test_run_summary_records_tracking_settings_and_how_tracks_were_born(golden_run):
     """A run must say which tracking options it used and how its tracks
     started, so runs with different settings can be compared afterwards."""
-    summary = json.loads((golden_run / "run_summary.json").read_text())
+    summary = json.loads((golden_run / "run_summary.json").read_text(encoding="utf-8"))
     settings = summary["stats"]["tracking_settings"]
     assert {"new_track_suppress_scale", "new_track_activity_applies_to_dl", "wind_local"} <= set(settings)
     assert summary["stats"]["cand_started_fgbg"] >= 1
     assert summary["stats"]["tracks_born_fgbg"] >= 1
     births = list(golden_run.glob("*_track_birth.csv"))
-    assert len(births) == 1 and len(births[0].read_text().splitlines()) >= 2
+    assert len(births) == 1 and len(births[0].read_text(encoding="utf-8").splitlines()) >= 2
 
 
 def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
@@ -120,13 +120,13 @@ def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
     work = golden_run.parents[2]
     cache_dir = tmp_path / "cache"
     cfg = work / "cfg.yaml"
-    base = yaml.safe_load(cfg.read_text())
+    base = yaml.safe_load(cfg.read_text(encoding="utf-8"))
 
     def run(flag, out_name):
         conf = dict(base)
         conf["directories"] = {"source": base["directories"]["source"], "output": str(tmp_path / out_name)}
         path = tmp_path / f"{out_name}.yaml"
-        path.write_text(yaml.safe_dump(conf))
+        path.write_text(yaml.safe_dump(conf), encoding="utf-8")
         result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(path),
                                  flag, str(cache_dir)], capture_output=True, text=True, timeout=300)
         assert result.returncode == 0, result.stderr[-2000:]
@@ -139,7 +139,7 @@ def test_replayed_detections_reproduce_the_live_run(golden_run, tmp_path):
     live, again = _track_rows(golden_run), _track_rows(replayed)
     assert list(live[["nframe", "x", "y"]].itertuples(index=False)) == \
            list(again[["nframe", "x", "y"]].itertuples(index=False))
-    summary = json.loads((replayed / "run_summary.json").read_text())
+    summary = json.loads((replayed / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["stats"]["cache_mode"] == "replay" and summary["stats"]["cache_misses"] == 0
 
 
@@ -165,13 +165,13 @@ def _run_half(tmp_path, name, reference_width):
     clip = tmp_path / name / "clip.mp4"
     clip.parent.mkdir()
     _make_half_clip(clip)
-    base = yaml.safe_load((tmp_path.parent / "cfg_base.yaml").read_text())
+    base = yaml.safe_load((tmp_path.parent / "cfg_base.yaml").read_text(encoding="utf-8"))
     base["directories"] = {"source": str(clip), "output": str(tmp_path / name / "out")}
     if reference_width:
         base["insect_tracking"]["reference_width"] = reference_width
     base["output"]["resolution"] = [240, 135]
     cfg = tmp_path / name / "cfg.yaml"
-    cfg.write_text(yaml.safe_dump(base))
+    cfg.write_text(yaml.safe_dump(base), encoding="utf-8")
     result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg)],
                             capture_output=True, text=True, timeout=300)
     assert result.returncode == 0, result.stderr[-2000:]
@@ -182,7 +182,7 @@ def test_half_resolution_clip_tracks_agree_when_reference_width_is_set(golden_ru
     """Same config, half the resolution, small insect -> the
     same path (in full-resolution pixels) once reference_width tells
     Polytrack the scale; without it the insect is lost."""
-    (tmp_path.parent / "cfg_base.yaml").write_text((golden_run.parents[2] / "cfg.yaml").read_text())
+    (tmp_path.parent / "cfg_base.yaml").write_text((golden_run.parents[2] / "cfg.yaml").read_text(encoding="utf-8"), encoding="utf-8")
 
     unscaled = _run_half(tmp_path, "unscaled", None)
     assert not list(unscaled.rglob("clip_insect_*.csv")), "premise: the unscaled run loses this insect"
@@ -207,11 +207,11 @@ def test_verifier_model_adds_probability_and_band_columns(golden_run, tmp_path):
     model_path = tmp_path / "v.json"
     verifier.save(model, {"accept_at_or_above": 0.9, "reject_below": 0.1}, model_path)
 
-    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text())
+    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text(encoding="utf-8"))
     base["directories"] = {"source": base["directories"]["source"], "output": str(tmp_path / "v_out")}
     base["insect_tracking"]["verifier_model"] = str(model_path)
     cfg = tmp_path / "v.yaml"
-    cfg.write_text(yaml.safe_dump(base))
+    cfg.write_text(yaml.safe_dump(base), encoding="utf-8")
     result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg)],
                             capture_output=True, text=True, timeout=300)
     assert result.returncode == 0, result.stderr[-2000:]
@@ -236,7 +236,7 @@ def test_online_relink_joins_a_track_that_restarts_after_a_long_gap(golden_run, 
         writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
     writer.release()
 
-    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text())
+    base = yaml.safe_load((golden_run.parents[2] / "cfg.yaml").read_text(encoding="utf-8"))
 
     def run(name, relink):
         conf = yaml.safe_load(yaml.safe_dump(base))
@@ -244,7 +244,7 @@ def test_online_relink_joins_a_track_that_restarts_after_a_long_gap(golden_run, 
         conf["insect_tracking"]["max_occlusions"] = 5
         conf["insect_tracking"]["online_relink_frames"] = relink
         path = tmp_path / f"{name}.yaml"
-        path.write_text(yaml.safe_dump(conf))
+        path.write_text(yaml.safe_dump(conf), encoding="utf-8")
         result = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(path)],
                                 capture_output=True, text=True, timeout=300)
         assert result.returncode == 0, result.stderr[-2000:]

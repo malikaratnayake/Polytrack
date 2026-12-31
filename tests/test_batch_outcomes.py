@@ -11,7 +11,7 @@ def test_one_bad_video_is_reported_and_the_others_are_done(tmp_path):
     make_clip(src / "c.mp4")
     old = out / "Polytrack" / "b"
     old.mkdir(parents=True)
-    (old / "precious.csv").write_text("x")
+    (old / "precious.csv").write_text("x", encoding="utf-8")
     cfg = make_config(tmp_path, src, out)
 
     r = run(cfg, "--override-output")
@@ -41,7 +41,7 @@ def test_existing_results_without_a_terminal_to_ask(tmp_path):
     video = make_clip(tmp_path / "in" / "a.mp4")
     keep = tmp_path / "out" / "Polytrack" / "a" / "keep.csv"
     keep.parent.mkdir(parents=True)
-    keep.write_text("x")
+    keep.write_text("x", encoding="utf-8")
     r = run(make_config(tmp_path, video, tmp_path / "out"))
     assert r.returncode == 1 and "--skip-existing" in r.stdout and keep.exists()
     assert "Traceback" not in r.stderr
@@ -61,7 +61,7 @@ def test_start_frame_past_the_end(tmp_path):
 ])
 def test_a_setup_mistake_gives_a_plain_message_and_exit_code_2(tmp_path, break_it, message):
     (tmp_path / "empty").mkdir()
-    (tmp_path / "half.yaml").write_text("output: {}\n")
+    (tmp_path / "half.yaml").write_text("output: {}\n", encoding="utf-8")
     cfg = make_config(tmp_path, make_clip(tmp_path / "in" / "a.mp4", frames=5), tmp_path / "out")
     r = run(*break_it(tmp_path, cfg))
     assert r.returncode == 2 and message in r.stderr and "Traceback" not in r.stderr

@@ -22,7 +22,7 @@ NEW_HEADER = OLD_HEADER + ["confidence_mean", "confidence_median", "dl_detection
 
 
 def _write_csv(path: Path, header: list[str], rows: list[list]) -> None:
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(header)
         for row in rows:
@@ -33,7 +33,7 @@ def test_discover_verification_rows_reads_new_schema(tmp_path):
     _write_csv(tmp_path / "video_verification_Info.csv", NEW_HEADER, [
         ["a.csv", "True", "0.9", 20, 20, 5, 4, "1.0", "0.8", "insect", "0.7", "0.75", 3],
     ])
-    (tmp_path / "a.csv").write_text("nframe, x, y\n1,1,1\n")
+    (tmp_path / "a.csv").write_text("nframe, x, y\n1,1,1\n", encoding="utf-8")
 
     rows = discover_verification_rows(tmp_path)
     assert len(rows) == 1
@@ -50,7 +50,7 @@ def test_discover_verification_rows_reads_the_spread_column(tmp_path):
     _write_csv(tmp_path / "video_verification_Info.csv", NEW_HEADER + ["spread"], [
         ["a.csv", "True", "0.9", 20, 20, 5, 4, "1.0", "0.8", "insect", "0.7", "0.75", 3, "2.5"],
     ])
-    (tmp_path / "a.csv").write_text("nframe, x, y\n1,1,1\n")
+    (tmp_path / "a.csv").write_text("nframe, x, y\n1,1,1\n", encoding="utf-8")
     assert discover_verification_rows(tmp_path)[0]["spread"] == 2.5
 
 
@@ -96,7 +96,7 @@ def test_dl_category_fgbg_when_no_dl_evidence():
 
 def test_load_annotations_and_join_labels(tmp_path):
     track_path = tmp_path / "a.csv"
-    track_path.write_text("nframe, x, y\n1,1,1\n")
+    track_path.write_text("nframe, x, y\n1,1,1\n", encoding="utf-8")
     labels_path = tmp_path / "labels.csv"
     _write_csv(labels_path, ["file", "label", "track_key"], [
         [norm_path(str(track_path)), "insect", "key1"],
@@ -145,7 +145,7 @@ def test_rewrite_labels_compact_is_atomic_and_deduplicated(tmp_path):
 
     rewrite_labels_compact(labels_path, {norm_path("/a.csv"): {"label": "not_insect", "track_key": None}})
 
-    with open(labels_path, "r", newline="") as f:
+    with open(labels_path, "r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 1
     assert rows[0]["label"] == "not_insect"
@@ -160,12 +160,12 @@ def test_write_human_label_to_info_round_trips(tmp_path):
 
     write_human_label_to_info(str(info_path), "a.csv", "insect")
 
-    with open(info_path, "r", newline="") as f:
+    with open(info_path, "r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert rows[0]["human_label"] == "insect"
 
     write_human_label_to_info(str(info_path), "a.csv", None)
-    with open(info_path, "r", newline="") as f:
+    with open(info_path, "r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert rows[0]["human_label"] == ""
 
