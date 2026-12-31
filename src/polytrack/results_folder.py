@@ -14,12 +14,12 @@ second run from using it.
 
 from __future__ import annotations
 
-import csv
 import json
 import os
 import shutil
 import socket
 import time
+import uuid
 from pathlib import Path
 
 from polytrack.run_summary import mark_interrupted, output_is_complete, output_is_finished, read_summary
@@ -53,17 +53,17 @@ def start_afresh(output_directory: Path, video: str | Path | None = None) -> Non
             raise ResultsFolderError(f"{output_directory} contains the results of another video ({inner.name}). "
                                      "Rename one of the two videos, or choose another output folder")
         if previous.exists() and _worth(previous) > _worth(output_directory):
-            _merge_labels(output_directory, previous)
+            _carry_labels(output_directory, previous)
             shutil.rmtree(output_directory)
         else:
             if previous.exists():
-                _merge_labels(previous, output_directory)
+                _carry_labels(previous, output_directory)
                 shutil.rmtree(previous)
             previous.parent.mkdir(exist_ok=True)
             os.replace(output_directory, previous)
     output_directory.mkdir(parents=True)
     if previous.exists():
-        _merge_labels(previous, output_directory)
+        _carry_labels(previous, output_directory)
     if video is not None:
         mark_interrupted(output_directory, "processing began and has not finished")
         (output_directory / _VIDEO_RECORD).write_text(json.dumps(
@@ -76,7 +76,7 @@ def discard_previous(output_directory: Path) -> None:
         return
     previous = previous_results_dir(output_directory)
     if previous.exists():
-        _merge_labels(previous, output_directory)      # labels given while the new run was working
+        _carry_labels(previous, output_directory)      # labels given while the new run was working
         shutil.rmtree(previous, ignore_errors=True)
     try:
         previous.parent.rmdir()          # only succeeds when empty
@@ -95,29 +95,15 @@ def _track_files(folder: Path) -> int:
                if not p.name.endswith(("-annotations.csv", "_verification_Info.csv", "-post_processed.csv")))
 
 
-def _merge_labels(source: Path, target: Path) -> None:
-    """Bring every labels file below `source` into `target`. Where both have
-    one, keep the rows of both; the newer file's come last, and so win."""
+def _carry_labels(source: Path, target: Path) -> None:
+    """Bring every labels file below `source` into `target`, unless `target` has
+    a newer one. Each run starts with a copy of the labels there were, so the
+    newer file already holds the older one's rows, less any the user undid."""
     for path in source.rglob(_LABELS_PATTERN):
         there = target / path.relative_to(source)
-        if not there.exists():
+        if not there.exists() or path.stat().st_mtime > there.stat().st_mtime:
             there.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, there)
-            continue
-        older, newer = sorted((path, there), key=lambda p: p.stat().st_mtime)
-        fields, rows = [], []
-        for file in (older, newer):
-            with open(file, newline="") as f:
-                reader = csv.DictReader(f)
-                fields += [n for n in reader.fieldnames or [] if n not in fields]
-                new = list(reader)
-            rows = [r for r in rows if r not in new] + new
-        tmp = there.with_name(there.name + ".tmp")
-        with open(tmp, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fields, restval="", extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
-        os.replace(tmp, there)
 
 
 def recorded_video(folder: Path) -> dict:
@@ -161,12 +147,8 @@ class FolderLock:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                if self._in_use():
+                if self._in_use() or not self._remove_stale():
                     break
-                try:
-                    self.path.unlink()
-                except OSError:
-                    pass
                 continue
             with os.fdopen(fd, "w") as f:
                 f.write(json.dumps({"host": socket.gethostname(), "pid": os.getpid()}))
@@ -177,15 +159,36 @@ class FolderLock:
             "another Polytrack run is processing this video right now. Wait for it to finish, or stop it first. "
             f"If you are sure none is running, delete the file {self.path}")
 
-    def _in_use(self) -> bool:
+    def _remove_stale(self) -> bool:
+        """Remove a dead run's lock. Two runs may try this at the same moment, so
+        it is moved aside first and looked at again: if the other run was
+        quicker, what was moved is its new lock, and that is put back."""
+        aside = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}")
         try:
-            age = time.time() - self.path.stat().st_mtime
+            os.rename(self.path, aside)
+        except FileNotFoundError:
+            return True                  # the other run removed it; try again
+        except OSError:
+            return False
+        if self._in_use(aside):
+            try:
+                os.rename(aside, self.path)
+            except OSError:
+                pass
+            return False
+        aside.unlink(missing_ok=True)
+        return True
+
+    def _in_use(self, path: Path | None = None) -> bool:
+        path = path or self.path
+        try:
+            age = time.time() - path.stat().st_mtime
         except OSError:
             return False
         if age > _STALE_SECONDS:
             return False
         try:
-            owner = json.loads(self.path.read_text())
+            owner = json.loads(path.read_text())
         except (OSError, ValueError):
             return True                  # being written at this moment
         return not (isinstance(owner, dict) and owner.get("host") == socket.gethostname()

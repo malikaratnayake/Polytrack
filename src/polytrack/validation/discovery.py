@@ -215,16 +215,23 @@ def match_labels(rows: list[dict], path: Path) -> tuple[dict[str, dict], list[di
             unmatched.append(entry)
 
     # The rest may belong to tracks that now have another file name. Only the
-    # videos concerned are read.
-    folders = {_video_folder(e["file"]) for e in unmatched if e["track_key"]}
+    # videos concerned are read. Tracks that already have a label count too: if
+    # two tracks fit, it cannot be told which one the label was for.
+    folder_of = _video_folder
+    here, labelled = {_video_folder(r["file"]) for r in rows}, {_video_folder(e["file"]) for e in entries.values()}
+    if len(here) == len(labelled) == 1 and {f[-1:] for f in here} == {f[-1:] for f in labelled}:
+        # One video's folder, copied somewhere else: its own name is enough.
+        def folder_of(file: str) -> tuple[str, ...]:
+            return _video_folder(file)[-1:]
+    folders = {folder_of(e["file"]) for e in unmatched if e["track_key"]}
     by_key: dict[tuple, list[str]] = {}
     for row in rows:
-        folder = _video_folder(row["file"])
-        if folder in folders and row["file"] not in matched:
+        folder = folder_of(row["file"])
+        if folder in folders:
             by_key.setdefault((folder, key_of(row)), []).append(row["file"])
     orphans = []
     for entry in unmatched:
-        files = by_key.get((_video_folder(entry["file"]), entry["track_key"])) if entry["track_key"] else None
+        files = by_key.get((folder_of(entry["file"]), entry["track_key"])) if entry["track_key"] else None
         if files and len(files) == 1 and files[0] not in matched:   # never guess between two tracks
             matched[files[0]] = {"label": entry["label"], "track_key": entry["track_key"]}
         else:

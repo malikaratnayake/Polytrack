@@ -143,3 +143,35 @@ def test_a_folder_in_use_is_refused_and_a_dead_runs_lock_is_not(tmp_path):
     lock.acquire()
     lock.release()
     assert not lock.path.exists()
+
+
+def test_an_undone_label_does_not_come_back_and_any_encoding_is_fine(tmp_path):
+    out = tmp_path / "clip"
+    labels = out / "clip-annotations.csv"
+    _results(out, "good", summary={})
+    labels.write_bytes("file,label\nté,insect\nb,insect\n".encode("latin-1"))
+    os.utime(labels, (1000, 1000))
+    start_afresh(out)
+    labels.write_text("file,label\nb,insect\n")                  # one undone while the video is tracked again
+    _results(out, "new", summary={})
+    discard_previous(out)
+    assert labels.read_text() == "file,label\nb,insect\n" and not previous_results_dir(out).exists()
+
+
+def test_two_runs_cannot_both_take_over_a_dead_lock(tmp_path):
+    out = tmp_path / "clip"
+    slow, quick = FolderLock(out), FolderLock(out)
+    slow.path.write_text(json.dumps({"host": socket.gethostname(), "pid": 2 ** 22 + 12345}))
+    look = slow._in_use
+
+    def look_then_be_overtaken(path=None):
+        used = look(path)
+        if path is None and not quick._held:
+            quick.acquire()
+            quick.path.write_text(json.dumps({"host": socket.gethostname(), "pid": os.getppid()}))
+        return used
+
+    slow._in_use = look_then_be_overtaken
+    with pytest.raises(ResultsFolderError):
+        slow.acquire()
+    assert quick.path.exists() and [p.name for p in tmp_path.iterdir()] == [quick.path.name]

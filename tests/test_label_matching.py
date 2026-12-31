@@ -44,6 +44,8 @@ def test_two_tracks_that_look_the_same_are_never_guessed_between(tmp_path):
     rows = [_track(out, f"clip_bee_{n}.csv", 100, 200, 200) for n in (1, 2)]
     append_label(labels, str(out / "gone.csv"), "insect", compute_track_key(out / "clip_bee_1.csv", "clip"))
     assert labels_for_rows(rows, labels) == {}
+    append_label(labels, rows[0]["file"], "not_insect", compute_track_key(out / "clip_bee_1.csv", "clip"))
+    assert labels_for_rows(rows, labels) == {rows[0]["file"]: "not_insect"}     # nor once one has its own
 
 
 def test_relabelling_a_keyless_label_replaces_it(tmp_path):
@@ -72,5 +74,14 @@ def test_a_label_never_moves_to_a_same_named_video_elsewhere(tmp_path):
     labels = tmp_path / "labels.csv"
     gone = _track(tmp_path / "A" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
     here = _track(tmp_path / "B" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
+    other = _track(tmp_path / "B" / "GX2", "GX2_bee_1.csv", 100, 200, 200)
     append_label(labels, gone["file"], "insect", "GX1|100|200|200")
-    assert labels_for_rows([here], labels) == {}
+    assert labels_for_rows([here, other], labels) == {}
+
+
+def test_labels_follow_one_videos_folder_that_is_copied_elsewhere(tmp_path):
+    labels = tmp_path / "labels.csv"
+    before = _track(tmp_path / "Polytrack" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
+    copy = _track(tmp_path / "desk" / "GX1", "GX1_bee_1.csv", 100, 200, 200)
+    append_label(labels, before["file"], "insect", "GX1|100|200|200")
+    assert labels_for_rows([copy], labels) == {copy["file"]: "insect"}
