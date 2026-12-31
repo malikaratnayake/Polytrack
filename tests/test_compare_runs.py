@@ -10,11 +10,11 @@ def _run(folder, tracks, summary=None):
             "trait_score,trait_label,confidence_mean,confidence_median,dl_detection_count,dl_attempts,dl_hits"]
     for name, pts in tracks.items():
         (folder / f"{name}.csv").write_text("nframe,x,y,flower,insect_area,detection_method,confidence\n"
-                                            + "".join(f"{f},{x},{y},,50,fgbg,\n" for f, x, y in pts))
+                                            + "".join(f"{f},{x},{y},,50,fgbg,\n" for f, x, y in pts), encoding="utf-8")
         info.append(f"{name}.csv,True,0.9,{len(pts)},{len(pts)},10,10,0.5,,,0.9,0.9,3,10,4")
-    (folder / f"{folder.name}_verification_Info.csv").write_text("\n".join(info) + "\n")
+    (folder / f"{folder.name}_verification_Info.csv").write_text("\n".join(info) + "\n", encoding="utf-8")
     if summary:
-        (folder / "run_summary.json").write_text(json.dumps({"stats": summary}))
+        (folder / "run_summary.json").write_text(json.dumps({"stats": summary}), encoding="utf-8")
     return folder
 
 

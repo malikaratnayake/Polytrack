@@ -336,7 +336,7 @@ SCHEMA: tuple[Field, ...] = (
           "“from the beginning”.",
           SEC_IO, "Source", value_range=(0, None), widget="num", widget_opts={"unit": "frames"}),
     Field(("source", "device"), str, "auto",
-          "Compute device", "Which processor runs the AI detector. “auto” uses a graphics "
+          "Processor", "Which processor recognises the insects. “auto” uses a graphics "
                             "card if one is available and falls back to the CPU otherwise. "
                             "A CPU run is typically tens of times slower, so set this "
                             "deliberately if you have a GPU.",
@@ -377,14 +377,14 @@ SCHEMA: tuple[Field, ...] = (
           SEC_IO, "Output video", widget="bool", tier="expert"),
 
     # ========================================================= Insect Tracking
-    Field(("insect_tracking", "labels"), list, ["insect"], "Tracked labels",
+    Field(("insect_tracking", "labels"), list, ["insect"], "Insect names",
           "The names of the insect types you want to track, for example “honeybee”. These "
           "are your own labels and they appear in the output video and the spreadsheets.",
-          SEC_INSECT, "Target classes", widget="tags", tier="essential"),
-    Field(("insect_tracking", "classes"), list, [0], "Tracked class IDs",
+          SEC_INSECT, "What to follow", widget="tags", tier="essential"),
+    Field(("insect_tracking", "classes"), list, [0], "Numbers of the insect kinds",
           "The number your detection model uses internally for each name above, in the same "
           "order. If these do not match your model, nothing will be detected.",
-          SEC_INSECT, "Target classes", widget="tags", tier="essential"),
+          SEC_INSECT, "What to follow", widget="tags", tier="essential"),
 
     Field(("insect_tracking", "prediction_method"), list, ["ConstantVelocity"],
           "Motion prediction", "How Polytrack guesses where an insect will be next. "
@@ -503,11 +503,11 @@ SCHEMA: tuple[Field, ...] = (
           "Raise it if single insects are being tracked twice.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num",
           widget_opts={"unit": "px"}, tier="expert"),
-    Field(("insect_tracking", "min_blob_area"), int, 5, "Min blob area",
+    Field(("insect_tracking", "min_blob_area"), int, 5, "Smallest moving spot",
           "The smallest a patch of movement may be, in pixels, to be considered a possible "
           "insect. Anything smaller is treated as sensor noise.", SEC_INSECT, "Detection & tracking",
           value_range=(0, None), widget="num", widget_opts={"unit": "px"}),
-    Field(("insect_tracking", "max_blob_area"), int, 8000, "Max blob area",
+    Field(("insect_tracking", "max_blob_area"), int, 8000, "Largest moving spot",
           "The largest a patch of movement may be, in pixels, to be considered a possible "
           "insect. Anything larger is treated as a swaying branch or a shadow.", SEC_INSECT, "Detection & tracking",
           value_range=(0, None), widget="num", widget_opts={"unit": "px"}),
@@ -524,23 +524,23 @@ SCHEMA: tuple[Field, ...] = (
           "detection is dropped only when its box overlaps by more than the IoU threshold "
           "below (at least 0.2).",
           SEC_INSECT, "Detection & tracking", widget="bool", tier="expert"),
-    Field(("insect_tracking", "iou_threshold"), float, 0, "IoU threshold",
+    Field(("insect_tracking", "iou_threshold"), float, 0, "Overlap limit",
           "How much two detection boxes must overlap before they are treated as the same "
           "insect. 0 switches this check off, which is the default and suits most setups.",
           SEC_INSECT, "Detection & tracking", value_range=(0.0, 1.0), widget="num", tier="expert"),
-    Field(("insect_tracking", "jump_distance", 0), int, 50, "Jump distance (DL)",
+    Field(("insect_tracking", "jump_distance", 0), int, 50, "Farthest jump (recognised)",
           "The furthest an insect is expected to travel between two frames, in pixels, when "
           "the AI detector found it. This is the starting size of the search area; it "
           "widens automatically for fast-moving insects. Too small and fast insects are "
           "lost, too large and nearby insects get confused with each other.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None), widget="num_index",
           widget_opts={"unit": "px"}),
-    Field(("insect_tracking", "jump_distance", 1), int, 50, "Jump distance (FGBG)",
+    Field(("insect_tracking", "jump_distance", 1), int, 50, "Farthest jump (movement)",
           "The same distance budget, but for insects found by motion detection rather than "
           "by the AI detector.",
           SEC_INSECT, "Detection & tracking", value_range=(0, None),
           widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
-    Field(("insect_tracking", "record_yolo_bbox"), bool, False, "Record YOLO bbox",
+    Field(("insect_tracking", "record_yolo_bbox"), bool, False, "Save the recognised boxes",
           "Adds the raw detection box coordinates to the insect spreadsheet, in the format "
           "used for training models. Turn on if you plan to reuse these results as training "
           "data.",
@@ -634,13 +634,13 @@ SCHEMA: tuple[Field, ...] = (
           "fast or long-missing the insect.",
           SEC_INSECT, "Following an insect through a gap", value_range=(1.0, None), widget="num", tier="expert"),
 
-    Field(("insect_tracking", "new_track_min_hits_dl"), int, 1, "DL hits required",
+    Field(("insect_tracking", "new_track_min_hits_dl"), int, 1, "Sightings needed (recognised)",
           "How many separate sightings are needed before a new insect becomes a real track, "
           "when the AI detector is the one seeing it. The detector's own confidence has "
           "already been checked, so 1 is usually enough.",
           SEC_INSECT, "Starting a new track", value_range=(1, None), widget="num",
           widget_opts={"unit": "hits"}),
-    Field(("insect_tracking", "new_track_min_hits_fgbg"), int, 2, "FGBG hits required",
+    Field(("insect_tracking", "new_track_min_hits_fgbg"), int, 2, "Sightings needed (movement)",
           "How many separate sightings are needed before something becomes a track when the "
           "AI detector never confirmed it - motion alone. Higher = far fewer wind and "
           "debris tracks, but very brief real visits are missed. Raise this first if windy "
@@ -696,7 +696,7 @@ SCHEMA: tuple[Field, ...] = (
           "discarded outright, however recently it was last seen. A backstop against "
           "something slowly accumulating sightings forever.",
           SEC_INSECT, "Starting a new track", optional=True, value_range=(1, None), widget="num", widget_opts={"unit": "frames"}, tier="expert"),
-    Field(("insect_tracking", "allow_fgbg_new_tracks"), bool, True, "Allow FGBG new tracks",
+    Field(("insect_tracking", "allow_fgbg_new_tracks"), bool, True, "Movement alone may start a track",
           "Whether something seen only by motion detection, and never confirmed by the AI "
           "detector, may start a new track at all. Turn off to require AI evidence for "
           "every track: the strongest single defence against wind and debris, at the cost "
@@ -721,14 +721,14 @@ SCHEMA: tuple[Field, ...] = (
           SEC_INSECT, "Kalman filter", optional=True, value_range=(0.0, None), widget="num", tier="expert"),
 
     Field(("insect_tracking", "dl_rescue_require_species_match"), bool, True,
-          "DL rescue requires species match",
+          "Lost tracks need the same kind",
           "When a missing insect is picked up again by the AI detector at the widened "
           "search area, require the detector to agree it is the same species. Turn off if "
           "your model regularly confuses two of your classes but still follows the same "
           "physical insect correctly.",
           SEC_INSECT, "Starting a new track", optional=True, widget="bool", tier="expert"),
     Field(("insect_tracking", "missing_jump_scale_by_class"), list, None,
-          "Missing rescue scale by class",
+          "Missing rescue scale by kind",
           "Give individual species their own value for Missing rescue scale, listed in the "
           "same order as your tracked labels. Lets one fast-flying species get a wider "
           "search area without loosening it for everything else. Leave blank to use the "
@@ -816,7 +816,7 @@ SCHEMA: tuple[Field, ...] = (
                                 "sees it. Should match what the model was trained at.", SEC_MODELS, "Primary detector",
           value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "use_fp16"), bool, False,
-          "Use FP16", "Runs the AI detector at half precision, which is faster and uses "
+          "Half-precision numbers (FP16)", "Runs the AI detector at half precision, which is faster and uses "
                       "less memory on an NVIDIA graphics card. Has no effect on a CPU or an "
                       "Apple GPU.",
           SEC_MODELS, "Primary detector", widget="bool"),
@@ -843,7 +843,7 @@ SCHEMA: tuple[Field, ...] = (
           "Max crops per frame", "The most windows examined on one frame. Lower = faster.",
           SEC_MODELS, "Primary detector", value_range=(1, None), widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "iou_threshold"), float, 0,
-          "NMS IoU threshold", "How much two overlapping boxes from the AI detector must "
+          "Overlap of double boxes", "How much two overlapping boxes from the AI detector must "
                                "overlap before the weaker one is dropped as a duplicate. "
                                "0 drops any box that touches a stronger one, so two insects "
                                "side by side can be merged into one; 0.45-0.7 is typical. "
@@ -861,7 +861,7 @@ SCHEMA: tuple[Field, ...] = (
           "size.", SEC_MODELS, "Primary detector", optional=True,
           choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("insect_tracking", "detector_properties", "dl_detection", "class_id_offset"), int,
-          0, "Class ID offset",
+          0, "Shift of the kind numbers",
           "Shifts every class number the model reports by this amount. Some exported models "
           "number their classes one higher than expected; set this to 1 if all your "
           "detections are being read as the wrong species.",
@@ -914,7 +914,7 @@ SCHEMA: tuple[Field, ...] = (
           SEC_MODELS, "Secondary verification", optional=True,
           choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("insect_tracking", "detector_properties", "secondary_verification",
-           "class_id_offset"), int, 0, "Class ID offset",
+           "class_id_offset"), int, 0, "Shift of the kind numbers",
           "Shifts every class number the second model reports, exactly as for the main "
           "detector.",
           SEC_MODELS, "Secondary verification", optional=True, widget="num", tier="expert"),
@@ -932,14 +932,14 @@ SCHEMA: tuple[Field, ...] = (
           "Lower = notices fainter movement, including more noise. Keep it below 127.",
           SEC_MODELS, "Motion detection", value_range=(0, 255), widget="num"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "mog2_history"),
-          int, 100, "MOG2 history",
+          int, 100, "Movement memory",
           "How many recent frames the background model remembers. Longer = slower to absorb "
           "an insect that stops moving into the background, but slower to adapt when "
           "lighting changes. Only used by the MOG2 model.",
           SEC_MODELS, "Motion detection", value_range=(1, None), widget="num",
           widget_opts={"unit": "frames"}, tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "mog2_var_threshold"),
-          float, 100.0, "MOG2 variance threshold",
+          float, 100.0, "Change that counts as movement",
           "How far a pixel must differ from the learned background, in squared grey levels, "
           "before the background model calls it movement. Lower = more sensitive to faint "
           "or low-contrast insects and to noise; higher = steadier in wind and flicker. "
@@ -1011,7 +1011,7 @@ SCHEMA: tuple[Field, ...] = (
           "as movement either way. MOG2 only.",
           SEC_MODELS, "Motion detection", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "show"), bool, False,
-          "Show FGBG debug window", "Opens a window showing the raw motion-detection mask. "
+          "Show the movement window", "Opens a window showing the raw motion-detection mask. "
                                     "A diagnostic view for working out why wind or shadows "
                                     "are being picked up. Needs a display, so it will fail "
                                     "or hang on a computing cluster.",
@@ -1035,7 +1035,7 @@ SCHEMA: tuple[Field, ...] = (
           SEC_MODELS, "Motion detection", value_range=(0.0, None),
           widget="num", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "max_fgbg_candidates"),
-          int, 500, "Max FGBG candidates",
+          int, 500, "Most moving spots per frame",
           "Above this many patches of movement in a single frame, Polytrack starts dropping "
           "the least insect-like rather than trying to consider them all.",
           SEC_MODELS, "Motion detection", value_range=(1, None),
@@ -1075,7 +1075,7 @@ SCHEMA: tuple[Field, ...] = (
           "foliage.", SEC_MODELS, "Windy footage - strict mode",
           widget="bool"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_excess_blob_margin"),
-          int, 5, "Excess blob margin",
+          int, 5, "Wind: extra moving spots",
           "How many more patches of movement than tracked insects a frame must contain "
           "before it is even considered windy.",
           SEC_MODELS, "Windy footage - strict mode",
@@ -1100,7 +1100,7 @@ SCHEMA: tuple[Field, ...] = (
           "rustling bush.", SEC_MODELS, "Windy footage - strict mode",
           value_range=(1, None), widget="num"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection",
-           "wind_fallback_gate_scale"), float, 0.5, "FGBG rescue leniency",
+           "wind_fallback_gate_scale"), float, 0.5, "Movement rescue leniency",
           "In wind mode, how close a patch of movement must land to where an insect was "
           "expected before it is trusted, as a fraction of the normal search area. Higher = "
           "more insects kept through gusts, more risk of following blowing foliage. Lower = "
@@ -1138,7 +1138,7 @@ SCHEMA: tuple[Field, ...] = (
           "Off keeps the whole picture AI-detector-only while wind mode is on.",
           SEC_MODELS, "Windy footage - strict mode", widget="bool", tier="expert"),
     Field(("insect_tracking", "detector_properties", "fgbg_detection", "wind_local_cell_blobs"), int, 3,
-          "Wind: blobs that make an area windy",
+          "Wind: moving spots that make an area windy",
           "With 'Wind: calm areas keep tracking' on, a grid cell holding this many movement "
           "blobs (or sitting beside one that does) counts as a windy patch.",
           SEC_MODELS, "Windy footage - strict mode", value_range=(1, None), widget="num",
@@ -1173,7 +1173,7 @@ SCHEMA: tuple[Field, ...] = (
           "The names of the flower types you want to find, for example “strawberry”. Each "
           "gets its own colour in the output video when there is more than one.",
           SEC_FLOWER, "Tracking", widget="tags", tier="essential"),
-    Field(("flower_tracking", "classes"), list, [0], "Flower class IDs",
+    Field(("flower_tracking", "classes"), list, [0], "Numbers of the flower kinds",
           "The number your flower model uses internally for each name above, in the same "
           "order.",
           SEC_FLOWER, "Tracking", widget="tags", tier="essential"),
@@ -1200,7 +1200,7 @@ SCHEMA: tuple[Field, ...] = (
           SEC_FLOWER, "Tracking", optional=True,
           choices=("nano", "small", "medium", "base", "large"), widget="text", tier="expert"),
     Field(("flower_tracking", "detector_properties", "class_id_offset"), int, 0,
-          "Class ID offset", "Shifts every class number the flower model reports, exactly "
+          "Shift of the kind numbers", "Shifts every class number the flower model reports, exactly "
                              "as for the insect detector.",
           SEC_FLOWER, "Tracking", optional=True, widget="num", tier="expert"),
     Field(("flower_tracking", "detector_properties", "detection_confidence"), float, 0.1,
@@ -1220,12 +1220,12 @@ SCHEMA: tuple[Field, ...] = (
           "Image height", "Height each frame is resized to before the flower detector sees "
                           "it. Should match what the model was trained at.", SEC_FLOWER, "Tracking",
           value_range=(64, None), widget="num_index", widget_opts={"unit": "px"}, tier="expert"),
-    Field(("flower_tracking", "detector_properties", "use_fp16"), bool, False, "Use FP16",
+    Field(("flower_tracking", "detector_properties", "use_fp16"), bool, False, "Half-precision numbers (FP16)",
           "Runs the flower detector at half precision, which is faster on an NVIDIA "
           "graphics card. Has no effect on a CPU or an Apple GPU.",
           SEC_FLOWER, "Tracking", widget="bool", tier="expert"),
     Field(("flower_tracking", "detector_properties", "iou_threshold"), float, 0.95,
-          "NMS IoU threshold",
+          "Overlap of double boxes",
           "How much two overlapping flower boxes must overlap before the weaker one is "
           "dropped as a duplicate. Applies to YOLO models only.",
           SEC_FLOWER, "Tracking", value_range=(0.0, 1.0), widget="num", tier="expert"),
@@ -1292,13 +1292,11 @@ SCHEMA: tuple[Field, ...] = (
     # preceding timestamp). It has no schema entry deliberately.
 
     # ================================================================= Stitching
-    # main.py / the online tracker never reads this block - it's read only by
-    # tools/stitch_tracks.py, run as a separate offline post-process. Every
-    # value is also overridable by an equivalent --flag on that CLI.
+    # The online tracker never reads this block: stitching is a separate step
+    # on finished tracks (track_stitching.py), after a run or on its own.
     Field(("stitching", "enabled"), bool, False, "Stitching enabled",
           "After tracking finishes, automatically run the track-joining step that "
-          "reconnects fragments of the same insect's path. Desktop app only - when running "
-          "from the command line, run tools/stitch_tracks.py yourself.",
+          "reconnects fragments of the same insect's path. The original tracks are kept.",
           SEC_STITCH, "General", widget="bool"),
     Field(("stitching", "max_gap_frames"), int, 60, "Max gap frames",
           "The longest break between two track fragments that is worth trying to bridge. "

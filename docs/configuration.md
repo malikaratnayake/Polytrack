@@ -29,7 +29,7 @@ Every field carries a tier, which is also what the desktop Setup screen uses to 
   (type: `bool`; default: `False`)
 - **`source.start_frame`** _(tuning)_ — Begin at this frame instead of at the start of the video, counting from 1. Use it to skip a setup period at the beginning of a recording. 0 and 1 both mean “from the beginning”.
   (type: `int`; default: `0`; range: (0, None))
-- **`source.device`** _(essential)_ — Which processor runs the AI detector. “auto” uses a graphics card if one is available and falls back to the CPU otherwise. A CPU run is typically tens of times slower, so set this deliberately if you have a GPU.
+- **`source.device`** _(essential)_ — Which processor recognises the insects. “auto” uses a graphics card if one is available and falls back to the CPU otherwise. A CPU run is typically tens of times slower, so set this deliberately if you have a GPU.
   (type: `str`; default: `'auto'`; choices: ['auto', 'cpu', 'cuda:0', 'mps'])
 
 ### Output video
@@ -53,7 +53,7 @@ Every field carries a tier, which is also what the desktop Setup screen uses to 
 
 ## Insect Tracking
 
-### Target classes
+### What to follow
 
 - **`insect_tracking.labels`** _(essential)_ — The names of the insect types you want to track, for example “honeybee”. These are your own labels and they appear in the output video and the spreadsheets.
   (type: `list`; default: `['insect']`)
@@ -427,7 +427,7 @@ Every field carries a tier, which is also what the desktop Setup screen uses to 
 
 ### General
 
-- **`stitching.enabled`** _(tuning)_ — After tracking finishes, automatically run the track-joining step that reconnects fragments of the same insect's path. Desktop app only - when running from the command line, run tools/stitch_tracks.py yourself.
+- **`stitching.enabled`** _(tuning)_ — After tracking finishes, automatically run the track-joining step that reconnects fragments of the same insect's path. The original tracks are kept.
   (type: `bool`; default: `False`)
 - **`stitching.max_gap_frames`** _(tuning)_ — The longest break between two track fragments that is worth trying to bridge. Longer gaps are left as separate tracks.
   (type: `int`; default: `60`; range: (1, None))

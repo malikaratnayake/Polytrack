@@ -53,12 +53,12 @@ def _clip(path: Path, n=60):
 
 
 def _run(tmp_path, source, output, *extra):
-    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text())
+    cfg = yaml.safe_load((REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8"))
     cfg["directories"] = {"source": str(source), "output": str(output)}
     cfg["insect_tracking"]["detectors"] = ["fgbg_detection"]
     cfg["output"].update(save=False, save_insect_snapshots=False, resolution=[480, 270])
     cfg_path = tmp_path / "cfg.yaml"
-    cfg_path.write_text(yaml.safe_dump(cfg))
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     r = subprocess.run([sys.executable, "-m", "polytrack.main", "--config", str(cfg_path), *extra],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-2000:]
@@ -74,7 +74,7 @@ def test_the_output_has_the_same_folders_as_the_input(tmp_path):
     assert (root / "N01" / "day1" / "clip" / "run_summary.json").exists()
     assert (root / "N02" / "clip" / "run_summary.json").exists()
     assert not (root / "clip").exists()              # no flat folder, and no collision between the two
-    found = sorted(str(p.parent.relative_to(root)) for p in root.rglob("run_summary.json"))
+    found = sorted(p.parent.relative_to(root).as_posix() for p in root.rglob("run_summary.json"))
     assert found == ["N01/day1/clip", "N02/clip"]
 
 
@@ -89,7 +89,7 @@ def test_resume_works_on_the_nested_layout(tmp_path):
     assert summary.stat().st_mtime_ns == before
     summary.unlink()                                  # unfinished: redone
     _run(tmp_path, src, out, "--skip-existing")
-    assert json.loads(summary.read_text())["stats"]["frames_read"] == 60
+    assert json.loads(summary.read_text(encoding="utf-8"))["stats"]["frames_read"] == 60
 
 
 def test_a_flat_input_is_unchanged(tmp_path):

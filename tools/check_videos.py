@@ -12,8 +12,9 @@ import sys
 from pathlib import Path
 
 from polytrack.video_check import check_video, summarise
+from polytrack.videos import VIDEO_SUFFIXES
 
-DEFAULT_EXT = (".mp4", ".avi", ".mov", ".mkv", ".mts", ".m4v")
+DEFAULT_EXT = tuple(sorted(VIDEO_SUFFIXES))
 
 
 def main() -> None:
@@ -24,7 +25,7 @@ def main() -> None:
     exts = {e.lower() if e.startswith(".") else "." + e.lower() for e in args.ext}
     files = []
     for p in map(Path, args.paths):
-        files.extend(sorted(f for f in p.rglob("*") if f.suffix.lower() in exts) if p.is_dir() else [p])
+        files.extend(sorted(f for f in p.rglob("*") if f.suffix.lower() in exts and not f.name.startswith(".")) if p.is_dir() else [p])
     results = [check_video(f) for f in files]
     print(summarise(results))
     sys.exit(1 if any(not r["ok"] for r in results) else 0)

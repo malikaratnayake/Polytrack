@@ -1,8 +1,8 @@
 # Post-processing tools
 
 The scripts in `tools/` work on videos before a run or on the output folders
-Polytrack writes. Each is standalone: run it from the repository root with
-`python tools/<name>.py --help` for every option. None of them change the
+Polytrack writes. Run one with `polytrack tool <name>`, or from the repository
+root with `python tools/<name>.py`; add `--help` for every option. None of them change the
 original track files; they write new files or print a report.
 
 Most tools take a **per-video output folder**: the folder
@@ -23,12 +23,14 @@ folder of such per-video folders.
    python tools/stitch_tracks.py /data/out/Polytrack/clip01 --config my_config.yaml
    python tools/analyze_run.py --compare /data/out/Polytrack/clip01 /data/out/Polytrack/clip01/stitched
    ```
-4. **Label and evaluate** in the desktop app's Validation screen, or score
+4. **Label and evaluate** in the desktop app's Review step, or score
    your labels from the command line.
    ```bash
    python tools/evaluate_annotations.py /data/out/Polytrack
    ```
-5. **Export** results for analysis.
+5. **Export** results for analysis. Every run already writes `visits.csv` and
+   `summary.csv` for all videos ([explained here](results.md)); `export_run.py`
+   adds behaviour, real units and timestamps for one video.
    ```bash
    python tools/export_run.py --tracks /data/out/Polytrack/clip01 --out /data/analysis/clip01 --fps 30
    ```
@@ -70,7 +72,8 @@ motion and species agree across the gap, and writes the stitched tracks (same
 CSV format) to `TRACKS_DIR/stitched/`, with `stitch_map.csv` recording every
 link. Settings come from the config's `stitching:` block; command-line flags
 override them. The desktop app runs this automatically when
-`stitching.enabled` is on.
+`stitching.enabled` is on. A folder with several videos is stitched one video at a
+time, each into its own `stitched` folder.
 
 ### `clean_tracks.py`
 
@@ -114,7 +117,7 @@ agree. Agreement shows where the runs differ, not which is right.
 python tools/evaluate_annotations.py TRACKS_DIR [--annotations labels.csv] [--min-recall 0.99] [--rank 20]
 ```
 
-Uses the labels from the Validation screen (default
+Uses the answers from the app's Review step (default
 `TRACKS_DIR/<TRACKS_DIR name>-annotations.csv`) to report precision and recall
 of Polytrack's verified flag and the best DL-confirmed-ratio threshold at the
 required recall. `--rank N` prints the N most confident tracks without
@@ -199,7 +202,7 @@ python tools/export_dataset.py --tracks RUN_DIR --videos VIDEO_DIR --out dataset
     [--sample-rate 5] [--keep-species] [--hard-negatives 500] [--motion-out DIR]
 ```
 
-Builds a YOLO dataset from tracks labelled insect in the Validation screen.
+Builds a YOLO dataset from tracks answered *Insect* in the app's Review step.
 `--keep-species` keeps one class per species, `--hard-negatives N` adds up to
 N background images from tracks labelled not an insect, and `manifest.json`
 records what went in. Keep some labelled videos out of the dataset to test

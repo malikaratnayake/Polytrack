@@ -72,7 +72,8 @@ def visit_events(df: pd.DataFrame, fps: float, max_gap_frames: int = 10, min_fra
     if "flower" not in df.columns:
         return []
     d = df.dropna(subset=["x", "y"])
-    flowers = d["flower"].astype(str).replace({"None": "", "nan": ""})
+    # An id read next to empty cells becomes 1.0; write it as 1.
+    flowers = d["flower"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True).replace({"None": "", "nan": ""})
     events, current = [], None
     for frame, flower in zip(d["nframe"], flowers):
         if current and flower == current["flower"] and frame - current["end"] <= max_gap_frames + 1:

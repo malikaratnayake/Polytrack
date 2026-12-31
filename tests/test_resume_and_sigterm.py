@@ -6,19 +6,20 @@ import threading
 import pytest
 
 from polytrack import main as pt_main
+from polytrack import run_control
 from polytrack.run_summary import INTERRUPTED_FILENAME, SUMMARY_FILENAME
 
 
 def _folder(tmp_path, name="clip", summary=False, plot=False, marker=False):
     d = tmp_path / name
     d.mkdir()
-    (d / f"{name}_bee_1.csv").write_text("nframe,x,y\n1,1,1\n")
+    (d / f"{name}_bee_1.csv").write_text("nframe,x,y\n1,1,1\n", encoding="utf-8")
     if summary:
-        (d / SUMMARY_FILENAME).write_text("{}")
+        (d / SUMMARY_FILENAME).write_text("{}", encoding="utf-8")
     if plot:
         (d / f"{name}-track_plot.jpg").write_bytes(b"x")
     if marker:
-        (d / INTERRUPTED_FILENAME).write_text("x")
+        (d / INTERRUPTED_FILENAME).write_text("x", encoding="utf-8")
     return d
 
 
@@ -71,18 +72,18 @@ def test_without_flags_the_user_is_asked(tmp_path, monkeypatch):
 @pytest.mark.skipif(not hasattr(signal, "SIGTERM") or os.name == "nt", reason="POSIX signals")
 def test_sigterm_becomes_a_keyboard_interrupt_and_sets_the_flag():
     previous = signal.getsignal(signal.SIGTERM)
-    pt_main.TERMINATED_BY_SIGTERM = False
+    run_control.terminated = False
     try:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        pt_main.install_sigterm_handler()
+        run_control.install_signal_handlers()
         assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, signal.SIG_IGN, None)
         with pytest.raises(KeyboardInterrupt):
             os.kill(os.getpid(), signal.SIGTERM)
             for _ in range(1000):                            # the handler runs between bytecodes
                 pass
-        assert pt_main.TERMINATED_BY_SIGTERM is True
+        assert run_control.terminated is True
     finally:
-        pt_main.TERMINATED_BY_SIGTERM = False
+        run_control.terminated = False
         signal.signal(signal.SIGTERM, previous)
 
 
@@ -92,7 +93,7 @@ def test_an_existing_handler_is_not_replaced():
     marker = lambda *_: None  # noqa: E731
     try:
         signal.signal(signal.SIGTERM, marker)
-        pt_main.install_sigterm_handler()
+        run_control.install_signal_handlers()
         assert signal.getsignal(signal.SIGTERM) is marker
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -104,7 +105,7 @@ def test_installing_off_the_main_thread_does_nothing():
 
     def go():
         try:
-            pt_main.install_sigterm_handler()
+            run_control.install_signal_handlers()
         except Exception as exc:  # pragma: no cover
             errors.append(exc)
 

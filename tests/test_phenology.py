@@ -9,7 +9,7 @@ def _write(folder, radii):
     folder.mkdir(parents=True)
     path = folder / f"{folder.name}_flower_positions.csv"
     path.write_text("flower_num, species, cx, cy, radius\n"
-                    + "".join(f"{i},flower,10,10,{r}\n" for i, r in enumerate(radii)))
+                    + "".join(f"{i},flower,10,10,{r}\n" for i, r in enumerate(radii)), encoding="utf-8")
     return path
 
 

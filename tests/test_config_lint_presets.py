@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def _base():
-    return yaml.safe_load((REPO / "config" / "default.yaml").read_text())
+    return yaml.safe_load((REPO / "config" / "default.yaml").read_text(encoding="utf-8"))
 
 
 def _paths(findings, level=None):

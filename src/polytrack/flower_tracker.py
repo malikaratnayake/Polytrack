@@ -43,7 +43,7 @@ def load_yolo_annotations(annotation_file: str, frame_width: int, frame_height: 
     detections = []
 
     try:
-        with open(annotation_file, "r") as f:
+        with open(annotation_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
     except (FileNotFoundError, OSError) as exc:
         LOGGER.error(f"Could not read annotation file {annotation_file}: {exc}")

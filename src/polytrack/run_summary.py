@@ -78,17 +78,17 @@ def _head_from_files(repo: Path) -> tuple[str | None, str | None]:
     if not git_dir.is_dir():
         return None, None
     try:
-        head = (git_dir / "HEAD").read_text().strip()
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
         if not head.startswith("ref:"):
             return (head[:COMMIT_CHARS] or None), None
         ref = head.split(None, 1)[1].strip()
         branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
         loose = git_dir / ref
         if loose.is_file():
-            return loose.read_text().strip()[:COMMIT_CHARS] or None, branch
+            return loose.read_text(encoding="utf-8").strip()[:COMMIT_CHARS] or None, branch
         packed = git_dir / "packed-refs"
         if packed.is_file():
-            for line in packed.read_text().splitlines():
+            for line in packed.read_text(encoding="utf-8").splitlines():
                 parts = line.split()
                 if len(parts) == 2 and parts[1] == ref:
                     return parts[0][:COMMIT_CHARS], branch
@@ -168,6 +168,17 @@ def code_flags(summary: dict) -> list[str]:
     return flags
 
 
+def stopped_early(stats: dict) -> tuple[int, int] | None:
+    """(frames read, frames in the video) when reading ended well before the end
+    of the video (a damaged file or a read error), otherwise None."""
+    check = stats.get("video_check") or {}
+    expected = int(check.get("frames") or stats.get("frames_expected") or 0)
+    read = stats.get("frames_read")
+    if read is not None and expected and expected - read > max(2, expected // 1000):
+        return int(read), expected
+    return None
+
+
 def health_flags(stats: dict) -> list[str]:
     """Plain-language warnings derived from the counters. Thresholds are
     deliberately loose: they flag a run that is plainly off, not a tuning
@@ -194,8 +205,9 @@ def health_flags(stats: dict) -> list[str]:
         if "cut short" in issue and read is not None and expected and read >= expected - 1:
             continue
         flags.append(f"video: {issue}")
-    if read is not None and expected and expected - read > max(2, expected // 1000):
-        flags.append(f"video: reading stopped at frame {read} of {expected} "
+    early = stopped_early(stats)
+    if early:
+        flags.append(f"video: reading stopped at frame {early[0]} of {early[1]} "
                      "(damaged file or a read error): the rest of the video was not tracked")
     flags.extend(f"camera: {f}" for f in stats.get("camera_flags", []))
     if stats.get("cache_misses", 0) > 0:
@@ -250,7 +262,15 @@ def write_run_summary(**kwargs) -> Path:
     for warning in code_flags(summary):
         LOGGER.warning(warning)
     path = Path(kwargs["output_directory"]) / SUMMARY_FILENAME
-    path.write_text(json.dumps(summary, indent=2, default=str))
+    # Written aside first: a full disk must not leave an empty file that looks
+    # like a finished run.
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    (path.parent / INTERRUPTED_FILENAME).unlink(missing_ok=True)      # set when the run began
     return path
 
 
@@ -264,7 +284,7 @@ def mark_interrupted(output_directory, detail: str) -> None:
     the UI's Stop button or a SLURM time limit). Never raises."""
     try:
         (Path(output_directory) / INTERRUPTED_FILENAME).write_text(
-            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {detail}\n")
+            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {detail}\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -282,5 +302,23 @@ def output_is_finished(output_directory) -> bool:
     if not out.is_dir() or (out / INTERRUPTED_FILENAME).exists():
         return False
     if (out / SUMMARY_FILENAME).exists():
-        return True
+        try:
+            return isinstance(json.loads((out / SUMMARY_FILENAME).read_text(encoding="utf-8")), dict)
+        except (OSError, ValueError):
+            return False                 # cut off while being written
     return any(out.glob("*-track_plot.jpg"))
+
+
+def read_summary(output_directory) -> dict:
+    """The run_summary.json of an output folder; {} if missing or unreadable."""
+    try:
+        summary = json.loads((Path(output_directory) / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return summary if isinstance(summary, dict) else {}
+
+
+def output_is_complete(output_directory) -> bool:
+    """True when the run finished and the whole video was read."""
+    return (output_is_finished(output_directory)
+            and stopped_early(read_summary(output_directory).get("stats") or {}) is None)

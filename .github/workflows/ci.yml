@@ -7,26 +7,47 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python }}
+
+      - name: System libraries for Qt and OpenCV
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
 
       - name: Install (headless + UI + dev)
-        run: |
-          # xgboost/rfdetr/ultralytics pull in torch; this is the same
-          # dependency set requirements.txt + requirements-ui.txt +
-          # requirements-dev.txt document.
-          sudo apt-get update && sudo apt-get install -y libegl1 libgl1
-          pip install -e ".[ui,dev]"
+        run: pip install -e ".[ui,dev]"
 
       - name: ruff
         run: ruff check .
 
       - name: pytest
+        run: pytest -q
+
+  installed-package:
+    # What a user gets from a normal install, without the repository.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libgl1
+      - run: pip install .
+      - name: Commands, presets, tools and the trait model are there
+        working-directory: ${{ runner.temp }}
         run: |
-          export QT_QPA_PLATFORM=offscreen
-          pytest -q
+          polytrack tool check_videos --help
+          python -c "from polytrack import resources as r; assert r.trait_model().exists() and r.default_config().exists()"
+          python -c "from polytrack.config.presets import resolve_preset; resolve_preset('windy_site')"

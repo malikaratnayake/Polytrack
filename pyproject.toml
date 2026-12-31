@@ -22,16 +22,19 @@ classifiers = [
 license = { file = "LICENSE" }  # GNU GPL v3, as in LICENSE
 
 dependencies = [
-    "matplotlib==3.9.4",  # >=3.9 required for numpy 2.x compatibility (matplotlib 3.8.0 pins numpy<2)
-    "numpy==2.2.1",
-    "opencv_python==4.10.0.84",
-    "opencv_python_headless==4.10.0.84",
-    "pandas==2.2.3",
-    "PyYAML==6.0.2",
-    "scipy==1.15.0",
+    # Ranges, so that Polytrack installs on newer Pythons. requirements.txt
+    # has the exact versions it is developed with.
+    "matplotlib>=3.9.4,<4",
+    "numpy>=2.2.1,<3",
+    # Only this OpenCV package: ultralytics needs it, and a second one
+    # (opencv-python-headless) would overwrite its files.
+    "opencv-python>=4.10,<5",
+    "pandas>=2.2.3,<3",
+    "PyYAML>=6.0.2,<7",
+    "scipy>=1.15,<2",
     "ultralytics>=8.4.0,<9.0.0",  # >=8.4.0 required for YOLO26 checkpoint support
     "rfdetr>=1.8.0",              # RF-DETR detection backend (see src/polytrack/detection_backends.py)
-    "xgboost==3.2.0",
+    "xgboost>=3.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -42,23 +45,41 @@ dependencies = [
 # polytrack/validation/screen.py import PySide6; polytrack/validation/
 # {discovery,scoring,evaluate,feedback}.py stay stdlib-only for exactly
 # this reason.
-ui = ["PySide6==6.11.1"]
+ui = ["PySide6>=6.11.1,<7"]
 # Test-only, on top of the base install (+ [ui] for the pytest-qt-marked
 # GUI tests).
-dev = ["pytest==9.0.3", "pytest-qt>=4.2", "ruff>=0.6"]
+dev = ["pytest>=9.0.3", "pytest-qt>=4.2", "ruff>=0.6"]
 
 [project.urls]
 Repository = "https://github.com/malikaratnayake/Polytrack"
 Changelog = "https://github.com/malikaratnayake/Polytrack/blob/main/CHANGELOG.md"
 
 [project.scripts]
-polytrack = "polytrack.main:cli_main"
+polytrack = "polytrack.cli:main"
 polytrack-ui = "polytrack.polytrack_ui:main"
-# The scripts in tools/ are not part of the installed package: run them from
-# a clone, e.g. `python tools/stitch_tracks.py --help` (see docs/tools.md).
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+include-package-data = false
+packages = [
+    "polytrack", "polytrack.app", "polytrack.config", "polytrack.validation",
+    # Files kept elsewhere in the repository and installed inside the package;
+    # polytrack/resources.py finds them in both places.
+    "polytrack._data.config", "polytrack._data.config.presets", "polytrack._data.tools", "polytrack._data.trait",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"polytrack._data.config" = "config"
+"polytrack._data.config.presets" = "config/presets"
+"polytrack._data.tools" = "tools"
+"polytrack._data.trait" = "models/trait"
+
+[tool.setuptools.package-data]
+"polytrack.app" = ["*.svg"]
+# Named one by one: config/ also holds a user's own, private configs.
+"polytrack._data.config" = ["default.yaml", "example.yaml"]
+"polytrack._data.config.presets" = ["*.yaml"]
+"polytrack._data.trait" = ["*.ubj", "*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

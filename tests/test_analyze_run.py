@@ -9,7 +9,7 @@ from analyze_run import analyze, _percentile  # noqa: E402
 
 
 def _write(path: Path, content: str) -> None:
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
 
 
 def _build_sample_run(tmp_path: Path) -> Path:

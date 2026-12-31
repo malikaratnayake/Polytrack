@@ -1,246 +1,203 @@
-# Polytrack
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo.svg" alt="Polytrack" height="110">
+  </picture>
+</p>
+
+# Polytrack: follow insects to flowers in video
 
 [![Latest release](https://img.shields.io/github/v/release/malikaratnayake/Polytrack)](https://github.com/malikaratnayake/Polytrack/releases)
 [![CI](https://github.com/malikaratnayake/Polytrack/actions/workflows/ci.yml/badge.svg)](https://github.com/malikaratnayake/Polytrack/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 
-Polytrack tracks multiple species of insect pollinators in outdoor video, in
-natural habitats and agricultural settings, and records their visits to
-flowers. It combines foreground-background segmentation (motion detection)
-with deep-learning object detection (Ultralytics YOLO or RF-DETR) for accurate
-tracking of small, fast-moving insects.
+Polytrack finds and follows insects in outdoor video, and records which flowers they
+visit, when, and for how long. Give it a folder of videos and it gives you spreadsheets
+for Excel or R.
 
-**Topics:** insect tracking · pollination monitoring · computer vision ·
-multi-object tracking · object detection · YOLO · RF-DETR · ecology ·
-precision agriculture
+It works in natural habitats and in crops, with one or many insect species. You can use
+it as a **desktop app, with no programming**, or from the **command line** for large
+batches and computer clusters. Both give the same results.
 
-- [Features](#features)
+![The Check step: the sample video with a tracked insect](docs/images/check.png)
+
+- [What it does](#what-it-does)
 - [Installation](#installation)
 - [Quick start](#quick-start)
-- [Desktop app](#desktop-app)
-- [Command line](#command-line)
-- [Configuration](#configuration)
-- [Output](#output)
-- [Post-processing tools](#post-processing-tools)
+- [What you get](#what-you-get)
+- [Detection models](#detection-models)
+- [Settings](#settings)
 - [Documentation](#documentation)
-- [Releases and tags](#releases-and-tags)
+- [Releases](#releases)
 - [Citing Polytrack](#citing-polytrack)
 - [Contact](#contact)
 - [References](#references)
 
-## Features
+## What it does
 
-- **Two detectors working together.** Motion detection finds moving insects
-  cheaply on every frame; a deep-learning detector confirms them and finds
-  insects that are not moving. A second, larger model can double-check new
-  detections to reduce false tracks.
-- **YOLO or RF-DETR.** Insect and flower detection can each use Ultralytics
-  YOLO (YOLOv8 to YOLO26) or [RF-DETR](https://github.com/roboflow/rf-detr).
-  The architecture is detected from the weights file or set in the config.
-- **Separate insect and flower models**, so existing annotated datasets can be
-  reused, with any number of insect and flower classes.
-- **Flower visits.** Flowers are tracked and every insect visit is recorded,
-  with dwell-time rules so boundary jitter does not split one visit into many.
-- **Desktop app** for setting up runs, watching progress, and reviewing and
-  labelling the resulting tracks. Labels can tune the config and become a
-  training dataset for your detector.
-- **Handles difficult footage**: wind, camera shake, sudden exposure changes,
-  and small distant insects (native-resolution crops). Settings can scale
-  automatically with video resolution and frame rate.
-- **Offline track stitching** reconnects tracks split by an occlusion.
-- **Batch processing** of folders of videos, with parallel workers on one or
-  more GPUs, safe resume, and a `run_summary.json` per video recording the
-  code version, settings and run health.
-- **Motion-compressed video**: reconstructs tracks from videos compressed with
+- **Tracks small, fast insects.** Motion detection finds what moves; a recognition model
+  (Ultralytics YOLO or [RF-DETR](https://github.com/roboflow/rf-detr)) confirms what is an
+  insect, names it, and finds insects that sit still.
+- **Records flower visits**, for any number of insect and flower species, in one
+  spreadsheet covering all your videos.
+- **Lets you check.** You see a short clip before a long run, and play the insects
+  Polytrack was unsure about afterwards. Your answers count in the results.
+- **Handles field footage**: wind, camera shake, sudden light changes, and small,
+  distant insects.
+- **Handles many videos**: finished videos are skipped when you start again, several can
+  run at once, and each has a record of the version and settings used.
+- **Reads compressed video** made with
   [EcoMotionZip](https://github.com/malikaratnayake/EcoMotionZip).
 
 ## Installation
 
-Polytrack needs Python 3.10 or later.
+You need [Python](https://www.python.org/downloads/) 3.10 or later and
+[Git](https://git-scm.com/downloads). Open a terminal (on Windows, PowerShell) and
+enter these lines one at a time.
+
+**Mac and Linux**
 
 ```bash
 git clone https://github.com/malikaratnayake/Polytrack.git
 cd Polytrack
-git checkout v6.3.0                 # optional: a specific release (see Releases and tags)
-python3 -m venv .venv && source .venv/bin/activate
-
-pip install -e .                    # command line only (for example on a cluster node)
-pip install -e ".[ui]"              # + the desktop app
-pip install -e ".[ui,dev]"          # + pytest and ruff, for development
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[ui]"
 ```
 
-This installs the `polytrack` and `polytrack-ui` commands. If you cannot
-install packages (for example on a shared cluster module), install the
-dependencies with `pip install -r requirements.txt` (plus
-`requirements-ui.txt` for the app) and run `python -m polytrack.main` with
-`PYTHONPATH=src`.
+**Windows**
 
-### Detection models
+```powershell
+git clone https://github.com/malikaratnayake/Polytrack.git
+cd Polytrack
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[ui]"
+```
 
-Polytrack needs an object detection model trained to detect your insects, and
-optionally one for your flowers. To train your own:
+If PowerShell does not allow the `Activate.ps1` line, enter
+`Set-ExecutionPolicy -Scope Process RemoteSigned` first.
 
-- [Model training with Ultralytics YOLO](https://docs.ultralytics.com/modes/train/)
-- [How to train YOLOv8 object detection on a custom dataset](https://blog.roboflow.com/how-to-train-yolov8-on-a-custom-dataset/)
-- [Training RF-DETR on a custom dataset](https://github.com/roboflow/rf-detr#training)
+Next time, open a terminal in the `Polytrack` folder and enter only the `activate`
+line before you start Polytrack.
 
-The desktop app can also export a training dataset from tracks you have
-labelled (see [Desktop app](#desktop-app)).
+<details>
+<summary>Other ways to install</summary>
 
-A pre-trained YOLOv8 model for four insect types (honeybees, syrphids,
-Lepidoptera and vespids) and strawberry flowers is available
-[here](https://drive.google.com/drive/folders/1yklR4kOtzVzgwknWcgWC7yKiby1JMjBt?usp=sharing).
-It accompanies the article
-[Spatial monitoring and insect behavioural analysis using computer vision for precision pollination](https://link.springer.com/article/10.1007/s11263-022-01715-4)
-and the [Spatial monitoring and insect behavioural analysis dataset](https://doi.org/10.26180/21533760).
+- **Command line only**, for example on a cluster: `pip install -e .`
+- **For development**, with pytest and ruff: `pip install -e ".[ui,dev]"`
+- **Without installing packages**, for example on a shared cluster module:
+  `pip install -r requirements.txt` (plus `requirements-ui.txt` for the app), then
+  `python -m polytrack.main` with `PYTHONPATH=src`.
+- **A specific release**: see [Releases](#releases).
+- **On some Macs** the optional insect/not-insect score (`insect_tracking.trait`) is
+  left blank, because `xgboost` does not find the OpenMP library. Everything else works.
+  Installing the library with Homebrew is not advised: it can clash with PyTorch's own.
+
+</details>
 
 ## Quick start
 
-**With the desktop app**
+### With the desktop app
 
 ```bash
 polytrack-ui
 ```
 
-Click **New from preset**, choose *Example*, and save the new config. Set the
-source and output folders and your model file, then click **Continue to
-Processing**. See the [desktop app guide](docs/gui.md) for a full walkthrough.
+Click **Try the sample** for a first result in about a minute, without any files of
+your own. Then click **New project** for your videos:
 
-**On the command line**
+1. **Setup**: three questions about your videos, insects and flowers.
+2. **Check**: 20 seconds are tracked, and you say whether it looks right.
+3. **Run**: tracks every video. Pause, stop and continue at any time.
+4. **Review**: plays the insects Polytrack was unsure about; you say what they are.
+5. **Results**: insects, visits by flower and activity over time, each with its clips,
+   and spreadsheets to export.
+
+![The Results step](docs/images/results.png)
+
+The [desktop app guide](docs/gui.md) explains every step.
+
+### On the command line
 
 ```bash
-cp config/example.yaml my_config.yaml
-# edit my_config.yaml: directories.source, directories.output and the model paths
-polytrack --config my_config.yaml
+polytrack init my_project.yaml      # asks where your videos and model are
+polytrack check my_project.yaml     # looks for problems before a long run
+polytrack run my_project.yaml       # tracks every video, then makes the tables
 ```
 
-Before processing anything, Polytrack checks the config and lists every
-problem it finds (a missing model file, a mistyped key, a value out of range).
+Run the last command again to continue after a stop, or after adding videos: finished
+videos are skipped. Project files work in both the app and the command line. See
+[all commands and options](docs/command-line.md), and
+[running on a cluster](docs/cluster.md).
 
-## Desktop app
+## What you get
 
-`polytrack-ui` opens a three-step workflow:
+The results folder (`<output>/Polytrack/`) has two tables covering all videos:
 
-1. **Setup**: build, load and save a run config in five sections (Input &
-   Output, Insect Tracking, Detection Models, Flower Tracking, Stitching).
-   Every setting has a description; rarely changed ones are hidden until you
-   ask for them.
-2. **Processing**: run Polytrack with a per-video queue, progress and
-   throughput, a live preview and a console. Pause, resume or stop at any
-   time. Tracks are stitched automatically afterwards if stitching is enabled.
-3. **Validation**: play back each saved track as a cropped clip, label it as
-   insect or not insect with one key press, measure how well Polytrack's
-   verification agrees with your labels, apply suggested thresholds to the
-   config, and export a YOLO training dataset.
+- **`visits.csv`**: one row per stay on a flower, with video, insect, species,
+  confirmed or not, flower, start, end and duration.
+- **`summary.csv`**: confirmed and unconfirmed insects and visits per video and
+  species, including videos in which nothing was seen.
 
-The full guide, with every screen, button and keyboard shortcut, is in
-[docs/gui.md](docs/gui.md).
+Each video also has a folder with the path of every insect, frame by frame.
 
-## Command line
+> **Visit counts are provisional in this version.** An insect that only flies
+> over a flower can be counted as a visit, and one visit can be split in two.
+> Check a sample against the video before you publish.
 
-```
-polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
-          [--override-output | --skip-existing] [--start-frame N]
-          [--num-workers N] [--gpu-ids 0,1,2] [--preset NAME ...]
-          [--record-detections DIR | --replay-detections DIR]
-```
+[Understanding your results](docs/results.md) explains every column and file. The
+[other tools](docs/tools.md) measure accuracy, compare runs, and export to other formats.
 
-- `--config` takes a config whose `directories.source` is a video file or a
-  folder of videos. Videos in sub-folders keep the same sub-folders in the
-  output.
-- `--input-dir` / `--output-dir` override the folders in the config.
-- `--skip-existing` skips videos that already have a finished output and
-  redoes interrupted ones, so a stopped batch can simply be restarted.
-  `--override-output` reprocesses everything.
-- `--num-workers N` processes N videos at once, each in its own process. The
-  GPU is idle for much of a single video, so this scales batch throughput
-  almost linearly on one GPU. `--gpu-ids 0,1` spreads workers over several
-  GPUs.
-- `--preset NAME` layers a partial config from `config/presets/` on top
-  (`windy_site`, `shaky_camera`, `small_distant_insects`), or a path to your
-  own YAML overlay. It can be given more than once.
-- `--record-detections` / `--replay-detections` save detector output once and
-  re-run tracking from it, for fast experiments with tracking settings.
+## Detection models
 
-Run `polytrack --help` for details. For a SLURM cluster, see
-[`examples/run_tracking.slurm`](examples/run_tracking.slurm).
+The sample needs no model, and Polytrack can follow anything that moves without one. To
+tell insects from moving leaves, and one species from another, it needs a recognition
+model: a file trained on pictures of your insects. A second model can recognise flowers.
 
-## Configuration
+- **Starter model:** a YOLOv8 model for honeybees, hoverflies (syrphids), butterflies and
+  moths (Lepidoptera), wasps (vespids) and strawberry flowers can be
+  [downloaded here](https://drive.google.com/drive/folders/1yklR4kOtzVzgwknWcgWC7yKiby1JMjBt?usp=sharing).
+  It comes with [this article](https://link.springer.com/article/10.1007/s11263-022-01715-4)
+  and [dataset](https://doi.org/10.26180/21533760). Other species and places will need
+  their own model for good results.
+- **Your own model:** see
+  [training with Ultralytics YOLO](https://docs.ultralytics.com/modes/train/),
+  [a YOLOv8 tutorial](https://blog.roboflow.com/how-to-train-yolov8-on-a-custom-dataset/) or
+  [training RF-DETR](https://github.com/roboflow/rf-detr#training). The app can turn the
+  tracks you have reviewed into a training dataset.
 
-A run is described by one YAML file. Start from `config/example.yaml` (a
-complete real-world config) or `config/default.yaml` (the annotated template
-used when no `--config` is given).
+## Settings
 
-- Every key, its type, default, valid range and Setup-screen location is
-  listed in the [configuration reference](docs/configuration.md).
-- `python -m polytrack.config.lint my_config.yaml` warns about settings that
-  are valid but probably not what you meant.
-- `python tools/calibrate.py --config my_config.yaml` proposes blob-area
-  limits, jump distance and `reference_width` from what your detector sees in
-  a video.
-- With `insect_tracking.reference_width` (and optionally `reference_fps`)
-  set, pixel and frame settings are rescaled to each video, so one config
-  works across cameras and resolutions.
+The defaults and the three setup questions are enough to start. Every setting is in the
+app under **Settings**, and in a YAML file that both the app and the command line read:
 
-## Output
+- a **project file**, made by the app or `polytrack init`, holds only the settings that
+  differ from the defaults. Paths in it are relative to the file, so a folder with the
+  project file, videos and models can be moved or shared;
+- a **complete config** holds every setting, as in earlier versions, which still work.
+  `config/default.yaml` is the annotated template.
 
-For each video, Polytrack writes a folder `<output>/Polytrack/<video name>/`
-containing:
-
-- **`<video>_<insect_id>.csv`**: one file per saved insect track, with
-  `nframe, x, y, flower, insect_area, detection_method, confidence` for every
-  frame (plus normalised YOLO box columns if
-  `insect_tracking.record_yolo_bbox` is set). Tracks that do not meet the
-  verification rules are written to an `unverified/` sub-folder.
-- **`<video>_verification_Info.csv`**: one row per saved track with its
-  verification result, confidence statistics, length, distance and
-  DL-confirmed ratio. The Validation screen and the evaluation tools read
-  this file.
-- **`<video>_flower_tracks.csv`** and **`<video>_flower_positions.csv`**:
-  flower species, ids and positions, when flower tracking is on.
-- **`run_summary.json`**: Polytrack version, git commit, the settings used,
-  run statistics and health warnings. **`config_copy.yaml`** is the config the
-  video ran with.
-- A trajectory plot of all saved tracks, the annotated output video (if
-  `output.save`) and per-insect snapshots (if `output.save_insect_snapshots`).
-
-## Post-processing tools
-
-The `tools/` folder holds standalone scripts. Run any of them with `--help`
-for its options, for example `python tools/stitch_tracks.py --help`.
-
-| Script | Purpose |
-|---|---|
-| `check_videos.py` | Check that videos open and read to the end before a batch run |
-| `calibrate.py` | Propose scale-dependent settings from detector output on a video |
-| `stitch_tracks.py` | Reconnect tracks split by an occlusion (also run by the desktop app) |
-| `clean_tracks.py` | Report duplicate tracks and write smoothed paths |
-| `analyze_run.py` | Diagnostics for an output folder when no labels are available |
-| `compare_runs.py` | Compare two runs of the same video, for example two configs |
-| `evaluate_annotations.py` | Precision and recall of the verification against your Validation labels |
-| `train_verifier.py` | Train a track verifier on your labels; sort tracks into accept, review and reject |
-| `evaluate_tracking.py` | Score a run against frame-level ground truth (MOTA, IDF1 and more) |
-| `evaluate_visits.py` | Score flower visits against event-level ground truth |
-| `export_run.py` | Export visits, behaviour segments, real-unit tracks and MOTChallenge files |
-| `export_dataset.py` | Export a YOLO training dataset from your labels |
-| `export_motion_dataset.py` | Convert a YOLO dataset to motion-aware training images |
-| `register_flowers.py` | Give flowers stable ids across the videos of one camera position |
-| `flower_phenology.py` | Flower count and size per video, in time order |
-
-See [docs/tools.md](docs/tools.md) for what each tool reads and writes.
+The [configuration reference](docs/configuration.md) lists every setting, its default and
+its range. To find settings that are valid but probably not what you meant, run
+`polytrack check my_project.yaml`; to get suggestions from your own video, run
+`polytrack tool calibrate --help`.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [docs/gui.md](docs/gui.md) | Desktop app guide: setup, processing, validation, shortcuts |
-| [docs/tools.md](docs/tools.md) | Post-processing tools and a typical analysis workflow |
-| [docs/configuration.md](docs/configuration.md) | Every config key (generated from the schema) |
-| [docs/development.md](docs/development.md) | Code layout, tests, adding a config key |
-| [CHANGELOG.md](CHANGELOG.md) | Changes in each release |
+| [Desktop app guide](docs/gui.md) | First result, every step, shortcuts |
+| [Command line](docs/command-line.md) | Every command and option, stopping, exit codes |
+| [Understanding your results](docs/results.md) | What the tables and files mean, and how far to trust them |
+| [Tools](docs/tools.md) | Evaluation, comparison, export and a typical analysis workflow |
+| [Configuration reference](docs/configuration.md) | Every setting |
+| [Running on a cluster](docs/cluster.md) | SLURM |
+| [Development](docs/development.md) | Code layout, tests, adding a setting |
+| [Changelog](CHANGELOG.md) | Changes in each release |
 
-## Releases and tags
+## Releases
 
 Releases follow [semantic versioning](https://semver.org/): a new major
 version means an existing install, command line or config may need changes;
@@ -272,8 +229,8 @@ pip install -e ".[ui]"
 
 or install a tag directly with
 `pip install "polytrack[ui] @ git+https://github.com/malikaratnayake/Polytrack@v6.3.0"`
-(the `polytrack` command only: `tools/`, `config/` and the desktop app's
-automatic stitching need a clone). To reproduce published results, use the
+(up to 6.3.0 this gives the `polytrack` command only; `tools/`, `config/` and the
+desktop app's automatic stitching need a clone). To reproduce published results, use the
 release named in the publication. Earlier versions associated with
 publications are in [Polytrack2.0](https://github.com/malikaratnayake/Polytrack2.0)
 and [Polytrack v1](https://github.com/malikaratnayake/Polytrack_v1).

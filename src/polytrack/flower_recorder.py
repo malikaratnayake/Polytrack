@@ -536,7 +536,7 @@ class FlowerRecorder():
 
         flower_tracks_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory)+'_flower_tracks.csv')
 
-        with open(flower_tracks_filepath, 'w') as f:
+        with open(flower_tracks_filepath, 'w', encoding="utf-8") as f:
             f.write('flower_num, species, recorded_positions\n')
             for flower in self.flower_tracks:
                 f.write(f"{flower[0]},{flower[1]},{flower[2]}\n")
@@ -545,7 +545,7 @@ class FlowerRecorder():
 
         flower_positions_filepath = os.path.join(self.output_directory, os.path.basename(self.output_directory)+'_flower_positions.csv')
 
-        with open(flower_positions_filepath, 'w') as f:
+        with open(flower_positions_filepath, 'w', encoding="utf-8") as f:
             f.write('flower_num, species, cx, cy, radius\n')
             for flower in self.flower_tracks:
                 # Exported as the smoothed position (matches what visit
@@ -586,7 +586,7 @@ class FlowerRecorder():
         padded_clipped = self._clip_boxes_to_frame(padded_merged, self.frame_width, self.frame_height)
         padded_bbox_area = self._union_area_xyxy(padded_clipped)
         padded_coverage_ratio = (padded_bbox_area / frame_area) if frame_area > 0.0 else 0.0
-        with open(coverage_filename, "w") as f:
+        with open(coverage_filename, "w", encoding="utf-8") as f:
             f.write(f"FRAME_DIMENSIONS: {frame_dims}\n")
             f.write(f"FRAME_AREA: {frame_area:.0f}\n")
             f.write(f"FLOWER_NUMBER: {flower_count}\n")

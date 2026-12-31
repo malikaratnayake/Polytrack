@@ -29,7 +29,7 @@ if str(SRC_DIR) not in sys.path:
 from polytrack.validation.discovery import (  # noqa: E402
     default_labels_path,
     discover_verification_rows,
-    load_annotations,
+    labels_for_rows,
     norm_path,
 )
 
@@ -90,7 +90,7 @@ def main() -> int:
     rows = discover_verification_rows(tracks_dir)
     print(f"Found {len(rows)} tracks under {tracks_dir}")
 
-    labels = load_annotations(annotations_path)
+    labels = labels_for_rows(rows, annotations_path)
     print(f"Loaded {len(labels)} human labels from {annotations_path}")
 
     out_rows = []

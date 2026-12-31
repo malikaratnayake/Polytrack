@@ -20,6 +20,8 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from polytrack.videos import find_result_files
+
 REGISTRY_COLUMNS = ("site_flower", "cx", "cy", "radius", "videos_seen")
 MAP_COLUMNS = ("video", "flower_num", "site_flower")
 
@@ -62,12 +64,12 @@ class FlowerRegistry:
     def write(self, out_dir: Path) -> None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        with open(out_dir / "site_flowers.csv", "w", newline="") as f:
+        with open(out_dir / "site_flowers.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(REGISTRY_COLUMNS)
             for fl in self.flowers:
                 w.writerow([fl["site_flower"], round(fl["cx"], 1), round(fl["cy"], 1), round(fl["radius"], 1), fl["n"]])
-        with open(out_dir / "flower_map.csv", "w", newline="") as f:
+        with open(out_dir / "flower_map.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(MAP_COLUMNS)
             w.writerows(self.mapping)
@@ -75,7 +77,7 @@ class FlowerRegistry:
 
 def read_positions(path: Path) -> list[dict]:
     out = []
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f, skipinitialspace=True):
             try:
                 out.append({"flower_num": row["flower_num"], "cx": float(row["cx"]),
@@ -89,6 +91,6 @@ def build_registry(runs_root: Path, match_distance: float = 40.0) -> FlowerRegis
     """Register every *_flower_positions.csv under runs_root, in folder-name
     order (which is time order for timestamped names)."""
     registry = FlowerRegistry(match_distance)
-    for path in sorted(Path(runs_root).rglob("*_flower_positions.csv"), key=lambda p: p.parent.name):
+    for path in sorted(find_result_files(runs_root, "*_flower_positions.csv"), key=lambda p: p.parent.name):
         registry.add_video(path.parent.name, read_positions(path))
     return registry

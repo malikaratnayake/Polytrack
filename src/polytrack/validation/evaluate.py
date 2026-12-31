@@ -17,7 +17,7 @@ import csv
 from pathlib import Path
 
 from polytrack.validation.stats import wilson_interval
-from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, load_annotations
+from polytrack.validation.discovery import default_labels_path, discover_verification_rows, join_labels, labels_for_rows
 
 DEFAULT_MIN_RECALL = 0.99
 # 0.000, 0.005, ..., 1.000: fine enough to resolve the small
@@ -102,7 +102,7 @@ def _track_fgbg_areas(track_csv_path: str) -> list[float]:
     particular tuning question."""
     areas: list[float] = []
     try:
-        with open(track_csv_path, "r", newline="") as f:
+        with open(track_csv_path, "r", newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for raw in reader:
                 row = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw.items() if k is not None}
@@ -142,7 +142,7 @@ def evaluate(tracks_dir: Path, annotations_path: Path | None, min_recall: float)
         annotations_path = Path(annotations_path)
 
     verification_rows = discover_verification_rows(tracks_dir)
-    labels = load_annotations(annotations_path)
+    labels = labels_for_rows(verification_rows, annotations_path)
     joined = join_labels(verification_rows, labels)
 
     result = {

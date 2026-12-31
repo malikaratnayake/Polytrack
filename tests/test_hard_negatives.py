@@ -15,7 +15,7 @@ def _video(path, n=20):
 
 def _track(path, frames):
     path.write_text("nframe,x,y,flower,insect_area,detection_method,confidence\n"
-                    + "".join(f"{f},10,10,,50,fgbg,\n" for f in frames))
+                    + "".join(f"{f},10,10,,50,fgbg,\n" for f in frames), encoding="utf-8")
 
 
 def test_negatives_skip_frames_that_contain_a_real_insect(tmp_path):
@@ -29,9 +29,9 @@ def test_negatives_skip_frames_that_contain_a_real_insect(tmp_path):
     result = generate_hard_negatives([{"file": str(neg)}], [{"file": str(pos)}], out, 1, tmp_path)
     names = sorted(p.stem for p in (out / "images").glob("*.jpg"))
     assert names == ["neg_vid_2", "neg_vid_3", "neg_vid_4"]
-    assert all((out / "labels" / f"{n}.txt").read_text() == "" for n in names)      # empty = background
+    assert all((out / "labels" / f"{n}.txt").read_text(encoding="utf-8") == "" for n in names)      # empty = background
     assert result.images_written == 3
-    manifest = json.loads((out / "manifest.json").read_text())
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["hard_negative_images"] == 3
 
 
@@ -55,9 +55,9 @@ def test_species_become_separate_classes_when_asked(tmp_path):
     _track(fly, range(8, 12))
     rows = [{"file": str(bee)}, {"file": str(fly)}]
     one = generate_yolo_dataset(rows, tmp_path / "one", 1, tmp_path)
-    assert (tmp_path / "one" / "classes.txt").read_text().split() == ["insect"]
+    assert (tmp_path / "one" / "classes.txt").read_text(encoding="utf-8").split() == ["insect"]
     generate_yolo_dataset(rows, tmp_path / "many", 1, tmp_path, keep_species=True)
-    assert (tmp_path / "many" / "classes.txt").read_text().split() == ["bee", "fly"]
-    label = lambda stub: (tmp_path / "many" / "labels" / f"{stub}.txt").read_text().split()[0]
+    assert (tmp_path / "many" / "classes.txt").read_text(encoding="utf-8").split() == ["bee", "fly"]
+    label = lambda stub: (tmp_path / "many" / "labels" / f"{stub}.txt").read_text(encoding="utf-8").split()[0]
     assert label("vid_3") == "0" and label("vid_9") == "1"
     assert one.images_written > 0

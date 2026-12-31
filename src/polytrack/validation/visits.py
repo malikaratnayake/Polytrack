@@ -28,7 +28,7 @@ Visit = tuple[str, float, float]
 
 def load_visits_csv(path: str | Path, flower_col: str = "flower", start_col: str = "start",
                     end_col: str = "end") -> list[Visit]:
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         return [(str(r[flower_col]).strip(), float(r[start_col]), float(r[end_col]))
                 for r in csv.DictReader(f, skipinitialspace=True)]
 

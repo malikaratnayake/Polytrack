@@ -25,6 +25,81 @@ was being developed. They map to releases as follows:
 | v6.0 | 6.1.0 |
 | v6.1 | 6.2.0 |
 
+## [Unreleased] (7.0.0)
+
+A new desktop app that needs no programming. Runs are safer and say truthfully
+what happened, every run ends with spreadsheets, and simple commands cover the
+whole workflow. Tracking results are
+unchanged.
+
+### Added
+- Desktop app, redesigned: Home, Setup with three questions, Check on a short
+  clip, Run, Review and Results. A sample project gives a first result without
+  any files of your own. Larger text, keyboard use and names for screen readers.
+- Answers given in Review count in the tables; `summary.csv` has a new last column,
+  `removed_in_review`.
+- `--max-frames N` tracks only the first N frames, to try settings.
+- Commands: `polytrack init`, `check`, `run`, `status`, `stitch`, `export` and
+  `tool`. `polytrack --config ...` keeps working.
+- `visits.csv` and `summary.csv` for all videos after every run, with a guide to
+  the columns. Visit counts are provisional until the visit fixes that follow.
+- Project files that hold only the settings you changed. Complete configs are
+  read as before.
+- A normal `pip install` includes the presets, tools, templates and trait model.
+- `.mov`, `.mkv`, `.m4v` and other video types, and extensions in any case
+  (`.MP4`). Before, such files were silently ignored.
+- A summary of every video (done, incomplete, skipped, failed, stopped, not
+  started) with the reason, and exit codes that scripts can rely on.
+- `--events` and `--control-file`, for programs that start Polytrack.
+- `--skip-existing` warns when finished results were made with different settings.
+- A logo, and a README that starts with what you need for a first result. The command
+  reference is now in `docs/command-line.md`.
+
+### Changed
+- `stitching.enabled` now also applies on the command line, not only in the app.
+- Stitched tracks go to a `stitched` folder in each video's folder. Folders are
+  searched without them, so an insect is never counted twice.
+- Dependencies are version ranges, so newer Pythons work; `requirements.txt` has
+  the exact versions used in development. `opencv-python-headless` is no longer
+  installed next to `opencv-python`, whose files it overwrote.
+- **Exit codes:** a batch with a failed video now exits with 1 (it was 0), a
+  mistake in the settings or a folder without videos with 2, a stopped run with
+  130 or 143.
+- Ctrl-C and Stop end the whole batch, not just the current video, and save the
+  tracks found so far. Ctrl-C now also works when Polytrack is started from a
+  shell script.
+- Earlier results are kept in `_previous` until their replacement is complete.
+  The results of a different recording with the same name are never replaced.
+- Videos in one folder that differ only in extension get separate output
+  folders (`clip_avi`, `clip_mp4`); before, one replaced the other.
+- A second run cannot use an output folder that another run is writing to.
+- A worker process that crashes costs only the video it was on.
+- Labels follow the insect when a video is tracked again, instead of the file
+  name, which could belong to another insect.
+
+### Fixed
+- **Windows, names with accents:** files are written and read in the same encoding on
+  every system, so videos and species with names such as `forêt` are matched to
+  their tracks. Results of such videos made on Windows by an earlier version should
+  be made again.
+- On Windows, `verification_Info.csv` names files with `/`, as on a Mac and Linux.
+- **Stitching joined tracks of different videos** when given a folder with
+  several, which the app did after every run with stitching on. Run
+  `polytrack stitch` on such results again. The faulty tracks are in
+  `<output>/stitched`, which can be deleted.
+- Stitching a folder again read its own output as new tracks. Stitched tracks
+  are now confirmed by the limits in your config, not by fixed ones.
+- `export_run.py` stopped on runs with flowers and mixed confirmed and unconfirmed
+  tracks; flower ids written as `1.0` did not match `register_flowers.py`.
+- The app showed crashed and damaged videos as done, started the next video
+  after Stop, froze while stopping, and let two runs start at once. Pause now
+  also works on Windows.
+- Validation could play the annotated copy, another video with a similar name,
+  or the previous track's clip.
+- Plain messages instead of tracebacks for a missing or incomplete config, a
+  start frame past the end, and existing results with no terminal to ask in.
+- A run without a display no longer fails at the end with headless OpenCV.
+
 ## [6.3.0] - 2026-12-18
 
 Documentation and repository clean-up. Tracking results are unchanged.

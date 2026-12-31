@@ -5,9 +5,9 @@
 #   mkdir -p logs && sbatch examples/run_tracking.slurm
 #
 # Edit the #SBATCH lines for your cluster (partition, QoS, time limit) and the
-# settings below. Rerunning the job continues where it stopped: --skip-existing
-# skips finished videos and redoes interrupted ones. To use the GPU more fully,
-# add --num-workers 2 (and raise --cpus-per-task to 8).
+# settings below. Rerunning the job continues where it stopped: finished videos
+# are skipped and interrupted ones are done again. To use the GPU more fully,
+# add --workers 2 (and raise --cpus-per-task to 8).
 #
 #SBATCH --job-name=polytrack
 #SBATCH --gres=gpu:1
@@ -47,6 +47,6 @@ cd "$REPO_DIR"
 # Make the package importable without an editable install.
 export PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 
-python -u -m polytrack.main --config "$CONFIG_FILE" --skip-existing
+python -u -m polytrack run "$CONFIG_FILE"
 
 echo "Job finished $(date)"

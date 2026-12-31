@@ -26,6 +26,8 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from polytrack.videos import find_result_files
+
 Point = tuple[float, float]
 # frame -> {track_id: (x, y)}
 FrameTracks = dict[int, dict[str, Point]]
@@ -38,7 +40,7 @@ def load_mot_challenge(path: str | Path) -> FrameTracks:
     box centre becomes the point. A 4-column file (frame,id,x,y) is read as
     points directly."""
     out: FrameTracks = defaultdict(dict)
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         for row in csv.reader(f):
             if not row or row[0].strip().startswith("#"):
                 continue
@@ -59,7 +61,7 @@ def load_polytrack_dir(tracks_dir: str | Path) -> FrameTracks:
     import pandas as pd
 
     out: FrameTracks = defaultdict(dict)
-    for path in sorted(Path(tracks_dir).rglob("*.csv")):
+    for path in find_result_files(tracks_dir, "*.csv"):
         if "verification_Info" in path.name or "post_processed" in path.name:
             continue
         try:

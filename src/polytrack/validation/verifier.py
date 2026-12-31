@@ -182,12 +182,12 @@ def summarise_bands(labels, probabilities, bands: dict) -> dict:
 
 
 def save(model: dict, bands: dict, path) -> None:
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump({"model": model, "bands": bands}, f, indent=2)
 
 
 def load(path) -> tuple[dict, dict]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         d = json.load(f)
     return d["model"], d["bands"]
 

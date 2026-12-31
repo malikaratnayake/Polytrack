@@ -1,10 +1,14 @@
-"""Command-line entry point for Polytrack (the ``polytrack`` command).
+"""The engine: runs a batch of videos from command-line options (see cli.py).
 
 Usage
 -----
     polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
               [--override-output] [--skip-existing] [--start-frame N]
               [--num-workers N] [--gpu-ids 0,1,2]
+
+Exit code: 0 every video was processed or skipped, 1 at least one failed,
+2 nothing was run (a mistake in the settings, or no videos), 130 stopped by the
+user, 143 stopped by SIGTERM (a cluster time limit).
 
     python -m polytrack.main ...   # equivalent, without installing
 
@@ -30,11 +34,13 @@ videos in parallel scale batch throughput almost linearly. ``--gpu-ids``
 spreads workers round-robin over several GPUs.
 
 ``--skip-existing`` skips videos whose output is complete and redoes any
-that were interrupted, so a stopped batch can be resumed.
+that were interrupted, so a stopped batch can be resumed. Earlier results are
+only deleted once their replacement is complete (see results_folder.py).
 """
 
 import os
 import sys
+import json
 
 # Must happen before torch is imported anywhere in this process (directly here,
 # transitively via detection_backends' RF-DETR .pt content-sniffing during
@@ -49,14 +55,12 @@ os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 import logging
 import time
 import yaml
-import shutil
 import bisect
-import multiprocessing as mp
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import tempfile
 from datetime import datetime
 from pathlib import Path
-from itertools import product
 import importlib
+import importlib.util
 import cv2
 import numpy as np
 from polytrack.insect_tracker import InsectTracker
@@ -66,6 +70,12 @@ from polytrack.flower_tracker import FlowerTracker
 from polytrack.flower_recorder import FlowerRecorder
 from polytrack.detection_backends import resolve_backend, UnsupportedArchitectureError
 from polytrack.config.loader import validate_schema
+from polytrack import results_folder, run_control
+from polytrack.results_folder import FolderLock, ResultsFolderError
+from polytrack.run_control import (
+    DONE, FAILED, INCOMPLETE, NOT_STARTED, SKIPPED, STOPPED, RunControl, VideoOutcome, emit, notice,
+)
+from polytrack.videos import find_videos, output_names, relative_output_dirs
 import argparse
 
 LOGGER = logging.getLogger()
@@ -109,11 +119,14 @@ class TracknRecord():
                  skip_frames: bool,
                  flower_detection_interval:int,
                  start_frame: int = 0,
+                 max_frames: int = 0,
                  video_index: int | None = None,
                  total_videos: int | None = None,
                  live_progress: bool = True,
-                 config_settings_hash: str | None = None) -> None:
+                 config_settings_hash: str | None = None,
+                 lock: FolderLock | None = None) -> None:
 
+        self.lock = lock
         self.video_source = video_source
         self.config_settings_hash = config_settings_hash
         self.RecordTracks = RecordTracks
@@ -135,7 +148,7 @@ class TracknRecord():
         # shared stdout interleave into garbage, so parallel runs (live_progress
         # =False) print a plain line per update instead, less frequently.
         self.live_progress = live_progress
-        self.progress_interval = 30 if live_progress else 300
+        self.progress_interval = 30 if live_progress or run_control.events_enabled() else 300
         try:
             from polytrack.video_check import check_video
             self.video_check = check_video(self.video_source)
@@ -162,6 +175,11 @@ class TracknRecord():
             else:
                 LOGGER.warning(f"Could not seek {self.video_source} to frame {self.start_frame}; starting from the beginning instead.")
                 self.start_frame = 0
+
+        # With max_frames the video is treated as if it ended after that many frames.
+        self.last_nframe = self.first_nframe + max_frames - 1 if max_frames else 0
+        if self.last_nframe and self.total_frames > 0:
+            self.total_frames = min(self.total_frames, self.last_nframe)
 
         if self.compressed_video:
             _, _, self.full_frame_numbers = self.TrackInsects.get_compression_details(self.video_source, self.info_filename)
@@ -205,11 +223,12 @@ class TracknRecord():
                 from polytrack.scene_log import health_flags as camera_flags
                 log.write_csv(Path(self.RecordTracks.output_directory) / "scene_index.csv")
                 stats["camera_flags"] = camera_flags(log.rows)
-            write_run_summary(video_source=self.video_source,
+            path = write_run_summary(video_source=self.video_source,
                               output_directory=self.RecordTracks.output_directory,
                               stats=stats,
                               model_paths=getattr(self.TrackInsects, "model_paths", []),
                               config_settings_hash=self.config_settings_hash)
+            self.warnings = json.loads(path.read_text(encoding="utf-8"))["flags"]
         except Exception as exc:  # pragma: no cover - diagnostics only
             LOGGER.warning(f"Could not write run summary: {exc}")
 
@@ -244,8 +263,25 @@ class TracknRecord():
             LOGGER.warning(f"Slow frame {nframe}: {total:.1f}s (read {read_s:.1f}s, tracker {track_s:.1f}s, "
                            f"recorder {record_s:.1f}s)")
 
-    def run(self) -> None:
+    # How the last run() ended, for VideoOutcome.
+    interrupted = False          # the batch was told to stop
+    quit_by_key = False          # 'q' in the preview window: end this video only
+    warnings: list = []
+    saved_count = saved_verified = 0
+    duration_seconds = fps = 0.0
+
+    def run(self) -> int:
+        """Track the video to its end, or until told to stop. Returns the number
+        of the last frame read."""
+        with run_control.signals_set_a_flag():
+            return self._run()
+
+    def _run(self) -> int:
+        control = RunControl()
+        lock = getattr(self, "lock", None)
+        keep_alive = lock.beat if lock is not None else (lambda: None)
         nframe = self.start_frame - 1 if self.start_frame > 1 else 0
+        last_nframe = getattr(self, "last_nframe", 0)
         predicted_position = []
         flower_predictions = []
         start_time = time.time()
@@ -254,8 +290,12 @@ class TracknRecord():
         video_progress = ""
         try:
             while True:
+                control.wait_while_paused(on_wait=keep_alive)
+                if control.stop_requested():
+                    raise KeyboardInterrupt
+                keep_alive()
                 _tf0 = time.perf_counter()
-                _, frame = self.vid.read()
+                _, frame = (None, None) if nframe >= last_nframe > 0 else self.vid.read()
                 _tf1 = time.perf_counter()
 
                 if frame is not None:
@@ -277,15 +317,20 @@ class TracknRecord():
                             else:
                                 bar = "[------------------------------]  ---.-%"
                                 progress = f"{mapped_frame_num}"
-                            line_prefix = "\r" if self.live_progress else ""
-                            print(
-                                f"{line_prefix}{Path(self.video_source).name} {bar} | {progress} frames processed | "
-                                f"{tracking_count} active tracks ({verified_count} verified) | "
-                                f"{saved_count} saved tracks ({saved_verified} verified) | "
-                                f"{flower_count} flowers recorded",
-                                end="" if self.live_progress else "\n",
-                                flush=True,
-                            )
+                            if run_control.events_enabled():
+                                emit("progress", index=self.video_index, frame=mapped_frame_num,
+                                     total=self.total_frames, tracks=saved_count, verified=saved_verified,
+                                     flowers=flower_count)
+                            else:
+                                line_prefix = "\r" if self.live_progress else ""
+                                print(
+                                    f"{line_prefix}{Path(self.video_source).name} {bar} | {progress} frames processed | "
+                                    f"{tracking_count} active tracks ({verified_count} verified) | "
+                                    f"{saved_count} saved tracks ({saved_verified} verified) | "
+                                    f"{flower_count} flowers recorded",
+                                    end="" if self.live_progress else "\n",
+                                    flush=True,
+                                )
                         unverified_track_ids = self.RecordTracks.get_unverified_track_ids()
                         self.TrackInsects.track_species = getattr(self.RecordTracks, "track_species", None)
                         _tf2 = time.perf_counter()
@@ -330,12 +375,14 @@ class TracknRecord():
                             self.RecordFlowers.save_flower_tracks()
                         self.RecordTracks.plot_track_summary()
                         if hasattr(self.RecordTracks, "write_appearance"): self.RecordTracks.write_appearance()
+                        self.quit_by_key = True
+                        self._note_partial(nframe)
                         break
 
                 else:
                     if self.live_progress:
                         print()  # move off the \r-overwritten progress line
-                    duration_seconds = max(0.0, time.time() - start_time)
+                    duration_seconds = max(0.0, time.time() - start_time - control.paused_seconds)
                     fps = (processed_frames / duration_seconds) if duration_seconds > 0 else 0.0
                     # The reader gives no frame on a read error as well as at the
                     # end of the file. Record where it stopped; run_summary flags
@@ -354,8 +401,10 @@ class TracknRecord():
                         f"{saved_count} tracks saved ({saved_verified} verified) | "
                         f"{flower_count} flowers recorded"
                     )
+                    self.saved_count, self.saved_verified = saved_count, saved_verified
+                    self.duration_seconds, self.fps = duration_seconds, fps
                     if self.video_index is not None and self.total_videos is not None:
-                        print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f} | Completed {self.video_index}/{self.total_videos} videos.")
+                        print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f} | Video {self.video_index} of {self.total_videos}.")
                     else:
                         print(f"Processing time: {duration_seconds:.2f}s | Processing FPS: {fps:.2f}")
                     LOGGER.info("Finished processing video. Exiting...")
@@ -372,44 +421,25 @@ class TracknRecord():
             if self.RecordFlowers is not None:
                 self.RecordFlowers.save_flower_tracks()
             self.RecordTracks.plot_track_summary()
-            # Partial output: no run_summary.json is written on this path, and
-            # the marker keeps --skip-existing from treating the folder as done.
-            from polytrack.run_summary import mark_interrupted
-            mark_interrupted(self.RecordTracks.output_directory,
-                             f"stopped at frame {nframe} of {self.total_frames}")
+            self._note_partial(nframe)
         finally:
             if hasattr(self.TrackInsects, "close_detection_cache"):
                 self.TrackInsects.close_detection_cache()
             self.RecordTracks.close_video_output()
             self.vid.release()
-            cv2.destroyAllWindows()
+            if self.show_video_output:
+                # Only when a window was opened: headless OpenCV builds raise here.
+                cv2.destroyAllWindows()
 
         return nframe
 
-TERMINATED_BY_SIGTERM = False
-
-
-def install_sigterm_handler() -> None:
-    """Turn SIGTERM (a SLURM time limit or scancel) into the same orderly stop as
-    Ctrl-C: tracks found so far are saved, the folder is marked INTERRUPTED so a
-    resume redoes the video, and the batch stops. Only replaces the default
-    action, and only in the main thread."""
-    import signal
-    import threading
-    if threading.current_thread() is not threading.main_thread():
-        return
-    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
-        return
-
-    def _handler(signum, frame):
-        global TERMINATED_BY_SIGTERM
-        TERMINATED_BY_SIGTERM = True
-        raise KeyboardInterrupt
-
-    try:
-        signal.signal(signal.SIGTERM, _handler)
-    except (ValueError, OSError):  # pragma: no cover - not available here
-        pass
+    def _note_partial(self, nframe: int) -> None:
+        """The output is partial: no run_summary.json is written, and the marker
+        keeps --skip-existing from treating the folder as finished."""
+        _, _, self.saved_count, self.saved_verified = self.RecordTracks.get_tracking_stats()
+        from polytrack.run_summary import mark_interrupted
+        mark_interrupted(self.RecordTracks.output_directory,
+                         f"stopped at frame {nframe} of {self.total_frames}")
 
 
 def get_video_properties(video_source):
@@ -471,63 +501,36 @@ def map_annotations_to_videos(video_paths: list, annotation_paths: list) -> dict
     return mapping
 
 
-def relative_output_dirs(video_paths: list[str], input_root: str | Path | None) -> dict[str, str]:
-    """{video path: sub-folder it sits in below the input folder, as a POSIX path}.
+def _should_process(output_directory: Path, output_filename: str,
+                    override_output: bool, skip_existing: bool) -> bool:
+    """Whether to process this video, given what its output folder holds.
 
-    A folder of videos in sub-folders is written to the same sub-folders of the
-    output (<output>/Polytrack/<sub-folders>/<video name>/), so videos with the
-    same name in different folders never share one output folder and the
-    input layout is kept. A video directly in the input folder maps to "", so
-    a flat input gives a flat output. No input folder (a single
-    video file) maps everything to ""."""
-    if input_root is None:
-        return {v: "" for v in video_paths}
-    root = Path(input_root).resolve()
-    out: dict[str, str] = {}
-    for v in video_paths:
-        try:
-            rel = Path(v).resolve().parent.relative_to(root)
-        except ValueError:      # not under the input folder: keep it flat
-            rel = Path(".")
-        out[v] = "" if rel == Path(".") else rel.as_posix()
-    return out
+    --override-output always does. --skip-existing skips only a finished run
+    (run_summary.json and no INTERRUPTED marker, or a pre-run_summary folder with
+    its track plot), so resubmitting a batch after a SLURM time limit finishes
+    it. With neither, the user is asked."""
+    if not output_directory.exists() or override_output:
+        return True
+    if skip_existing:
+        from polytrack.run_summary import output_is_finished
+        return not output_is_finished(output_directory)
+    try:
+        response = input(f"There are already results for {output_filename}. Replace them? [y/N]: ")
+    except EOFError:
+        raise ResultsFolderError(
+            f"there are already results in {output_directory}. Add --skip-existing to keep finished "
+            "results, or --override-output to replace them") from None
+    return response.strip().lower() in ("y", "yes")
 
 
 def _prepare_output_directory(output_directory: Path, output_filename: str,
                               override_output: bool, skip_existing: bool) -> bool:
-    """Create (or reuse) a video's output folder. False means skip this video.
-
-    --override-output deletes an existing folder. --skip-existing skips a folder
-    only if it holds a finished run (run_summary.json, no INTERRUPTED marker, or a
-    pre-run_summary folder with its track plot); an unfinished one is deleted and
-    redone, so resubmitting a batch after a SLURM time limit finishes it.
-    With neither, the user is asked."""
-    if not output_directory.exists():
-        output_directory.mkdir(parents=True)
-        return True
-    if override_output:
-        shutil.rmtree(output_directory)
-        output_directory.mkdir()
-        return True
-    if skip_existing:
-        from polytrack.run_summary import output_is_finished
-        if output_is_finished(output_directory):
-            LOGGER.info(f"Skipping {output_filename} (output directory exists).")
-            return False
-        LOGGER.warning(f"{output_filename}: the output folder holds an unfinished run "
-                       "(no run_summary.json, or marked INTERRUPTED); deleting it and starting again.")
-        shutil.rmtree(output_directory)
-        output_directory.mkdir()
-        return True
-    response = input(
-        f"Output directory exists for {output_filename}. Override? [y/N]: "
-    ).strip().lower()
-    if response in ("y", "yes"):
-        shutil.rmtree(output_directory)
-        output_directory.mkdir()
-        return True
-    LOGGER.info(f"Skipping {output_filename} (output directory exists).")
-    return False
+    """Decide, and leave an empty folder ready if the video is to be processed.
+    What the folder held is kept until the new results are complete."""
+    if not _should_process(output_directory, output_filename, override_output, skip_existing):
+        return False
+    results_folder.start_afresh(output_directory)
+    return True
 
 
 def main(
@@ -544,11 +547,15 @@ def main(
     device_override: str | None = None,
     live_progress: bool = True,
     relative_output_dir: str = "",
-):
-
+    output_name: str | None = None,
+) -> VideoOutcome:
+    """Process one video and say how it ended. Raises only for unexpected errors
+    and for an interrupt outside the tracking loop (see process_video)."""
     start = time.time()
 
-    if type(directory_config.source) is str:
+    if output_name:
+        output_filename = output_name
+    elif type(directory_config.source) is str:
         output_filename = os.path.splitext(os.path.basename(directory_config.source))[0]
     else:
         output_filename = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -567,17 +574,96 @@ def main(
         EventLogger.temp_log('info',f"Output directory not specified or unavailable. Outputting to video source directory  {output_parent_directory}")
 
 
-    # output_parent_directory = Path(config.output_directory , "EcoMotionZip")
+    output_directory = output_parent_directory / output_filename
 
-    if not output_parent_directory.exists():
-        os.makedirs(output_parent_directory, exist_ok=True)
+    # The config this video runs with is kept in its own output folder, so its
+    # hash in run_summary.json describes exactly this video's run.
+    config_copy_yaml = {
+        'directories': directory_config.to_dict(),
+        'source': source_config.to_dict(),
+        'output': output_config.to_dict(),
+        'insect_tracking': insect_config.to_dict(),
+        'flower_tracking': flower_config.to_dict()
+    }
+    from polytrack.run_summary import config_settings_sha256, output_is_finished, read_summary, stopped_early
+    settings_hash = config_settings_sha256(config_copy_yaml)
+
+    # Not even --override-output replaces the results of another recording.
+    other = results_folder.results_of_another_video(output_directory, directory_config.source)
+    if other:
+        raise ResultsFolderError(
+            f"{other} holds the results of a different video (or an earlier version of this one) "
+            "with the same name. Choose another output folder, or delete that folder if you no longer need it")
+    earlier = results_folder.previous_results_dir(output_directory)
+
+    def skipped() -> VideoOutcome:
+        summary = read_summary(output_directory)
+        outcome = VideoOutcome(SKIPPED, detail="already finished", output=str(output_directory))
+        early = stopped_early(summary.get("stats") or {})
+        if early:
+            outcome.warnings.append(f"these results cover only the first {early[0]} of {early[1]} frames. "
+                                    "Use --override-output to try the video again")
+        if earlier.exists():
+            outcome.warnings.append(f"earlier results are kept in {earlier}")
+        recorded = summary.get("config_settings_sha256")
+        if recorded and recorded != settings_hash:
+            outcome.warnings.append("these results were made with different settings. "
+                                    "Use --override-output to track the video again")
+        return outcome
+
+    if not _should_process(output_directory, output_filename, override_output, skip_existing):
+        return skipped()
+
+    # Look at the video before touching any earlier results.
+    video_resolution, framerate = get_video_properties(directory_config.source)
+    if video_resolution is None or framerate is None:
+        return VideoOutcome(FAILED, detail="the video cannot be read: it is damaged, empty, "
+                                           "or in a format this computer cannot open")
+    start_frame = getattr(source_config, "start_frame", 0) or 0
+    frame_count = _frame_count(directory_config.source)
+    if frame_count > 0 and start_frame > frame_count:
+        return VideoOutcome(FAILED, detail=f"start frame {start_frame} is past the end of the video "
+                                           f"({frame_count} frames)")
+
+    lock = FolderLock(output_directory)
+    lock.acquire()
+    try:
+        if skip_existing and not override_output and output_is_finished(output_directory):
+            return skipped()             # another run finished it since we looked
+        results_folder.start_afresh(output_directory, directory_config.source)
+        outcome = _track_video(
+            directory_config, insect_config, flower_config, output_config, source_config,
+            output_directory=output_directory, config_copy_yaml=config_copy_yaml,
+            settings_hash=settings_hash, video_resolution=video_resolution, framerate=framerate,
+            start_frame=start_frame, start=start, lock=lock, video_index=video_index,
+            total_videos=total_videos, frame_pipe=frame_pipe, device_override=device_override,
+            live_progress=live_progress, stopped_early=stopped_early)
+    except ResultsFolderError:
+        raise
+    except Exception as exc:
+        LOGGER.error(f"Video failed: {output_filename}: {exc}", exc_info=True)
+        outcome = VideoOutcome(FAILED, detail=f"{type(exc).__name__}: {exc}", output=str(output_directory))
+    finally:
+        lock.release()
+    if outcome.status != DONE and earlier.exists():
+        outcome.warnings.append(f"earlier results are kept in {earlier}")
+    return outcome
 
 
-    output_directory = Path(f"{output_parent_directory}/{output_filename}")
-    # output_directory = Path(f"out/{output_filename}")
-    if not _prepare_output_directory(output_directory, output_filename, override_output, skip_existing):
-        return 0
+def _frame_count(video_source: str) -> int:
+    cap = cv2.VideoCapture(video_source)
+    try:
+        return int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    finally:
+        cap.release()
 
+
+def _track_video(directory_config, insect_config, flower_config, output_config, source_config, *,
+                 output_directory: Path, config_copy_yaml: dict, settings_hash: str, video_resolution,
+                 framerate, start_frame: int, start: float, lock: FolderLock, video_index, total_videos,
+                 frame_pipe, device_override, live_progress: bool, stopped_early) -> VideoOutcome:
+    """The part of main() that writes into the (new, empty) output folder."""
+    output_filename = output_directory.name
     EventLogger(output_directory, getattr(output_config, "log_level", "INFO"))
     LOGGER.info(f"Outputting to {output_filename}")
     device = "cpu"
@@ -615,28 +701,12 @@ def main(
             device = str(config_device_override)
             LOGGER.info(f"Using device override: {device}")
 
-    # Keep a copy of the config this video ran with inside its own output
-    # folder, so its hash in run_summary.json describes exactly this video's run.
-    config_copy_yaml = {
-        'directories': directory_config.to_dict(),
-        'source': source_config.to_dict(),
-        'output': output_config.to_dict(),
-        'insect_tracking': insect_config.to_dict(),
-        'flower_tracking': flower_config.to_dict()
-    }
-    with open(output_directory / "config_copy.yaml", 'w') as f:
+    with open(output_directory / "config_copy.yaml", 'w', encoding="utf-8") as f:
         yaml.dump(config_copy_yaml, f)
-    from polytrack.run_summary import config_settings_sha256
-    settings_hash = config_settings_sha256(config_copy_yaml)
 
     # Update the output directory in the config file
     directory_config.output = output_directory
 
-    video_resolution, framerate = get_video_properties(directory_config.source)
-    if video_resolution is None or framerate is None:
-        LOGGER.error(f"Skipping video due to unreadable/corrupt source: {directory_config.source}")
-        return 0
-    
     # Rescale pixel/area/frame settings to this video if reference_width /
     # reference_fps are set (no-op otherwise).
     from polytrack.scaling import rescale_config
@@ -648,7 +718,7 @@ def main(
         LOGGER.info(
             f"Rescaled {len(scaling_report['changes'])} settings "
             f"(pixels x{scaling_report['pixel_factor']:.3f}, frames x{scaling_report['frame_factor']:.3f})")
-        with open(output_directory / "config_scaled.yaml", 'w') as f:
+        with open(output_directory / "config_scaled.yaml", 'w', encoding="utf-8") as f:
             yaml.dump({'insect_tracking': scaled_insect, 'flower_tracking': scaled_flower,
                        'scaling': scaling_report}, f)
 
@@ -697,41 +767,50 @@ def main(
         compressed_video = source_config.compressed_video,
         info_filename = source_config.compression_info,
         skip_frames = source_config.skip_frames,
-        start_frame = getattr(source_config, "start_frame", 0) or 0,
+        start_frame = start_frame,
+        max_frames = getattr(source_config, "max_frames", 0) or 0,
         video_index = video_index,
         total_videos = total_videos,
         live_progress = live_progress,
-        config_settings_hash = settings_hash)
-    
-    
-    # Run the TracknRecord instance
-    try:
-        frames_processed = track_and_record.run()
-    except KeyboardInterrupt:
-        # track_and_record.run() already catches KeyboardInterrupt itself to save
-        # in-progress tracks and release the output video/capture before this
-        # point - this is only a safety net for an interrupt landing just outside
-        # that window. os._exit would skip that same cleanup if it ever fired
-        # mid-run, so use a normal interpreter exit here instead.
-        print()
-        LOGGER.info("Keyboard interrupt received. Terminating process.")
-        sys.exit(1)
-    if TERMINATED_BY_SIGTERM:
-        # run() saved what it had and marked the folder INTERRUPTED. Stop here:
-        # without this the batch loop would start the next video while the
-        # scheduler is killing the job.
-        LOGGER.info("SIGTERM received (job time limit or cancel). Stopping the batch.")
-        sys.exit(143)
+        config_settings_hash = settings_hash,
+        lock = lock)
 
+    frames_processed = track_and_record.run()
 
-    # Add any extra stats/metadata to output too
     end = time.time()
-    duration_seconds = end - start
-    # formatted_end_time = end.strftime("%Y-%m-%d %H:%M:%S")
+    duration_seconds = max(end - start, 1e-6)
     LOGGER.info(f"Finished processing at :  {datetime.fromtimestamp(end)}")
     LOGGER.info(f"Finished main() in {duration_seconds:.2f} seconds.")
     LOGGER.info(f"Processed {frames_processed} frames at {frames_processed / duration_seconds:.2f} FPS.")
-    
+
+    outcome = VideoOutcome(
+        DONE, warnings=list(track_and_record.warnings), tracks=track_and_record.saved_count,
+        verified=track_and_record.saved_verified, seconds=round(track_and_record.duration_seconds, 2),
+        fps=round(track_and_record.fps, 2), output=str(output_directory))
+    if track_and_record.interrupted or track_and_record.quit_by_key:
+        outcome.status = STOPPED
+        outcome.detail = f"stopped at frame {frames_processed} of {track_and_record.total_frames}"
+        outcome.ends_batch = track_and_record.interrupted
+        return outcome
+
+    from polytrack.run_summary import mark_interrupted, output_is_finished
+    if frames_processed < max(1, start_frame):
+        mark_interrupted(output_directory, "no frames could be read")
+        outcome.status, outcome.detail = FAILED, "no frames could be read from the video"
+    elif not output_is_finished(output_directory):
+        outcome.status, outcome.detail = FAILED, "the results could not be saved completely (is the disk full?)"
+    else:
+        early = stopped_early({
+            "video_check": track_and_record.video_check, "frames_read": frames_processed,
+            "frames_expected": track_and_record.total_frames})
+        if early:
+            outcome.status = INCOMPLETE
+            outcome.detail = (f"only the first {early[0]} of {early[1]} frames could be read; "
+                              "the rest of the video was not tracked")
+            outcome.warnings = [w for w in outcome.warnings if "reading stopped at frame" not in w]
+        else:
+            results_folder.discard_previous(output_directory)
+    return outcome
 
 
 def _validate_architecture(architecture: str | None, model_path: str, config_key: str, errors: list[str]) -> None:
@@ -873,71 +952,72 @@ def validate_config(directory_config: Config, insect_config: Config, flower_conf
         raise SystemExit(f"Configuration validation failed for {config_path}:\n{formatted}")
 
 
-def _process_one_video(work_item: dict) -> str:
-    """
-    Runs one video's full main() in a spawned worker process.
+def process_video(work_item: dict, live_progress: bool = False) -> VideoOutcome:
+    """Run main() for one video and turn whatever happens into a VideoOutcome,
+    so that one bad video never takes the rest of the batch down with it.
 
-    Must live at module scope (not inside `if __name__ == "__main__":`) so a
-    spawned child process can import and locate it by qualified name -
-    module-level globals set up under the __main__ guard in the parent
-    process (DIRECTORY_CONFIG, INSECT_CONFIG, ...) do NOT exist in the
-    child, so every value main() needs is passed explicitly via work_item
-    instead of being read off module globals.
-    """
-    install_sigterm_handler()
-    directory_config = Config(work_item["directory_config"])
-    insect_config = Config(work_item["insect_config"])
-    flower_config = Config(work_item["flower_config"])
-    output_config = Config(work_item["output_config"])
-    source_config = Config(work_item["source_config"])
-
-    main(
-        directory_config,
-        insect_config,
-        flower_config,
-        output_config,
-        source_config,
-        video_index=work_item["video_index"],
-        total_videos=work_item["total_videos"],
-        override_output=work_item["override_output"],
-        skip_existing=work_item["skip_existing"],
-        frame_pipe=work_item["frame_pipe"],
-        device_override=work_item["device_override"],
-        live_progress=False,
-        relative_output_dir=work_item.get("relative_output_dir", ""),
-    )
-    return Path(work_item["directory_config"]["source"]).name
+    Lives at module scope, and is given everything it needs, because worker
+    processes import this module afresh."""
+    source = work_item["directory_config"]["source"]
+    try:
+        return main(
+            Config(work_item["directory_config"]),
+            Config(work_item["insect_config"]),
+            Config(work_item["flower_config"]),
+            Config(work_item["output_config"]),
+            Config(work_item["source_config"]),
+            video_index=work_item["video_index"],
+            total_videos=work_item["total_videos"],
+            override_output=work_item["override_output"],
+            skip_existing=work_item["skip_existing"],
+            frame_pipe=work_item["frame_pipe"],
+            device_override=work_item["device_override"],
+            live_progress=live_progress,
+            relative_output_dir=work_item["relative_output_dir"],
+            output_name=work_item["output_name"],
+        )
+    except KeyboardInterrupt:
+        return VideoOutcome(STOPPED, detail="stopped before tracking began or while saving", ends_batch=True)
+    except ResultsFolderError as exc:
+        return VideoOutcome(FAILED, detail=str(exc))
+    except (Exception, SystemExit) as exc:
+        LOGGER.error(f"Video failed: {Path(source).name}: {exc}", exc_info=True)
+        return VideoOutcome(FAILED, detail=f"{type(exc).__name__}: {exc}")
 
 
-def cli_main() -> None:
-    """Entry point for the ``polytrack`` console script (see pyproject.toml).
+def cli_main(argv: list[str] | None = None) -> None:
+    """Run a batch from command-line arguments. ``polytrack run`` and the older
+    ``polytrack --config`` both end up here (see cli.py)."""
+    run_control.print_any_name()
+    try:
+        code = _run_batch(argv)
+    except SystemExit as exc:
+        if not isinstance(exc.code, str):
+            raise
+        # A message for the user: nothing was run.
+        if run_control.events_enabled():
+            emit("notice", level="error", text=exc.code)
+        print(exc.code, file=sys.stderr)
+        code = run_control.EXIT_SETUP
+    except KeyboardInterrupt:
+        code = run_control.EXIT_TERMINATED if run_control.terminated else run_control.EXIT_INTERRUPTED
+    if code:
+        sys.exit(code)
 
-    Parses CLI arguments, loads the YAML config, and dispatches each video to
-    ``main()`` above - sequentially, or fanned out across a worker pool when
-    ``--num-workers`` > 1 (see module docstring).
-    """
-    # Become our own process group leader. The desktop UI runs this module
-    # as a QProcess and pauses/stops a run by signalling this pid - on
-    # POSIX, spawned ProcessPoolExecutor workers inherit whatever pgid this
-    # process has at the moment they're created, so doing this before any
-    # worker spawns puts this process and every worker it launches in one
-    # group, letting the UI reach all of them with os.killpg(pid, sig)
-    # instead of only this top-level process.
-    if hasattr(os, "setpgid"):
-        try:
-            os.setpgid(0, 0)
-        except OSError:
-            pass
-    install_sigterm_handler()
+
+def _run_batch(argv: list[str] | None = None) -> int:
+    """Parse the command line, process every video and return the exit code."""
+    run_control.install_signal_handlers()
 
     EventLogger.temp_log('info',f"Starting processing at :  {datetime.fromtimestamp(time.time())}")
 
-    default_config_directory = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
+    from polytrack.config.project import load_config
+    from polytrack.resources import default_config
 
     # Parse command line arguments
     ap = argparse.ArgumentParser(prog='Polytrack',
                                  description='Track unmarked, freely foraging insects in outdoor video and record their flower visits.')
-    ap.add_argument("--config", nargs='?', dest='custom_config', default=default_config_directory,
+    ap.add_argument("--config", dest='custom_config', default=str(default_config()),
                 help="Path to the YAML run config (default: config/default.yaml)", type=str)
     ap.add_argument(
         "--input-dir",
@@ -968,6 +1048,9 @@ def cli_main() -> None:
             "and applies to every video processed in this run."
         ),
     )
+    ap.add_argument("--max-frames", dest="max_frames", type=int, default=None,
+                    help="Track only this many frames of each video, counted from the start frame. For trying settings "
+                         "out, with a separate --output-dir. The video is reported as incomplete.")
     ap.add_argument(
         "--frame-pipe",
         dest="frame_pipe",
@@ -1030,7 +1113,26 @@ def cli_main() -> None:
         ),
     )
 
-    args = ap.parse_args()
+    ap.add_argument("--events", action="store_true", default=False,
+                    help="Print progress as one JSON event per line, for programs that start Polytrack "
+                         "(see run_control.py).")
+    ap.add_argument("--control-file", dest="control_file", type=str, default=None,
+                    help="Watch this file while running: 'pause' in it pauses the run, 'stop' ends it after "
+                         "saving the tracks found so far.")
+
+    args = ap.parse_args(argv)
+    if args.events:
+        os.environ[run_control.ENV_EVENTS] = "1"
+    if args.control_file:
+        os.environ[run_control.ENV_CONTROL] = os.path.abspath(args.control_file)
+        # Our own process group, so the program that started us can end us and
+        # every worker together. Not otherwise: a process outside the
+        # terminal's foreground group cannot be stopped with Ctrl-C.
+        if hasattr(os, "setpgid"):
+            try:
+                os.setpgid(0, 0)
+            except OSError:
+                pass
     if args.record_detections and args.replay_detections:
         raise SystemExit("Use either --record-detections or --replay-detections, not both.")
     # Environment variables reach spawned worker processes without threading
@@ -1048,6 +1150,8 @@ def cli_main() -> None:
     start_frame = args.start_frame
     if start_frame is not None and start_frame < 1:
         raise SystemExit("--start-frame must be a positive frame number.")
+    if args.max_frames is not None and args.max_frames < 1:
+        raise SystemExit("--max-frames must be a positive number of frames.")
     num_workers = max(1, args.num_workers)
     # Lets each process size its OpenCV thread pool (polytrack.runtime); a
     # value already set by a batch script running several processes wins.
@@ -1071,16 +1175,12 @@ def cli_main() -> None:
 
     EventLogger.temp_log('info',f"Using config file: {config_directory}")
 
-    # Load system configuration from YAML file
-    with open(config_directory, 'r') as f:
-        yaml_config = yaml.safe_load(f)
-
-    from polytrack.config.presets import apply_presets
-    yaml_config = apply_presets(yaml_config, args.presets)
+    yaml_config = load_config(config_directory, args.presets)
     from polytrack.config.lint import lint
     for level, path, message in lint(yaml_config):
         if level == "warn":
             EventLogger.temp_log("warning", f"Config check - {path}: {message}")
+            notice(f"{path}: {message}", "warning")
 
     # Create Config instances
     DIRECTORY_CONFIG = Config(yaml_config["directories"])
@@ -1099,44 +1199,25 @@ def cli_main() -> None:
         SOURCE_CONFIG.start_frame = start_frame
         EventLogger.temp_log("info", f"Using start-frame override: {start_frame}")
 
+    if args.max_frames is not None:
+        SOURCE_CONFIG.max_frames = args.max_frames
+
     validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory, yaml_config)
 
-    video_source = DIRECTORY_CONFIG.source
-    
-    source_path = Path(video_source)
-    if source_path.is_dir():
-        video_source = [str(v) for v in source_path.iterdir() if v.suffix in ['.avi', '.mp4', '.h264', '.MTS'] and not v.name.startswith('._')]
-        if not video_source:
-            video_source = [str(v) for v in source_path.rglob("*") if v.suffix in ['.avi', '.mp4', '.h264', '.MTS'] and not v.name.startswith('._')]
-        if not video_source:
-            EventLogger.temp_log('info', f"No compatible videos found in {source_path} or its subdirectories.")
-            raise SystemExit(0)
-        video_source.sort(key=lambda v: os.path.basename(v))
-    elif type(video_source) is not list:
-        video_source = [str(source_path)]
+    if not isinstance(DIRECTORY_CONFIG.source, str) or not DIRECTORY_CONFIG.source.strip():
+        raise SystemExit("No video or folder to process: set directories.source in the config, or use --input-dir.")
+    source_path = Path(DIRECTORY_CONFIG.source)
+    search = find_videos(source_path)
+    video_source = search.videos
+    if not video_source:
+        raise SystemExit(f"No videos found in {source_path} or its sub-folders.")
+    if search.ignored_in_subfolders:
+        notice(f"Only the {len(video_source)} video(s) directly in {source_path} are processed; "
+               f"{search.ignored_in_subfolders} more in its sub-folders are not. "
+               "Run those folders separately, or move the videos into sub-folders of their own.", "warning")
+    check_output_folder(DIRECTORY_CONFIG.output)
 
-
-    position_source = getattr(FLOWER_CONFIG, "position_source", "detection")
-    video_to_annotation = {}
-    if getattr(FLOWER_CONFIG, "track", False) and position_source == "annotation":
-        annotation_directory = getattr(FLOWER_CONFIG, "annotation_directory", "") or ""
-        annotation_dir_path = Path(annotation_directory)
-        if not annotation_dir_path.is_dir():
-            raise SystemExit(f"flower_tracking.annotation_directory not found: {annotation_dir_path}")
-
-        annotation_files = sorted(
-            (str(p) for p in annotation_dir_path.iterdir() if p.suffix == ".txt"),
-            key=lambda p: Path(p).stem,
-        )
-        if not annotation_files:
-            raise SystemExit(f"No .txt annotation files found in {annotation_dir_path}")
-
-        video_to_annotation = map_annotations_to_videos(video_source, annotation_files)
-        EventLogger.temp_log(
-            'info',
-            f"Using {len(annotation_files)} flower annotation file(s) from {annotation_dir_path} "
-            f"for {len(video_source)} video(s).",
-        )
+    video_to_annotation = flower_annotations(FLOWER_CONFIG, video_source)
 
     # Videos found in sub-folders of an input folder keep those sub-folders in the output.
     relative_dirs = relative_output_dirs(video_source, source_path if source_path.is_dir() else None)
@@ -1144,106 +1225,201 @@ def cli_main() -> None:
     if nested:
         EventLogger.temp_log('info', f"Input has {len(nested)} sub-folder(s) with videos; the output keeps the same structure.")
 
-    parameter_combos = list(product(video_source))
-    parameter_keys = [
-        "video_source"
-    ]
+    names = output_names(video_source)
+    total_videos = len(video_source)
+    work_items = []
+    for video_index, video in enumerate(video_source, start=1):
+        this_config_dict = DIRECTORY_CONFIG.to_dict()
+        this_config_dict["source"] = video
+        this_config_dict["flower_annotation_file"] = video_to_annotation.get(video)
+        work_items.append({
+            "directory_config": this_config_dict,
+            "insect_config": yaml_config["insect_tracking"],
+            "flower_config": yaml_config["flower_tracking"],
+            "output_config": yaml_config["output"],
+            "source_config": SOURCE_CONFIG.to_dict(),
+            "video_index": video_index,
+            "total_videos": total_videos,
+            "override_output": override_output,
+            "skip_existing": skip_existing,
+            "frame_pipe": frame_pipe,
+            "device_override": (f"cuda:{gpu_ids[(video_index - 1) % len(gpu_ids)]}"
+                                if gpu_ids and num_workers > 1 else None),
+            "relative_output_dir": relative_dirs.get(video, ""),
+            "output_name": names[video],
+        })
 
-    total_videos = len(parameter_combos)
+    emit("run_started", total=total_videos,
+         videos=[{"index": i["video_index"], "name": Path(i["directory_config"]["source"]).name,
+                  "path": i["directory_config"]["source"]} for i in work_items])
+    outcomes: dict[int, VideoOutcome] = {}
+
+    def on_start(item: dict) -> None:
+        emit("video_started", index=item["video_index"])
+
+    def on_result(item: dict, outcome: VideoOutcome) -> None:
+        outcomes[item["video_index"]] = outcome
+        emit("video_finished", index=item["video_index"], **outcome.as_dict())
+        if num_workers > 1 and outcome.status != NOT_STARTED and not run_control.events_enabled():
+            finished = sum(o.status != NOT_STARTED for o in outcomes.values())
+            print(f"[{finished}/{total_videos}] {_outcome_line(item, outcome)}", flush=True)
 
     if num_workers <= 1:
-        for video_index, combo in enumerate(parameter_combos, start=1):
-            # Create a copy of the original CONFIG
-            this_config_dict = DIRECTORY_CONFIG.to_dict()
-
-            # Update the video_source field in the copied configuration
-            this_config_dict["source"] = combo[0]  # combo is a tuple
-            this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
-
-            # Create a new Config object with the updated configuration
-            this_config = Config(this_config_dict)
-
-            # Pass this_config to the main function. A crash partway through one
-            # video (bad frame, model error, ...) must not take the rest of the
-            # queue down with it - log it and move on to the next video, same
-            # as the >1-worker path already does per-future below.
-            video_name = Path(combo[0]).name
-            try:
-                main(
-                    this_config,
-                    INSECT_CONFIG,
-                    FLOWER_CONFIG,
-                    OUTPUT_CONFIG,
-                    SOURCE_CONFIG,
-                    video_index=video_index,
-                    total_videos=total_videos,
-                    override_output=override_output,
-                    skip_existing=skip_existing,
-                    frame_pipe=frame_pipe,
-                    relative_output_dir=relative_dirs.get(combo[0], ""),
-                )
-            except KeyboardInterrupt:
-                raise
-            except SystemExit:
-                raise
-            except Exception as exc:
-                LOGGER.error(f"Video failed: {video_name}: {exc}", exc_info=True)
-                print(f"[{video_index}/{total_videos}] FAILED: {video_name}: {exc}")
+        stopped = _run_in_turn(work_items, on_start, on_result)
     else:
-        work_items = []
-        for video_index, combo in enumerate(parameter_combos, start=1):
-            this_config_dict = DIRECTORY_CONFIG.to_dict()
-            this_config_dict["source"] = combo[0]
-            this_config_dict["flower_annotation_file"] = video_to_annotation.get(combo[0])
-
-            device_override = None
-            if gpu_ids:
-                device_override = f"cuda:{gpu_ids[(video_index - 1) % len(gpu_ids)]}"
-
-            work_items.append({
-                "directory_config": this_config_dict,
-                "insect_config": yaml_config["insect_tracking"],
-                "flower_config": yaml_config["flower_tracking"],
-                "output_config": yaml_config["output"],
-                "source_config": SOURCE_CONFIG.to_dict(),
-                "video_index": video_index,
-                "total_videos": total_videos,
-                "override_output": override_output,
-                "skip_existing": skip_existing,
-                "frame_pipe": frame_pipe,
-                "device_override": device_override,
-                "relative_output_dir": relative_dirs.get(combo[0], ""),
-            })
-
         EventLogger.temp_log(
             "info",
             f"Processing {total_videos} video(s) with {num_workers} parallel worker(s)"
             + (f", round-robin across GPUs {gpu_ids}" if gpu_ids else ""),
         )
+        stopped = _run_in_parallel(work_items, num_workers, on_start, on_result)
 
-        # spawn (not fork): each worker needs its own clean CUDA context.
-        ctx = mp.get_context("spawn")
-        completed = 0
-        executor = ProcessPoolExecutor(max_workers=num_workers, mp_context=ctx)
+    if not run_control.terminated:           # a cluster gives only seconds before it kills the job
+        for stitch in ((False,) if stopped else (True, False)):
+            try:
+                _finish_results(work_items, outcomes, yaml_config, DIRECTORY_CONFIG.output, stitch)
+                break
+            except KeyboardInterrupt:        # stopped while stitching: still write the tables
+                stopped = True
+                if run_control.terminated:
+                    break
+
+    if stopped:
+        code = run_control.EXIT_TERMINATED if run_control.terminated else run_control.EXIT_INTERRUPTED
+    elif any(o.status == FAILED for o in outcomes.values()):
+        code = run_control.EXIT_SOME_FAILED
+    else:
+        code = run_control.EXIT_OK
+    counts = {s: sum(o.status == s for o in outcomes.values()) for s in run_control.STATUSES}
+    emit("run_finished", counts=counts, exit_code=code, statuses={i: o.status for i, o in outcomes.items()})
+    if not run_control.events_enabled():
+        _print_batch_summary(work_items, outcomes, counts)
+    return code
+
+
+def _finish_results(work_items: list[dict], outcomes: dict[int, VideoOutcome], config: dict, output, stitch: bool) -> None:
+    """Rejoin split tracks if asked to, then write visits.csv and summary.csv.
+    The tracks are already saved, so a problem here is a warning."""
+    from polytrack.tables import write_tables
+    from polytrack.track_stitching import is_stitched, stitch_settings, stitch_video
+    from polytrack.videos import output_root
+    if stitch and (config.get("stitching") or {}).get("enabled"):
+        settings = stitch_settings(config)
+        for item in work_items:
+            outcome = outcomes[item["video_index"]]
+            if outcome.status not in (DONE, INCOMPLETE, SKIPPED) or is_stitched(Path(outcome.output), *settings):
+                continue
+            try:
+                stitch_video(Path(outcome.output), *settings)
+            except Exception as exc:
+                LOGGER.warning(f"Stitching failed for {outcome.output}", exc_info=True)
+                notice(f"The tracks of {Path(outcome.output).name} could not be stitched ({exc}). "
+                       "The original tracks are not affected", "warning")
+    for root in sorted({output_root(i["directory_config"]["source"], output) for i in work_items}):
+        if not root.is_dir():
+            continue
         try:
-            futures = {executor.submit(_process_one_video, item): item for item in work_items}
-            for future in as_completed(futures):
-                item = futures[future]
-                video_name = Path(item["directory_config"]["source"]).name
-                completed += 1
-                try:
-                    future.result()
-                    print(f"[{completed}/{total_videos}] Finished: {video_name}")
-                except Exception as exc:
-                    LOGGER.error(f"Video failed: {video_name}: {exc}", exc_info=True)
-                    print(f"[{completed}/{total_videos}] FAILED: {video_name}: {exc}")
-        except KeyboardInterrupt:
-            print()
-            LOGGER.info("Keyboard interrupt received. Terminating parallel workers.")
-            executor.shutdown(wait=False, cancel_futures=True)
-            os._exit(1)
-        else:
-            executor.shutdown(wait=True)
+            done = write_tables(root)
+            for again, first in done["duplicates"]:
+                notice(f"{again} is the same recording as {first} and is counted once", "warning")
+            notice(f"{done['visits']} flower visits in {done['videos']} video(s): see visits.csv and summary.csv "
+                   f"in {done['folder']}")
+        except FileExistsError as exc:
+            notice(f"The tables were not written: {exc}", "warning")
+        except PermissionError as exc:
+            notice(f"{exc.filename or root} could not be written. If it is open in Excel, close it, then run: "
+                   f'polytrack export "{root}"', "warning")
+        except Exception as exc:
+            LOGGER.warning("Writing the tables failed", exc_info=True)
+            notice(f"visits.csv and summary.csv could not be written ({exc}). The tracks are not affected", "warning")
+
+
+def _run_in_turn(work_items: list[dict], on_start, on_result) -> bool:
+    """One video after another in this process. True if the batch was stopped."""
+    # Overwriting one line only works on a terminal; in a log file it would
+    # become a single line of many megabytes.
+    live = sys.stdout.isatty()
+    control = RunControl()
+    stopped = False
+    for item in work_items:
+        if stopped or control.stop_requested():
+            stopped = True
+            on_result(item, VideoOutcome(NOT_STARTED))
+            continue
+        on_start(item)
+        outcome = process_video(item, live_progress=live)
+        on_result(item, outcome)
+        stopped = outcome.ends_batch
+    return stopped
+
+
+def _run_in_parallel(work_items: list[dict], num_workers: int, on_start, on_result) -> bool:
+    """Several videos at once. True if the batch was stopped."""
+    from polytrack.worker_pool import run_videos
+    with tempfile.TemporaryDirectory(prefix="polytrack-") as folder:
+        # The workers watch a private file; orders in the user's are passed on.
+        orders = RunControl()
+        control_file = os.path.join(folder, "control")
+        os.environ[run_control.ENV_CONTROL] = control_file
+        return run_videos(process_video, work_items, num_workers, control_file, orders, on_start, on_result)
+
+
+def flower_annotations(flower_config: Config, videos: list[str]) -> dict[str, str]:
+    """{video: its flower annotation file}; empty unless flowers come from annotations."""
+    if not getattr(flower_config, "track", False) or getattr(flower_config, "position_source", "detection") != "annotation":
+        return {}
+    folder = Path(getattr(flower_config, "annotation_directory", "") or "")
+    if not folder.is_dir():
+        raise SystemExit(f"flower_tracking.annotation_directory not found: {folder}")
+    files = sorted((str(p) for p in folder.iterdir() if p.suffix == ".txt"), key=lambda p: Path(p).stem)
+    if not files:
+        raise SystemExit(f"No .txt annotation files found in {folder}")
+    EventLogger.temp_log('info', f"Using {len(files)} flower annotation file(s) from {folder} for {len(videos)} video(s).")
+    return map_annotations_to_videos(videos, files)
+
+
+def check_output_folder(output, create: bool = True) -> None:
+    """Fail before the first video, not at every one, if nothing can be written."""
+    output = str(output).strip() if output is not None else ""
+    if not output:
+        return
+    if output.startswith("REPLACE_WITH_"):
+        raise SystemExit("Choose where to save the results: set directories.output in the config, or use --output-dir.")
+    if not create:
+        there = next((p for p in (Path(output).absolute(), *Path(output).absolute().parents) if p.exists()), None)
+        if there is None or not there.is_dir() or not os.access(there, os.W_OK):
+            raise SystemExit(f"Results cannot be saved in {output}: {there or output} is not a folder that can be written to")
+        return
+    try:
+        Path(output).mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise SystemExit(f"Cannot use the output folder {output}: {exc.strerror}") from None
+    if not os.access(output, os.W_OK):
+        raise SystemExit(f"Cannot write to the output folder {output}.")
+
+
+_STATUS_WORDS = {DONE: "Done", INCOMPLETE: "INCOMPLETE", SKIPPED: "Skipped", FAILED: "FAILED",
+                 STOPPED: "Stopped", NOT_STARTED: "Not started"}
+
+
+def _outcome_line(item: dict, outcome: VideoOutcome) -> str:
+    detail = outcome.detail or (f"{outcome.tracks} tracks saved" if outcome.status == DONE else "")
+    return (f"{_STATUS_WORDS[outcome.status]}: {Path(item['directory_config']['source']).name}"
+            + (f" ({detail})" if detail else ""))
+
+
+def _print_batch_summary(work_items: list[dict], outcomes: dict[int, VideoOutcome], counts: dict) -> None:
+    """What happened to every video that needs the user's attention."""
+    parts = [f"{n} {status.replace('_', ' ')}" for status, n in counts.items() if n]
+    print(f"\nVideos: {len(work_items)} ({', '.join(parts)})")
+    for item in work_items:
+        outcome = outcomes[item["video_index"]]
+        if outcome.status in (FAILED, INCOMPLETE, STOPPED):
+            print(f"  {_outcome_line(item, outcome)}")
+        for warning in outcome.warnings:
+            print(f"  Check {Path(item['directory_config']['source']).name}: {warning}")
+    if counts[STOPPED] or counts[NOT_STARTED]:
+        print("Run the same command with --skip-existing to continue where it stopped.")
 
 
 if __name__ == "__main__":

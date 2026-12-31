@@ -46,7 +46,7 @@ def _iter_config_getattr_reads():
     for path in sorted(SRC_POLYTRACK.rglob("*.py")):
         if path in _AST_SCAN_EXCLUDE:
             continue
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id == "getattr" and len(node.args) >= 2):
@@ -94,6 +94,7 @@ _NON_CONFIG_LEAF_NAMES = {
     "num_windows",             # ditto
     "base_majority_ksize",     # derived by scaling.rescale_config from reference_width;
                                 # never user-set YAML
+    "max_frames",              # the --max-frames option; never user-set YAML
     "flower_annotation_file",  # runtime plumbing main.py's cli_main() injects per video
                                 # from map_annotations_to_videos() - never user-set YAML
 }
@@ -165,7 +166,7 @@ def test_default_yaml_every_leaf_is_declared_in_schema():
     must trace to a schema Field (not just the other way around) - this is
     the check that would have caught config/config.yaml and schema.py
     drifting apart the way the template and the old UI bindings already had."""
-    d = yaml.safe_load(open(REPO_ROOT / "config" / "default.yaml"))
+    d = yaml.safe_load(open(REPO_ROOT / "config" / "default.yaml", encoding="utf-8"))
     known = _known_prefixes()
     missing = [p for p in _leaves(d) if p not in known]
     assert not missing, (
@@ -182,7 +183,7 @@ def test_every_shipped_config_validates_clean_against_schema():
     configs = [REPO_ROOT / "config" / "default.yaml", REPO_ROOT / "config" / "example.yaml"]
     configs += [Path(p) for p in sorted(glob.glob(str(REPO_ROOT / "config" / "sites" / "*.yaml")))]
     for path in configs:
-        d = yaml.safe_load(open(path))
+        d = yaml.safe_load(open(path, encoding="utf-8"))
         errors = validate_schema(d)
         assert not errors, f"{path}: {errors}"
 
@@ -248,7 +249,7 @@ def test_docs_configuration_md_is_up_to_date_with_schema():
     --emit-docs > docs/configuration.md` whenever schema.py changes."""
     from polytrack.config.generate import emit_docs
 
-    committed = (REPO_ROOT / "docs" / "configuration.md").read_text()
+    committed = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
     assert committed == emit_docs(), (
         "docs/configuration.md is stale - regenerate with "
         "`python -m polytrack.config.generate --emit-docs > docs/configuration.md`"

@@ -17,7 +17,7 @@ def _info(r):
     files = sorted(Path(r.output_directory).glob("*_verification_Info.csv"))
     if not files:
         return []
-    with open(files[0], newline="") as f:
+    with open(files[0], newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
@@ -47,7 +47,7 @@ def test_a_track_with_enough_real_detections_keeps_its_fill_rows(tmp_path):
     _track(r, _moving(10) + _moving(5, method="dl_low", conf=0.15, start=11, x0=90))
     r.save_track(0, _force=True)
     (csv_file,) = _saved_csvs(r)
-    assert len(csv_file.read_text().splitlines()) - 1 == 15        # the fills are still written
+    assert len(csv_file.read_text(encoding="utf-8").splitlines()) - 1 == 15        # the fills are still written
     assert r.track_stats["dropped_short_without_fills"] == 0
 
 

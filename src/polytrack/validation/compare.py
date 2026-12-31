@@ -32,7 +32,7 @@ def summarise_run(run_dir: str | Path) -> dict:
     }
     summary = run_dir / "run_summary.json"
     if summary.exists():
-        stats = json.loads(summary.read_text()).get("stats", {})
+        stats = json.loads(summary.read_text(encoding="utf-8")).get("stats", {})
         for key in ("frames_processed", "dl_calls", "wind_mode_frames", "duration_seconds"):
             if key in stats:
                 out[key] = stats[key]

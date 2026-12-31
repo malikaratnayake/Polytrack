@@ -1,233 +1,37 @@
-"""Polytrack desktop application (the ``polytrack-ui`` command).
+"""The Settings screen: every setting of a project, and the ``polytrack-ui`` command.
 
-A three-stage PySide6 workflow, shown as a stepper in the header bar:
-
-    1. Setup       build, load, check and save a run config, in five
-                   sections: Input & Output, Insect Tracking, Detection
-                   Models, Flower Tracking and Stitching
-    2. Processing  run ``polytrack`` on the config with a per-video queue,
-                   progress and throughput cards, an optional live preview
-                   and a console; stitches the output afterwards when
-                   ``stitching.enabled`` is set
-    3. Validation  review the saved tracks, label them insect / not insect,
-                   evaluate the tracker's signals against the labels, apply
-                   suggested thresholds back to the config, and export a
-                   YOLO training dataset (see validation/screen.py)
-
-The theme follows the operating system or is set to Light or Dark from the
-header bar. Requires the ``ui`` extra (``pip install -e ".[ui]"``).
-
-Run
----
-    polytrack-ui
-    python -m polytrack.polytrack_ui   # equivalent, without installing
+The rest of the app is in ``polytrack/app/``. This screen is built from
+config/schema.py, which says how much attention each setting deserves:
+essential ones are always shown, the rest under "Fine-tune" and "Expert".
 """
 
 from __future__ import annotations
 
 import copy
-import os
-import re
-import sys
-import time
-import signal
-import tempfile
 from pathlib import Path
 
-import yaml
 
 from polytrack.validation.configpath import get_path, set_path  # noqa: E402
-from polytrack.validation.screen import ValidationScreen  # noqa: E402
 from polytrack.config.schema import (  # noqa: E402
     SCHEMA, help_for, unit_for, GROUP_NOTES, GROUP_DEPS, FIELD_DEPS,
     TIER_ESSENTIAL, TIER_TUNING, TIER_EXPERT)
-from polytrack import __version__ as POLYTRACK_VERSION  # noqa: E402
+from polytrack.videos import find_videos  # noqa: E402
 
-from PySide6.QtCore import (
-    Qt, QProcess, QProcessEnvironment, QTimer, QPointF, QRectF, QSize, QObject, Signal,
-)
-from PySide6.QtGui import (
-    QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient, QBrush,
-    QPixmap, QTextCursor,
-)
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QStackedWidget,
+    QWidget, QStackedWidget,
     QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QPushButton, QLineEdit, QTextEdit, QFileDialog,
-    QSpinBox, QDoubleSpinBox, QComboBox,
-    QScrollArea, QSizePolicy, QFrame, QMessageBox, QProgressBar, QInputDialog,
+    QLabel, QLineEdit, QScrollArea, QFrame, QMessageBox, QInputDialog,
 )
 
-# ---------------------------------------------------------------------------
-# Theme system + generic chrome (PAL, ThemeManager, GlassPanel, PolyButton,
-# StatusPill, Segmented, PathPicker, ...) live in uikit.py, shared with
-# src/polytrack/validation/{video,screen}.py so both sides of the Setup/Processing/
-# Validation split follow one theme without a circular import (see
-# uikit.py's module docstring). uikit.THEME is set once in main() below;
-# everything else here reaches it indirectly through track_theme()/
-# register_style(), which are themselves defined in uikit.py.
-# ---------------------------------------------------------------------------
-
-from polytrack import uikit
+from polytrack.app.parts import ChoiceButton
 from polytrack.uikit import (
-    PAL, ThemeManager, register_style, track_theme, rgba,
-    _mono, _ui, BackgroundMixin, GlassPanel, PolyButton, ToggleSwitch,
-    Segmented, Stepper, Slider, StatusPill, _style_field, _style_stepbtn,
-    _style_console, app_stylesheet, _label, _eyebrow, form_row, PathPicker,
+    PAL, register_style, rgba,
+    BackgroundMixin, GlassPanel, PolyButton, ToggleSwitch,
+    Segmented, Stepper, Slider, StatusPill, _style_field, _label, _eyebrow, form_row, PathPicker,
 )
 
 # ---------------------------------------------------------------------------
-# Logo lockup
-# ---------------------------------------------------------------------------
-
-class LogoLockup(QWidget):
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-
-        mark = QLabel("N")
-        mf = _ui(20, bold=True)
-        mark.setFont(mf)
-        register_style(mark, lambda w: w.setStyleSheet(
-            f"color:{PAL['yellow'].name()}; border:2px solid {PAL['yellow'].name()};"
-            f"border-radius:8px; padding:1px 9px; background:transparent;"))
-        lay.addWidget(mark)
-
-        txt = QVBoxLayout(); txt.setSpacing(0)
-        self._title = QLabel()
-        self._title.setTextFormat(Qt.TextFormat.RichText)
-        tf = _ui(17, bold=True)
-        tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
-        self._title.setFont(tf)
-        self._sub = QLabel(f"v{POLYTRACK_VERSION}")
-        self._sub.setFont(_ui(9, bold=True))
-        register_style(self, self._restyle)
-        txt.addWidget(self._title)
-        txt.addWidget(self._sub)
-        lay.addLayout(txt)
-
-    def _restyle(self, _w=None):
-        self._title.setText(
-            f"<span style='color:{PAL['text_pri'].name()}'>POLY</span>"
-            f"<span style='color:{PAL['yellow'].name()}'>TRACK</span>")
-        self._sub.setStyleSheet(f"color:{PAL['text_dim'].name()}; background:transparent;")
-
-
-# ---------------------------------------------------------------------------
-# Header stepper chip
-# ---------------------------------------------------------------------------
-
-class StepChip(QPushButton):
-
-    def __init__(self, number: int, text: str, parent=None):
-        super().__init__(parent)
-        self.number = number
-        self._text = text
-        self._active = False
-        self._done = False
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFont(_ui(11, bold=True))
-        self.setFixedHeight(34)
-        self.setStyleSheet("border:none; background:transparent;")
-        track_theme(self)
-
-    def set_state(self, active: bool, done: bool):
-        self._active, self._done = active, done
-        self.update()
-
-    def sizeHint(self) -> QSize:
-        fm = self.fontMetrics()
-        return QSize(fm.horizontalAdvance(self._text) + 64, 34)
-
-    def paintEvent(self, _e):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(0, 0, self.width(), self.height())
-        if self._active:
-            p.setBrush(QBrush(PAL["yellow"]))
-            p.setPen(Qt.PenStyle.NoPen)
-        else:
-            bg = QColor(PAL["glass"])
-            p.setBrush(QBrush(bg))
-            p.setPen(QPen(PAL["border"], 1))
-        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 17, 17)
-
-        badge_col = PAL["ink"] if self._active else PAL["text_sec"]
-        cr = QRectF(8, (self.height() - 20) / 2, 20, 20)
-        if self._active:
-            p.setBrush(QBrush(QColor(PAL["ink"])))
-        else:
-            p.setBrush(QBrush(PAL["yellow"] if self._done else QColor(PAL["border"])))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(cr)
-        p.setPen(QPen(PAL["yellow"] if self._active else (PAL["ink"] if self._done else PAL["text_dim"])))
-        p.setFont(_ui(10, bold=True))
-        p.drawText(cr, Qt.AlignmentFlag.AlignCenter, "✓" if self._done else str(self.number))
-
-        p.setPen(QPen(PAL["ink"] if self._active else PAL["text_sec"]))
-        p.setFont(self.font())
-        p.drawText(r.adjusted(34, 0, -10, 0),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
-
-
-class HeaderBar(QWidget):
-
-    STEPS = ("Setup", "Processing", "Validation")
-
-    def __init__(self, on_step, on_theme, parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(64)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        track_theme(self)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(24, 12, 24, 12)
-        lay.setSpacing(16)
-
-        lay.addWidget(LogoLockup())
-        lay.addSpacing(12)
-
-        self.steps: list[StepChip] = []
-        for i, name in enumerate(self.STEPS):
-            if i:
-                arrow = QLabel("→"); arrow.setFont(_ui(14, bold=True))
-                register_style(arrow, lambda w: w.setStyleSheet(f"color:{PAL['text_dim'].name()};"))
-                lay.addWidget(arrow)
-            chip = StepChip(i + 1, name)
-            # clicked emits a bool (checked state); idx=i binds the loop
-            # variable at connect-time instead of by reference.
-            chip.clicked.connect(lambda _checked=False, idx=i: on_step(idx))
-            self.steps.append(chip)
-            lay.addWidget(chip)
-
-        lay.addStretch()
-
-        self.run_pill = StatusPill("● no source folder set", tone="text_dim")
-        lay.addWidget(self.run_pill)
-
-        self.theme_seg = Segmented(["Auto", "Light", "Dark"], "Auto")
-        self.theme_seg.setFixedWidth(180)
-        self.theme_seg.changed.connect(lambda v: on_theme(v.lower()))
-        lay.addWidget(self.theme_seg)
-
-        self.set_stage(0)
-
-    def set_stage(self, idx: int):
-        for i, chip in enumerate(self.steps):
-            chip.set_state(active=(i == idx), done=(i < idx))
-
-    def paintEvent(self, _e):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), PAL["bg1"])
-        p.setPen(QPen(PAL["border"], 1))
-        p.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
-
-
-# ---------------------------------------------------------------------------
-# Stage 1 — Setup
+# Settings
 # ---------------------------------------------------------------------------
 
 # SCHEMA is config's single source of truth for which tier a field belongs
@@ -238,15 +42,6 @@ class HeaderBar(QWidget):
 # falls back to the list's own path with the trailing index dropped, since
 # schema declares those as one field.
 _TIER_PATHS = {tuple(f.path): f.tier for f in SCHEMA}
-
-# Rows the Setup screen owns that are NOT schema fields - the CLI run
-# options (--skip-existing/--num-workers/--gpu-ids) have no YAML key, so
-# they carry their tier here instead of via _TIER_PATHS.
-_RUN_OPTION_TIERS = {
-    "skip_existing": TIER_ESSENTIAL,
-    "num_workers": TIER_TUNING,
-    "gpu_ids": TIER_EXPERT,
-}
 
 # Most-visible-wins ordering, used when one row carries several bindings
 # (a WxH pair whose two fields sit in different tiers renders at the more
@@ -269,59 +64,25 @@ def _is_advanced_path(path: list) -> bool:
     return _tier_of_path(path) == TIER_EXPERT
 
 
+_CLASSES_QUESTION = ("The number each kind has inside the recognition file, in the same order.\n"
+                     "Leave this as it is if you only changed the names.")
+
 RAIL_SECTIONS = [
-    ("A", "Input & Output", "Folders, device, video output"),
-    ("B", "Insect Tracking", "Detection, motion model, zones"),
-    ("C", "Detection Models", "YOLO/RF-DETR + foreground segmentation"),
-    ("D", "Flower Tracking", "Pollination targets & shading"),
-    ("E", "Stitching", "Offline tracklet reconstruction"),
+    ("", "Videos and results", "Folders and what is saved"),
+    ("", "Insects", "What to follow, and where"),
+    ("", "Recognition", "Recognition files and movement"),
+    ("", "Flowers", "Finding flowers and visits"),
+    ("", "Rejoining tracks", "Insects that were hidden"),
 ]
 
 
-class RailItem(QPushButton):
+class RailItem(ChoiceButton):
 
-    def __init__(self, badge: str, title: str, desc: str, parent=None):
-        super().__init__(parent)
-        self.badge, self.title, self.desc = badge, title, desc
-        self._active = False
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(58)
-        self.setStyleSheet("border:none; background:transparent; text-align:left;")
-        track_theme(self)
+    def __init__(self, _badge: str, title: str, desc: str, parent=None):
+        super().__init__(title, desc, "step", parent)
 
     def set_active(self, v: bool):
-        self._active = v
-        self.update()
-
-    def paintEvent(self, _e):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(0, 0, self.width(), self.height())
-        if self._active:
-            bg = QColor(PAL["yellow"]); bg.setAlpha(28)
-            p.setBrush(QBrush(bg))
-            p.setPen(QPen(PAL["border"], 1))
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
-            p.setBrush(QBrush(PAL["yellow"]))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(0, 8, 3, self.height() - 16), 1.5, 1.5)
-
-        br = QRectF(14, (self.height() - 26) / 2, 26, 26)
-        p.setBrush(QBrush(PAL["yellow"] if self._active else QColor(PAL["border"])))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(br, 6, 6)
-        p.setPen(QPen(PAL["ink"] if self._active else PAL["text_sec"]))
-        p.setFont(_ui(11, bold=True))
-        p.drawText(br, Qt.AlignmentFlag.AlignCenter, self.badge)
-
-        p.setPen(QPen(PAL["text_pri"]))
-        p.setFont(_ui(12, bold=True))
-        p.drawText(QRectF(52, 8, self.width() - 60, 20),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.title)
-        p.setPen(QPen(PAL["text_dim"]))
-        p.setFont(_ui(9))
-        p.drawText(QRectF(52, 30, self.width() - 60, 18),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.desc)
+        self.setChecked(v)
 
 
 class AutoOrStepper(QWidget):
@@ -377,17 +138,10 @@ class AutoOrStepper(QWidget):
 
 class SetupScreen(BackgroundMixin, QWidget):
 
-    # Emitted whenever the Source folder's video count is (re)computed -
-    # on load and on every edit - so PolytrackApp can reflect it in the
-    # header pill instead of that pill being a permanent hardcoded guess.
-    videoCountChanged = Signal(int)
-
-    def __init__(self, on_continue, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._on_continue = on_continue
         self._config: dict = {}
         self._config_as_loaded: dict = {}
-        self._config_path: str | None = None
         self._bindings: list[dict] = []
         self._zone_label: QLabel | None = None
         self._tags_label: QLabel | None = None
@@ -412,16 +166,17 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._tuning_open: dict[int, bool] = {}
         self._tuning_rows: dict[int, QWidget] = {}
         self._show_expert = False
+        self._tuning_toggles: list[ToggleSwitch] = []
+        self._nothing_shown: dict[int, QWidget] = {}
         self._detector_toggles: dict[str, ToggleSwitch] = {}
         self._fps_cache: dict[str, float | None] = {}
         self._build()
-        self._autoload()
 
     # ---- construction ----
     def _build(self):
         root = QHBoxLayout(self)
-        root.setContentsMargins(24, 8, 24, 16)
-        root.setSpacing(18)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(16)
 
         # Rail
         rail_panel = GlassPanel()
@@ -429,8 +184,6 @@ class SetupScreen(BackgroundMixin, QWidget):
         rl = QVBoxLayout(rail_panel)
         rl.setContentsMargins(14, 18, 14, 18)
         rl.setSpacing(6)
-        rl.addWidget(_eyebrow("Configuration"))
-        rl.addSpacing(6)
         self._rail_items: list[RailItem] = []
         for i, (badge, title, desc) in enumerate(RAIL_SECTIONS):
             item = RailItem(badge, title, desc)
@@ -443,12 +196,13 @@ class SetupScreen(BackgroundMixin, QWidget):
         adv_h.setContentsMargins(0, 0, 0, 0)
         adv_h.setSpacing(8)
         self._advanced_toggle = ToggleSwitch()
+        self._advanced_toggle.setAccessibleName("Expert settings")
         self._advanced_toggle.toggled.connect(self._on_advanced_toggled)
         adv_h.addWidget(self._advanced_toggle)
-        adv_h.addWidget(_label("Show advanced fields", size=11))
+        adv_h.addWidget(_label("Expert settings", size=13))
         adv_row.setToolTip(
-            "Algorithm internals with tuned defaults. Changing one without "
-            "ground truth to measure against usually makes tracking worse.")
+            "The inner workings of the tracking, already set to values that were tested. "
+            "Changing them without checked results to compare with usually makes tracking worse.")
         adv_h.addStretch()
         rl.addWidget(adv_row)
         root.addWidget(rail_panel)
@@ -469,34 +223,6 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._apply_tier_visibility()
         right.addWidget(content_panel, 1)
 
-        # Action bar
-        bar = GlassPanel()
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(18, 10, 18, 10)
-        bl.setSpacing(12)
-        self._file_lbl = _label("No config loaded", size=11, tone="text_sec")
-        bl.addWidget(_eyebrow("Config"))
-        bl.addWidget(self._file_lbl)
-        self._valid_pill = StatusPill("checking…", tone="warn")
-        bl.addWidget(self._valid_pill)
-        bl.addStretch()
-        load_btn = PolyButton("Load config", variant="ghost", small=True)
-        new_btn = PolyButton("New template", variant="ghost", small=True)
-        preset_btn = PolyButton("New from preset", variant="ghost", small=True)
-        save_btn = PolyButton("Save config", variant="ghost", small=True)
-        cont_btn = PolyButton("Continue to Processing  →", variant="primary")
-        load_btn.clicked.connect(self._open_config)
-        new_btn.clicked.connect(self._new_template)
-        preset_btn.clicked.connect(self._new_from_preset)
-        save_btn.clicked.connect(lambda: self._save_config())
-        cont_btn.clicked.connect(self._continue)
-        bl.addWidget(load_btn)
-        bl.addWidget(new_btn)
-        bl.addWidget(preset_btn)
-        bl.addWidget(save_btn)
-        bl.addWidget(cont_btn)
-        right.addWidget(bar)
-
         root.addLayout(right, 1)
         self._select_section(0)
 
@@ -513,35 +239,41 @@ class SetupScreen(BackgroundMixin, QWidget):
         v.setContentsMargins(28, 22, 28, 22)
         v.setSpacing(2)
         v.addWidget(_label(eyebrow, size=17, bold=True))
-        v.addWidget(_label(subtitle, size=11, tone="text_dim"))
+        lead = _label(subtitle, size=11, tone="text_dim")
+        lead.setWordWrap(True)
+        v.addWidget(lead)
         v.addSpacing(10)
 
         # Per-section tuning disclosure.
         # Sits above the first group so it reads as a control over the
         # whole section, and is added before any _group() call so the
         # layout slicing in _index_groups() never picks it up as group
-        # content. Open by default: tuning fields are the ones a user is
-        # expected to revisit after their first run.
+        # content.
         tuning_row = QWidget()
         th = QHBoxLayout(tuning_row)
         th.setContentsMargins(0, 0, 0, 6)
         th.setSpacing(8)
-        tuning_toggle = ToggleSwitch(True)
+        tuning_toggle = ToggleSwitch()
+        tuning_toggle.setAccessibleName("Fine-tune")
         tuning_toggle.toggled.connect(
             lambda checked, sw=w: self._on_tuning_toggled(sw, checked))
         th.addWidget(tuning_toggle)
-        th.addWidget(_label("Tuning options", size=11))
+        th.addWidget(_label("Fine-tune", size=13))
         th.addStretch()
         tuning_row.setToolTip(
-            "Settings with sensible defaults that you may want to revisit "
-            "after looking at your first run's output. Turn this off to see "
-            "only what a run cannot start without.")
+            "Settings with sensible starting values that you may want to change "
+            "after looking at your first results.")
         v.addWidget(tuning_row)
 
         self._current_section_widget = w
         self._current_section_layout = v
-        self._tuning_open[id(w)] = True
+        self._tuning_open[id(w)] = False
         self._tuning_rows[id(w)] = tuning_row
+        self._tuning_toggles.append(tuning_toggle)
+        nothing = _label("Nothing here needs your attention. Turn on Fine-tune to see the settings.", size=13)
+        nothing.setWordWrap(True)
+        v.addWidget(nothing)
+        self._nothing_shown[id(w)] = nothing
         return w, v
 
     def _group(self, layout: QVBoxLayout, title: str):
@@ -591,6 +323,9 @@ class SetupScreen(BackgroundMixin, QWidget):
             # loaded, so loading a config that omits the key restores it
             # instead of keeping the previously loaded config's value.
             "initial_checked": control.isChecked() if kind == "bool" else None,
+            "initial": control.value() if kind.startswith("num") and hasattr(control, "value") else
+            control.current() if kind.startswith("seg") else None,
+            "written": False,
         })
         return control
 
@@ -882,6 +617,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         """Show/hide every row and group header for the current state of
         the two disclosures. A group whose rows are all hidden hides its
         own header too, so the form never shows an empty heading."""
+        shown: set[int] = set()
         for g in self._groups:
             section_open = self._tuning_open.get(id(g["section"]), True)
             any_visible = False
@@ -901,6 +637,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                 w.setVisible(any_visible)
             for w in g["chrome"]:
                 w.setVisible(any_visible)
+            if any_visible:
+                shown.add(id(g["section"]))
+        for key, words in self._nothing_shown.items():
+            words.setVisible(key not in shown)
         # A section with nothing at the tuning tier gets no disclosure -
         # an inert toggle that changes nothing on screen reads as broken.
         has_tuning: dict[int, bool] = {}
@@ -913,6 +653,10 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     def _on_advanced_toggled(self, checked: bool):
         self._show_expert = bool(checked)
+        if checked:                              # an expert wants to see everything
+            for toggle in self._tuning_toggles:
+                toggle.setChecked(True)          # this only moves the switch
+            self._tuning_open = dict.fromkeys(self._tuning_open, True)
         self._apply_tier_visibility()
 
     def _on_tuning_toggled(self, section_widget, checked: bool):
@@ -921,7 +665,7 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section A : Input & Output ----
     def _sec_io(self) -> QWidget:
-        w, v = self._section_widget("Input & Output", "Folders, device, video output")
+        w, v = self._section_widget("Videos and results", "Where they are, and what is saved")
 
         self._group(v, "Folders")
         src = PathPicker(pick_dir=True)
@@ -931,40 +675,6 @@ class SetupScreen(BackgroundMixin, QWidget):
         out = PathPicker(pick_dir=True)
         self._add(v, "Output folder", out,
                   ["directories", "output"], "path")
-        # Run option (not part of the YAML config) — controls the CLI flag.
-        self._skip_existing = ToggleSwitch()
-        skip_row = form_row(
-            "Skip existing output",
-            "Skip videos that already have an output folder (otherwise overwrite)",
-            self._skip_existing)
-        self._extra_tiers[id(skip_row)] = _RUN_OPTION_TIERS["skip_existing"]
-        v.addWidget(skip_row)
-
-        self._group(v, "Parallelism")
-        # Also run options (not part of the YAML config) — main.py's
-        # --num-workers/--gpu-ids. Distributes a directory of videos across
-        # worker processes instead of one at a time; see main.py's module
-        # docstring for why this uses idle GPU capacity well even on a
-        # single GPU (FGBG only triggers a DL call on a fraction of frames).
-        self._num_workers = Stepper(1, 1, 64, 1, unit="workers")
-        workers_row = form_row(
-            "Parallel workers",
-            "Number of videos to process concurrently (1 = sequential, the current default)",
-            self._num_workers)
-        self._extra_tiers[id(workers_row)] = _RUN_OPTION_TIERS["num_workers"]
-        v.addWidget(workers_row)
-        self._gpu_ids = QLineEdit()
-        self._gpu_ids.setFixedHeight(32)
-        self._gpu_ids.setPlaceholderText("leave blank for the default device; e.g. 0,1,2,3")
-        register_style(self._gpu_ids, _style_field)
-        gpu_row = form_row(
-            "GPU IDs",
-            "Round-robin workers across these GPUs, e.g. 4 workers across \"0,1\" puts 2 "
-            "workers per GPU. Leave blank to use Compute device above for every worker.",
-            self._gpu_ids)
-        self._extra_tiers[id(gpu_row)] = _RUN_OPTION_TIERS["gpu_ids"]
-        v.addWidget(gpu_row)
-
         self._group(v, "Source")
         self._add(v, "Compressed video", ToggleSwitch(),
                   ["source", "compressed_video"], "bool")
@@ -973,7 +683,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Start frame",
                   Stepper(0, 0, 10_000_000, 1, unit="frames"),
                   ["source", "start_frame"], "num")
-        self._add(v, "Compute device",
+        self._add(v, "Processor",
                   Segmented(["auto", "cpu", "cuda:0", "mps"]),
                   ["source", "device"], "seg")
         self._add(v, "Compression info CSV",
@@ -1005,19 +715,19 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section B : Insect Tracking ----
     def _sec_insect(self) -> QWidget:
-        w, v = self._section_widget("Insect Tracking", "Detection, motion model, zones")
+        w, v = self._section_widget("Insects", "What to follow, and where")
 
-        self._group(v, "Target classes")
+        self._group(v, "What to follow")
         tags_row = QWidget(); tr = QHBoxLayout(tags_row); tr.setContentsMargins(0, 0, 0, 0); tr.setSpacing(8)
-        self._tags_label = StatusPill("bee · class 0", tone="yellow")
+        self._tags_label = StatusPill("insect", tone="accent")
         edit_tags = PolyButton("Edit", variant="ghost", small=True)
         edit_tags.clicked.connect(self._edit_tags)
         tr.addWidget(self._tags_label); tr.addWidget(edit_tags)
         # labels/classes are edited by a dedicated tags dialog, so this row
         # carries no binding for _index_groups() to read a tier from - tag it
-        # explicitly or the whole "Target classes" group reads as chrome and
+        # explicitly or the whole "What to follow" group reads as chrome and
         # disappears along with its header.
-        tags_form_row = form_row("Tracked labels", help_for(["insect_tracking", "labels"]), tags_row)
+        tags_form_row = form_row("Insect names", help_for(["insect_tracking", "labels"]), tags_row)
         self._extra_tiers[id(tags_form_row)] = TIER_ESSENTIAL
         v.addWidget(tags_form_row)
 
@@ -1081,7 +791,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         bh.addWidget(bmin); bh.addWidget(_label("→", size=12, tone="text_dim")); bh.addWidget(bmax)
         self._bind(bmin, ["insect_tracking", "min_blob_area"], "num")
         self._bind(bmax, ["insect_tracking", "max_blob_area"], "num")
-        v.addWidget(form_row("Blob area range", help_for(["insect_tracking", "blob_area_range"]), blob))
+        v.addWidget(form_row("Size of moving spots", help_for(["insect_tracking", "blob_area_range"]), blob))
         self._add(v, "Jump distance (AI detector)",
                   Stepper(50, 0, 5000, 1, unit="px"),
                   ["insect_tracking", "jump_distance", 0], "num_index")
@@ -1093,10 +803,10 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ["insect_tracking", "insect_boundary_extension"], "num")
         self._add(v, "Compare real boxes",
                   ToggleSwitch(), ["insect_tracking", "overlap_use_boxes"], "bool")
-        self._add(v, "IoU threshold",
+        self._add(v, "Overlap limit",
                   Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
                   ["insect_tracking", "iou_threshold"], "num")
-        self._add(v, "Record YOLO bbox",
+        self._add(v, "Save the recognised boxes",
                   ToggleSwitch(), ["insect_tracking", "record_yolo_bbox"], "bool")
 
         self._group(v, "Which tracks get saved")
@@ -1149,21 +859,21 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Gate ceiling",
                   Stepper(3.0, 1.0, 20.0, 0.5, is_float=True, decimals=2),
                   ["insect_tracking", "gate_max_multiplier"], "num")
-        self._add(v, "DL rescue requires species match",
+        self._add(v, "Lost tracks need the same kind",
                   ToggleSwitch(True), ["insect_tracking", "dl_rescue_require_species_match"], "bool", optional=True)
         missing_scale_edit = QLineEdit()
         missing_scale_edit.setFixedHeight(32)
         missing_scale_edit.setPlaceholderText("leave blank to use Missing rescue scale for every class")
         register_style(missing_scale_edit, _style_field)
-        self._add(v, "Missing rescue scale by class",
+        self._add(v, "Missing rescue scale by kind",
                   missing_scale_edit, ["insect_tracking", "missing_jump_scale_by_class"],
                   "num_csv_list", optional=True)
 
         self._group(v, "Starting a new track")
-        self._add(v, "DL hits required",
+        self._add(v, "Sightings needed (recognised)",
                   Stepper(1, 1, 20, 1, unit="hits"),
                   ["insect_tracking", "new_track_min_hits_dl"], "num")
-        self._add(v, "FGBG hits required",
+        self._add(v, "Sightings needed (movement)",
                   Stepper(2, 1, 20, 1, unit="hits"),
                   ["insect_tracking", "new_track_min_hits_fgbg"], "num")
         self._add(v, "Activity hit growth",
@@ -1191,7 +901,7 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(60, 1, 100000, 1, unit="frames"),
                   ["insect_tracking", "new_track_pending_max_age_frames"], "num",
                   optional=True)
-        self._add(v, "Allow FGBG new tracks",
+        self._add(v, "Movement alone may start a track",
                   ToggleSwitch(True), ["insect_tracking", "allow_fgbg_new_tracks"], "bool", optional=True)
 
         self._group(v, "Kalman filter")
@@ -1263,7 +973,7 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section C : Detection Models ----
     def _sec_models(self) -> QWidget:
-        w, v = self._section_widget("Detection Models", "AI detector + motion detection")
+        w, v = self._section_widget("Recognition", "Recognition files (models) and finding insects by movement")
         dlp = ["insect_tracking", "detector_properties", "dl_detection"]
 
         self._group(v, "Detection methods")
@@ -1303,7 +1013,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._bind(diw, dlp + ["image_size", 0], "num_index")
         self._bind(dih_, dlp + ["image_size", 1], "num_index")
         v.addWidget(form_row("Image size", help_for(dlp + ["image_size"]), dl_img))
-        self._add(v, "Use FP16",
+        self._add(v, "Half-precision numbers (FP16)",
                   ToggleSwitch(), dlp + ["use_fp16"], "bool")
         self._add(v, "Motion-aware input",
                   ToggleSwitch(), dlp + ["motion_input"], "bool")
@@ -1321,10 +1031,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         register_style(rfdetr_variant_edit, _style_field)
         self._add(v, "RF-DETR variant",
                   rfdetr_variant_edit, dlp + ["rfdetr_variant"], "path", optional=True)
-        self._add(v, "NMS IoU threshold",
+        self._add(v, "Overlap of double boxes",
                   Stepper(0.0, 0.0, 1.0, 0.05, is_float=True, decimals=2),
                   dlp + ["iou_threshold"], "num")
-        self._add(v, "Class ID offset",
+        self._add(v, "Shift of the kind numbers",
                   Stepper(0, 0, 100, 1), dlp + ["class_id_offset"], "num", optional=True)
 
         self._group(v, "Secondary verification")
@@ -1359,7 +1069,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._bind(siw, svp + ["image_size", 0], "num_index")
         self._bind(sih_, svp + ["image_size", 1], "num_index")
         v.addWidget(form_row("Image size", help_for(svp + ["image_size"]), sec_img))
-        self._add(v, "Class ID offset",
+        self._add(v, "Shift of the kind numbers",
                   Stepper(0, 0, 100, 1), svp + ["class_id_offset"], "num", optional=True)
 
         self._group(v, "Motion detection")
@@ -1372,9 +1082,9 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ToggleSwitch(), fgp + ["stabilise"], "bool")
         self._add(v, "Even out brightness steps",
                   ToggleSwitch(), fgp + ["normalise_illumination"], "bool")
-        self._add(v, "MOG2 history",
+        self._add(v, "Movement memory",
                   Stepper(100, 1, 5000, 10, unit="frames"), fgp + ["mog2_history"], "num")
-        self._add(v, "MOG2 variance threshold",
+        self._add(v, "Change that counts as movement",
                   Stepper(100, 1, 1000, 5), fgp + ["mog2_var_threshold"], "num")
         self._add(v, "Dilate kernel size",
                   Stepper(4, 0, 64, 1, unit="px"), fgp + ["dilate_kernel_size"], "num")
@@ -1395,7 +1105,7 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Stepper(16, 0, 500, 1, unit="px"), fgp + ["refine_roi_padding"], "num")
         self._add(v, "Detect shadows",
                   ToggleSwitch(), fgp + ["detect_shadows"], "bool")
-        self._add(v, "Show FGBG debug window",
+        self._add(v, "Show the movement window",
                   ToggleSwitch(), fgp + ["show"], "bool")
         self._add(v, "Clean detections",
                   ToggleSwitch(), fgp + ["clean_detections"], "bool")
@@ -1405,7 +1115,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._add(v, "Clean area ratio threshold",
                   Stepper(0.25, 0.0, 5.0, 0.05, is_float=True, decimals=2),
                   fgp + ["clean_area_ratio_thresh"], "num")
-        self._add(v, "Max FGBG candidates",
+        self._add(v, "Most moving spots per frame",
                   Stepper(500, 1, 100000, 10), fgp + ["max_fgbg_candidates"], "num")
 
         self._group(v, "Windy footage - automatic handling")
@@ -1436,7 +1146,7 @@ class SetupScreen(BackgroundMixin, QWidget):
                   Slider(6, 2, 30, is_float=False, invert=True,
                          display_fn=lambda v: f"{100 - int(round((v - 2) / 28 * 100))}%"),
                   fgp + ["wind_cluster_blob_threshold"], "num")
-        self._add(v, "FGBG rescue leniency",
+        self._add(v, "Movement rescue leniency",
                   Slider(0.5, 0.1, 1.0, is_float=True, decimals=2,
                          display_fn=lambda v: f"{int(round(v * 100))}%"),
                   fgp + ["wind_fallback_gate_scale"], "num")
@@ -1446,13 +1156,13 @@ class SetupScreen(BackgroundMixin, QWidget):
                   ToggleSwitch(), fgp + ["wind_size_check"], "bool")
         self._add(v, "Wind: calm areas keep tracking",
                   ToggleSwitch(), fgp + ["wind_local"], "bool")
-        self._add(v, "Wind: blobs that make an area windy",
+        self._add(v, "Wind: moving spots that make an area windy",
                   Stepper(3, 1, 100, 1, unit="blobs"), fgp + ["wind_local_cell_blobs"], "num")
         self._add(v, "Measure activity per area",
                   ToggleSwitch(), fgp + ["local_activity"], "bool")
         self._add(v, "Wind hold",
                   Stepper(10, 0, 1000, 1, unit="frames"), fgp + ["wind_hold_frames"], "num")
-        self._add(v, "Excess blob margin",
+        self._add(v, "Wind: extra moving spots",
                   Stepper(5, 0, 500, 1), fgp + ["wind_excess_blob_margin"], "num")
         self._add(v, "Dispersion grid size",
                   Stepper(8, 2, 32, 1), fgp + ["wind_dispersion_grid"], "num")
@@ -1462,14 +1172,14 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section D : Flower Tracking ----
     def _sec_flower(self) -> QWidget:
-        w, v = self._section_widget("Flower Tracking", "Pollination targets & shading")
+        w, v = self._section_widget("Flowers", "Finding flowers, and visits to them")
         fdp = ["flower_tracking", "detector_properties"]
 
         self._group(v, "Tracking")
         self._add(v, "Track flowers",
                   ToggleSwitch(), ["flower_tracking", "track"], "bool")
         flower_tags_row = QWidget(); ftr = QHBoxLayout(flower_tags_row); ftr.setContentsMargins(0, 0, 0, 0); ftr.setSpacing(8)
-        self._flower_tags_label = StatusPill("flower · class 0", tone="yellow")
+        self._flower_tags_label = StatusPill("flower", tone="accent")
         edit_flower_tags = PolyButton("Edit", variant="ghost", small=True)
         edit_flower_tags.clicked.connect(self._edit_flower_tags)
         ftr.addWidget(self._flower_tags_label); ftr.addWidget(edit_flower_tags)
@@ -1493,7 +1203,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         register_style(flower_rfdetr_variant_edit, _style_field)
         self._add(v, "RF-DETR variant",
                   flower_rfdetr_variant_edit, fdp + ["rfdetr_variant"], "path", optional=True)
-        self._add(v, "Class ID offset",
+        self._add(v, "Shift of the kind numbers",
                   Stepper(0, 0, 100, 1), fdp + ["class_id_offset"], "num", optional=True)
         self._add(v, "Detection confidence",
                   Stepper(0.1, 0.0, 1.0, 0.05, is_float=True, decimals=3),
@@ -1508,9 +1218,9 @@ class SetupScreen(BackgroundMixin, QWidget):
         self._bind(fiw, fdp + ["image_size", 0], "num_index")
         self._bind(fih_, fdp + ["image_size", 1], "num_index")
         v.addWidget(form_row("Image size", help_for(fdp + ["image_size"]), flower_img))
-        self._add(v, "Use FP16",
+        self._add(v, "Half-precision numbers (FP16)",
                   ToggleSwitch(), fdp + ["use_fp16"], "bool")
-        self._add(v, "NMS IoU threshold",
+        self._add(v, "Overlap of double boxes",
                   Stepper(0.95, 0.0, 1.0, 0.05, is_float=True, decimals=2),
                   fdp + ["iou_threshold"], "num")
         self._add(v, "Optimize for inference",
@@ -1552,13 +1262,12 @@ class SetupScreen(BackgroundMixin, QWidget):
 
     # ---- Section E : Stitching ----
     def _sec_stitching(self) -> QWidget:
-        w, v = self._section_widget("Stitching", "Offline tracklet reconstruction")
+        w, v = self._section_widget("Rejoining tracks", "For insects that were hidden for a while")
         note = _label(
             "Polytrack's online tracker fragments one insect's trajectory into several "
             "short tracklets whenever an occlusion or a run of missed detections outlasts "
-            "Max occlusions (Insect Tracking). This block is read only by "
-            "tools/stitch_tracks.py, run as a separate offline post-process after "
-            "tracking - not by the online tracker itself.",
+            "Max occlusions (Insect Tracking). Stitching rejoins them once tracking has "
+            "finished. The original tracks are kept.",
             size=10, tone="text_dim")
         note.setWordWrap(True)
         v.addWidget(note)
@@ -1608,43 +1317,11 @@ class SetupScreen(BackgroundMixin, QWidget):
             item.set_active(i == idx)
 
     # ---- config IO ----
-    def _autoload(self):
-        candidates = []
-        cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        candidates += sorted((cfg_dir / "sites").glob("*.yaml")) if (cfg_dir / "sites").exists() else []
-        # example.yaml (a real, fully-populated config with placeholder paths)
-        # is a better first-run default than default.yaml (which is mostly
-        # REPLACE_WITH_... placeholders) once there's no site config yet.
-        if (cfg_dir / "example.yaml").exists():
-            candidates.append(cfg_dir / "example.yaml")
-        if (cfg_dir / "default.yaml").exists():
-            candidates.append(cfg_dir / "default.yaml")
-        if candidates:
-            self._load_config(str(candidates[0]))
-        else:
-            self._refresh_validity()
-
-    def _open_config(self):
-        cfg_dir = Path(__file__).resolve().parents[2] / "config"
-        start_dir = self._config_path or str((cfg_dir / "sites") if (cfg_dir / "sites").exists() else cfg_dir)
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Load config", start_dir, "YAML files (*.yaml *.yml)")
-        if not path:
-            return
-        self._load_config(path)
-
-    def _load_config(self, path: str):
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                self._config = yaml.safe_load(fh) or {}
-        except Exception as exc:
-            QMessageBox.critical(self, "Load error", str(exc))
-            return
-        self._config_path = path
-        self._config_as_loaded = copy.deepcopy(self._config)
-        self._file_lbl.setText(os.path.basename(path))
+    def set_config(self, config: dict) -> None:
+        """Show a complete config. The caller's dict is not changed."""
+        self._config = copy.deepcopy(config)
+        self._config_as_loaded = copy.deepcopy(config)
         self._populate()
-        self._refresh_validity()
 
     def _read_widget_value(self, ctrl, kind, opts):
         """The value _collect() would currently write for this binding -
@@ -1676,15 +1353,22 @@ class SetupScreen(BackgroundMixin, QWidget):
                 return [float(x.strip()) for x in txt.split(",") if x.strip()]
             except ValueError:
                 return txt  # left as-is; _collect()'s try/except reports it
-        return None  # detector_toggle: never optional, not read via this path
+        if kind == "detector_toggle":
+            return bool(ctrl.isChecked())
+        return None
 
     def _populate(self):
         cfg = self._config
         for b in self._bindings:
             ctrl, path, kind, opts = b["control"], b["path"], b["kind"], b["opts"]
             val = get_path(cfg, path)
+            if kind == "num_index" and isinstance(get_path(cfg, path[:-1]), (int, float)):
+                val = get_path(cfg, path[:-1])           # one number stands for the whole pair
+            b["written"] = False
             try:
-                if kind == "bool":
+                if val is None and b["initial"] is not None:
+                    (ctrl.set_value if kind.startswith("num") else ctrl.set_current)(b["initial"])
+                elif kind == "bool":
                     if val is not None:
                         ctrl.setChecked(bool(val))
                     elif b.get("initial_checked") is not None:
@@ -1729,15 +1413,37 @@ class SetupScreen(BackgroundMixin, QWidget):
                     ctrl.setChecked(opts["value"] in dets)
             except Exception:
                 pass
-            if b["optional"]:
-                try:
-                    b["populated_value"] = self._read_widget_value(ctrl, kind, opts)
-                except Exception:
-                    b["populated_value"] = None
+            b["populated_value"] = self._read_widget_value(ctrl, kind, opts)
         self._refresh_tags()
         self._refresh_flower_tags()
         self._refresh_zone()
         self._on_source_changed(get_path(cfg, ["directories", "source"]) or "")
+
+    def _collect_list(self, path) -> None:
+        """A list with one field for each number is written whole or not at all."""
+        parts = sorted((b for b in self._bindings if b["kind"] == "num_index" and list(b["path"][:-1]) == list(path)),
+                       key=lambda b: b["path"][-1])
+        for b in parts:
+            b["control"]._on_edit()
+        if all(b["control"].value() == b["populated_value"] for b in parts):
+            if parts[0]["written"]:
+                self._restore(path)
+                parts[0]["written"] = False
+            return
+        loaded = get_path(self._config_as_loaded, path)
+        rest = loaded[len(parts):] if isinstance(loaded, list) else []
+        set_path(self._config, path, [b["control"].value() for b in parts] + rest)
+        parts[0]["written"] = True
+
+    def _restore(self, path) -> None:
+        """Put one key back to how it was loaded, which can be absent."""
+        loaded = get_path(self._config_as_loaded, path)
+        if loaded is not None:
+            set_path(self._config, path, copy.deepcopy(loaded))
+            return
+        parent = get_path(self._config, path[:-1]) if len(path) > 1 else self._config
+        if isinstance(parent, dict):
+            parent.pop(path[-1], None)
 
     def _collect(self) -> list[str]:
         cfg = self._config
@@ -1747,19 +1453,22 @@ class SetupScreen(BackgroundMixin, QWidget):
             try:
                 if hasattr(ctrl, "_on_edit"):
                     ctrl._on_edit()
-                if b["optional"] and get_path(self._config_as_loaded, path) is None:
-                    # Was absent when this config was loaded (or this is a
-                    # brand-new template - _config_as_loaded is {} then, so
-                    # every optional field starts "absent" until touched).
-                    # Only write it if the user actually changed it from
-                    # what _populate() displayed. Otherwise saving would
-                    # replace the code's fallback (e.g.
-                    # new_track_pending_match_distance defaults to
-                    # jump_distance[0] when absent) with the widget's
-                    # constructor default.
-                    current = self._read_widget_value(ctrl, kind, opts)
-                    if current == b["populated_value"]:
+                # Only what was changed here is written. A field can show less than
+                # the file holds (one number for several kinds of insect, fewer
+                # decimals), and a key that is missing means "use the code's own
+                # fallback", which is not always what the field displays.
+                if kind == "num_index":
+                    if path[-1] == 0:
+                        self._collect_list(path[:-1])
+                    continue
+                if self._read_widget_value(ctrl, kind, opts) == b["populated_value"]:
+                    if b["written"] and kind != "detector_toggle":     # changed, then changed back
+                        self._restore(path)
+                        b["written"] = False
                         continue
+                    if not b["written"]:
+                        continue
+                b["written"] = True
                 if kind == "bool":
                     set_path(cfg, path, bool(ctrl.isChecked()))
                 elif kind == "seg":
@@ -1772,8 +1481,6 @@ class SetupScreen(BackgroundMixin, QWidget):
                     set_path(cfg, path, ctrl.value())
                 elif kind == "num_list":
                     set_path(cfg, path, [ctrl.value()])
-                elif kind == "num_index":
-                    set_path(cfg, path, ctrl.value())
                 elif kind == "path":
                     set_path(cfg, path, ctrl.text().strip())
                 elif kind == "num_csv_list":
@@ -1790,50 +1497,29 @@ class SetupScreen(BackgroundMixin, QWidget):
                         dets.append(member)
                     elif not ctrl.isChecked() and has:
                         dets = [d for d in dets if d != member]
+                    loaded = get_path(self._config_as_loaded, ["insect_tracking", "detectors"])
+                    if isinstance(loaded, list) and sorted(loaded) == sorted(dets):
+                        dets = list(loaded)              # their order is no change
                     set_path(cfg, ["insect_tracking", "detectors"], dets)
             except Exception as exc:
                 errors.append(f"{'.'.join(map(str, path))}: {exc}")
         return errors
 
-    def current_config(self) -> dict:
-        """The config dict as Setup's widgets currently reflect it. Used
-        by PolytrackApp to prefill ValidationScreen's path pickers when
-        the user navigates straight to Validation without having started
-        a run this session (PolytrackApp._config is still None then)."""
+    def current_config(self) -> dict | None:
+        """The config as the screen shows it, or None, with a message, if a field
+        cannot be read."""
         errors = self._collect()
         if errors:
-            QMessageBox.warning(self, "Config warning", "Some fields could not be read:\n" + "\n".join(errors[:8]))
+            QMessageBox.warning(self, "Some settings cannot be read", "\n".join(errors[:8]))
+            return None
         return self._config
-
-    def apply_changes(self, changes: list) -> None:
-        """Writes Validation's approved ConfigChange list into the config
-        dict and refreshes the widgets to show it - called by
-        PolytrackApp._apply_config_changes, then navigates here so the
-        user reviews the change before pressing Save themselves (this
-        method never writes to disk).
-
-        Order matters: set_path must be followed by _populate(), not
-        _save_config() or any path that starts with _collect(). _collect()
-        overwrites self._config from the *current widget values* - if it
-        ran first, it would silently discard the change this method just
-        made, since the widgets don't know about it yet. _populate() is
-        the read-from-config direction, so it's the one that makes the
-        applied change visible instead of erasing it.
-        """
-        for change in changes:
-            set_path(self._config, change.path, change.proposed)
-        self._populate()
-        self._refresh_validity()
 
     def _refresh_tags(self):
         labels = get_path(self._config, ["insect_tracking", "labels"]) or []
         classes = get_path(self._config, ["insect_tracking", "classes"]) or []
-        parts = []
-        for i, lab in enumerate(labels):
-            cls = classes[i] if i < len(classes) else "?"
-            parts.append(f"{lab} · class {cls}")
+        parts = [str(label) for label in labels]
         if self._tags_label:
-            self._tags_label.set_tone("yellow", "  |  ".join(parts) if parts else "none")
+            self._tags_label.set_tone("accent", ",  ".join(parts) if parts else "none")
 
     def _refresh_zone(self):
         coord = get_path(self._config, ["insect_tracking", "spatial_filtering", "include_zone_coord"]) or []
@@ -1843,25 +1529,7 @@ class SetupScreen(BackgroundMixin, QWidget):
             else:
                 self._zone_label.setText("not set")
 
-    @staticmethod
-    def _video_count_for(source: str) -> int:
-        """Same folder scan ProcessingScreen._build_queue() uses to size
-        the job queue, so the header pill's count actually matches what a
-        run will process instead of being a hardcoded guess."""
-        if not source:
-            return 0
-        p = Path(source)
-        if p.is_file():
-            return 1 if p.suffix in VIDEO_SUFFIXES else 0
-        if not p.is_dir():
-            return 0
-        count = sum(1 for v in p.iterdir() if v.suffix in VIDEO_SUFFIXES)
-        if count == 0:
-            count = sum(1 for v in p.rglob("*") if v.suffix in VIDEO_SUFFIXES)
-        return count
-
     def _on_source_changed(self, text: str):
-        self.videoCountChanged.emit(self._video_count_for(text.strip()))
         self._refresh_frame_hints(text.strip())
 
     # ---- frames -> seconds hints ----
@@ -1881,11 +1549,7 @@ class SetupScreen(BackgroundMixin, QWidget):
         try:
             import cv2   # imported lazily: pulling OpenCV in at module
                           # import would slow every UI start for a hint
-            path = Path(source).expanduser()
-            video = path
-            if path.is_dir():
-                video = next((p for p in sorted(path.iterdir())
-                              if p.suffix in VIDEO_SUFFIXES), None)
+            video = next((Path(v) for v in find_videos(Path(source).expanduser()).videos), None)
             if video is not None and video.is_file():
                 cap = cv2.VideoCapture(str(video))
                 try:
@@ -1933,18 +1597,15 @@ class SetupScreen(BackgroundMixin, QWidget):
                 row.desc_short = base
         self._apply_dependencies()
 
-    def current_video_count(self) -> int:
-        return self._video_count_for(get_path(self._config, ["directories", "source"]) or "")
-
     def _edit_tags(self):
         labels = get_path(self._config, ["insect_tracking", "labels"]) or []
         classes = get_path(self._config, ["insect_tracking", "classes"]) or []
-        lab_txt, ok = QInputDialog.getText(self, "Tracked labels",
-                                           "Comma-separated labels:", text=", ".join(map(str, labels)))
+        lab_txt, ok = QInputDialog.getText(self, "Insect names",
+                                           "Names, separated by commas:", text=", ".join(map(str, labels)))
         if not ok:
             return
-        cls_txt, ok = QInputDialog.getText(self, "Tracked classes",
-                                           "Comma-separated class IDs:", text=", ".join(map(str, classes)))
+        cls_txt, ok = QInputDialog.getText(self, "Numbers of the kinds",
+                                           _CLASSES_QUESTION, text=", ".join(map(str, classes)))
         if not ok:
             return
         new_labels = [s.strip() for s in lab_txt.split(",") if s.strip()]
@@ -1963,22 +1624,19 @@ class SetupScreen(BackgroundMixin, QWidget):
     def _refresh_flower_tags(self):
         labels = get_path(self._config, ["flower_tracking", "labels"]) or []
         classes = get_path(self._config, ["flower_tracking", "classes"]) or []
-        parts = []
-        for i, lab in enumerate(labels):
-            cls = classes[i] if i < len(classes) else "?"
-            parts.append(f"{lab} · class {cls}")
+        parts = [str(label) for label in labels]
         if self._flower_tags_label:
-            self._flower_tags_label.set_tone("yellow", "  |  ".join(parts) if parts else "none")
+            self._flower_tags_label.set_tone("accent", ",  ".join(parts) if parts else "none")
 
     def _edit_flower_tags(self):
         labels = get_path(self._config, ["flower_tracking", "labels"]) or []
         classes = get_path(self._config, ["flower_tracking", "classes"]) or []
         lab_txt, ok = QInputDialog.getText(self, "Flower species",
-                                           "Comma-separated labels:", text=", ".join(map(str, labels)))
+                                           "Names, separated by commas:", text=", ".join(map(str, labels)))
         if not ok:
             return
         cls_txt, ok = QInputDialog.getText(self, "Flower classes",
-                                           "Comma-separated class IDs:", text=", ".join(map(str, classes)))
+                                           _CLASSES_QUESTION, text=", ".join(map(str, classes)))
         if not ok:
             return
         new_labels = [s.strip() for s in lab_txt.split(",") if s.strip()]
@@ -1994,1119 +1652,10 @@ class SetupScreen(BackgroundMixin, QWidget):
         set_path(self._config, ["flower_tracking", "classes"], new_classes)
         self._refresh_flower_tags()
 
-    def _refresh_validity(self) -> bool:
-        required = ["directories", "source", "output", "insect_tracking", "flower_tracking"]
-        ok = bool(self._config) and all(k in self._config for k in required)
-        self._valid_pill.set_tone("ok" if ok else "err", "valid" if ok else "invalid")
-        return ok
-
-    def _save_config(self, path: str | None = None) -> str | None:
-        errors = self._collect()
-        if errors:
-            QMessageBox.warning(self, "Save warning", "Some fields could not be saved:\n" + "\n".join(errors[:8]))
-            return None
-        if path is None:
-            path = self._config_path
-        if not path:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "Save config", str(Path.home()), "YAML files (*.yaml *.yml)")
-            if not path:
-                return None
-        path = _normalise_yaml_save_path(path)
-        try:
-            _write_yaml_atomic(path, self._config)
-        except Exception as exc:
-            QMessageBox.critical(self, "Save error", str(exc))
-            return None
-        self._config_path = path
-        self._file_lbl.setText(os.path.basename(path))
-        self._refresh_validity()
-        self._valid_pill.set_tone("ok", "saved")
-        QMessageBox.information(self, "Config saved", f"Saved config to:\n{path}")
-        # The modal above blocks until acknowledged, so by the time it
-        # returns "saved" has been seen - revert to a live validity read
-        # rather than leaving the pill permanently claiming "saved" even
-        # after the user edits a field again.
-        self._refresh_validity()
-        return path
-
-    @staticmethod
-    def _config_dir() -> Path:
-        return Path(__file__).resolve().parents[2] / "config"
-
-    def _preset_sources(self) -> list[tuple[str, Path]]:
-        """Real configs on this machine that make a sensible starting
-        point, most general first: config/example.yaml, then
-        config/presets/*.yaml, then config/sites/*.yaml (a git-ignored
-        folder for your own site configs, so its contents differ per
-        machine)."""
-        cfg_dir = self._config_dir()
-        found: list[tuple[str, Path]] = []
-        if (cfg_dir / "example.yaml").exists():
-            found.append(("Example - a complete, annotated real-world config",
-                          cfg_dir / "example.yaml"))
-        for sub in ("presets", "sites"):
-            d = cfg_dir / sub
-            if not d.exists():
-                continue
-            for path in sorted(d.glob("*.yaml")):
-                found.append((f"{sub}/{path.stem}", path))
-        return found
-
-    def _new_from_preset(self):
-        """Start from a config that already works, rather than from
-        placeholders - the user then only has to change paths and models."""
-        presets = self._preset_sources()
-        if not presets:
-            QMessageBox.information(
-                self, "No presets available",
-                "No starting configs were found in config/example.yaml, "
-                "config/presets/ or config/sites/.\n\nUse New template for a blank "
-                "config with placeholder paths.")
-            return
-        labels = [label for label, _ in presets]
-        choice, ok = QInputDialog.getItem(
-            self, "New config from preset",
-            "Start from which config? Its tracking settings are copied; you then "
-            "change the folders and model files to your own.",
-            labels, 0, False)
-        if not ok or not choice:
-            return
-        src = dict(presets)[choice]
-        self._new_config_from(src, "New config from preset")
-
-    def _new_config_from(self, src: Path | None, dialog_title: str):
-        cfg_dir = self._config_dir()
-        dest, _ = QFileDialog.getSaveFileName(
-            self, dialog_title, str(cfg_dir / "sites"), "YAML files (*.yaml *.yml)")
-        if not dest:
-            return
-        dest = _normalise_yaml_save_path(dest)
-        try:
-            if src and src.exists():
-                with open(src) as fh:
-                    data = yaml.safe_load(fh) or {}
-            else:
-                data = {"directories": {"source": "", "output": ""}}
-            _write_yaml_atomic(dest, data)
-        except Exception as exc:
-            QMessageBox.critical(self, "Template error", str(exc))
-            return
-        self._load_config(dest)
-
-    def _new_template(self):
-        """A new config seeded from config/default.yaml. Starting from an
-        existing tuned config is done with New from preset instead."""
-        cfg_dir = self._config_dir()
-        src = cfg_dir / "default.yaml"
-        self._new_config_from(src if src.exists() else None, "New config template")
-
-
-    def _preview_windows_on(self) -> list[str]:
-        """The two settings that open an on-screen window during a run.
-        Both need a display, and neither
-        works once main.py is dispatched with more than one worker."""
-        on = []
-        if get_path(self._config, ["output", "show"]):
-            on.append("Show preview")
-        if get_path(self._config, ["insect_tracking", "detector_properties",
-                                    "fgbg_detection", "show"]):
-            on.append("Show FGBG debug window")
-        return on
-
-    def _confirm_preview_windows(self) -> bool:
-        """Warn before starting a parallel run with a preview window on -
-        every worker would try to open its own, which fails outright on a
-        headless machine. Returns False if the user chose to go back."""
-        if self._num_workers.value() <= 1:
-            return True
-        windows = self._preview_windows_on()
-        if not windows:
-            return True
-        answer = QMessageBox.warning(
-            self, "Preview windows with parallel workers",
-            f"{' and '.join(windows)} is switched on, and this run uses "
-            f"{self._num_workers.value()} parallel workers.\n\nEvery worker opens its "
-            "own window, which will fail on a machine with no display and is unusable "
-            "even on one with a display.\n\nStart the run anyway?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def _continue(self):
-        if not self._refresh_validity():
-            QMessageBox.warning(self, "Invalid config", "Config is missing required sections.")
-            return
-        errors = self._collect()
-        if errors:
-            QMessageBox.warning(self, "Invalid config", "Some fields could not be read:\n" + "\n".join(errors[:8]))
-            return
-        if not self._confirm_preview_windows():
-            return
-        # write working run config
-        fd, run_path = tempfile.mkstemp(suffix=".yaml", prefix="polytrack_run_")
-        os.close(fd)
-        _write_yaml_atomic(run_path, self._config)
-        self._on_continue(run_path, self._config, self._skip_existing.isChecked(),
-                           self._num_workers.value(), self._gpu_ids.text().strip())
-
-
-# ---------------------------------------------------------------------------
-# Stage 2 — Processing
-# ---------------------------------------------------------------------------
-
-VIDEO_SUFFIXES = (".avi", ".mp4", ".h264", ".MTS", ".mov")
-
-
-def _normalise_yaml_save_path(path: str) -> str:
-    target = Path(path).expanduser()
-    if target.suffix.lower() not in {".yaml", ".yml"}:
-        target = target.with_suffix(".yaml")
-    return str(target)
-
-
-def _write_yaml_atomic(path: str, data: dict) -> None:
-    target = Path(path).expanduser()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(
-        suffix=target.suffix or ".yaml",
-        prefix=f".{target.stem}.",
-        dir=str(target.parent),
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            yaml.safe_dump(data, fh, default_flow_style=False, allow_unicode=True, sort_keys=False)
-        os.replace(tmp_path, target)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
-
-
-class StatCard(GlassPanel):
-
-    def __init__(self, value: str, label: str, parent=None):
-        super().__init__(parent)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(16, 12, 16, 12)
-        v.setSpacing(2)
-        self.value = QLabel(value)
-        self.value.setFont(_mono(20, bold=True))
-        register_style(self.value, lambda w: w.setStyleSheet(f"color:{PAL['text_pri'].name()};"))
-        v.addWidget(self.value)
-        v.addWidget(_eyebrow(label))
-
-    def set_value(self, text: str):
-        self.value.setText(text)
-
-
-class StatusDot(QWidget):
-    """Small status dot.  state: done / running / queued / failed."""
-
-    def __init__(self, state="queued", parent=None):
-        super().__init__(parent)
-        self.state = state
-        self._phase = 0.0
-        self.setFixedSize(14, 14)
-        track_theme(self)
-
-    def set_state(self, state):
-        self.state = state
-        self.update()
-
-    def set_phase(self, ph):
-        self._phase = ph
-        if self.state == "running":
-            self.update()
-
-    def paintEvent(self, _e):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        col = {"done": PAL["ok"], "running": PAL["yellow"], "queued": PAL["text_dim"],
-               "failed": PAL["err"]}[self.state]
-        if self.state == "running":
-            halo = QColor(col); halo.setAlpha(int(60 + 50 * self._phase))
-            p.setBrush(QBrush(halo)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QRectF(0, 0, 14, 14))
-            p.setBrush(QBrush(col)); p.drawEllipse(QRectF(3.5, 3.5, 7, 7))
-        else:
-            p.setBrush(QBrush(col)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QRectF(3, 3, 8, 8))
-
-
-def _style_progress(w: QWidget):
-    w.setStyleSheet(f"""
-        QProgressBar {{ background:{rgba(PAL['field'])}; border:1px solid {rgba(PAL['border'])};
-                        border-radius:5px; height:8px; text-align:center; }}
-        QProgressBar::chunk {{ background:{PAL['yellow'].name()}; border-radius:5px; }}""")
-
-
-class JobRow(QWidget):
-
-    def __init__(self, name: str, parent=None):
-        super().__init__(parent)
-        self.name = name
-        self.state = "queued"
-        self.tracks = 0
-        self.ratio = 0.0
-        v = QVBoxLayout(self)
-        v.setContentsMargins(12, 10, 12, 10)
-        v.setSpacing(6)
-        top = QHBoxLayout(); top.setSpacing(10)
-        self.dot = StatusDot("queued")
-        top.addWidget(self.dot)
-        col = QVBoxLayout(); col.setSpacing(1)
-        self.name_lbl = QLabel(name)
-        self.name_lbl.setFont(_mono(11, bold=True))
-        register_style(self.name_lbl, lambda w: w.setStyleSheet(f"color:{PAL['text_pri'].name()};"))
-        self.sub_lbl = QLabel("queued")
-        self.sub_lbl.setFont(_ui(9))
-        register_style(self.sub_lbl, lambda w: w.setStyleSheet(f"color:{PAL['text_dim'].name()};"))
-        col.addWidget(self.name_lbl); col.addWidget(self.sub_lbl)
-        top.addLayout(col, 1)
-        self.pct_lbl = QLabel("—")
-        self.pct_lbl.setFont(_mono(10, bold=True))
-        register_style(self.pct_lbl, lambda w: w.setStyleSheet(f"color:{PAL['text_sec'].name()};"))
-        top.addWidget(self.pct_lbl)
-        v.addLayout(top)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setValue(0)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        register_style(self.bar, _style_progress)
-        v.addWidget(self.bar)
-        register_style(self, self._restyle)
-
-    def _restyle(self, _w=None):
-        if self.state == "running":
-            bg = QColor(PAL["yellow"]); bg.setAlpha(22)
-            self.setStyleSheet(f"background:{rgba(bg)}; border-radius:9px;")
-        elif self.state == "failed":
-            bg = QColor(PAL["err"]); bg.setAlpha(22)
-            self.setStyleSheet(f"background:{rgba(bg)}; border-radius:9px;")
-        else:
-            self.setStyleSheet("background:transparent; border-radius:9px;")
-
-    def set_state(self, state):
-        self.state = state
-        self.dot.set_state(state)
-        self._restyle()
-
-    def set_ratio(self, ratio: float):
-        self.ratio = max(0.0, min(1.0, ratio))
-        self.bar.setValue(int(self.ratio * 1000))
-        self.pct_lbl.setText(f"{self.ratio * 100:.0f}%")
-
-    def set_sub(self, text: str):
-        self.sub_lbl.setText(text)
-
-
-class ProcessingScreen(BackgroundMixin, QWidget):
-
-    # Emitted when the user clicks "Validation ->"; PolytrackApp routes
-    # this to _goto_stage(2) rather than ProcessingScreen navigating
-    # directly, since it doesn't own the QStackedWidget.
-    openValidationRequested = Signal()
-    # Emitted from _on_finished so PolytrackApp can reflect the outcome in
-    # the header (e.g. the run_pill tone) without ProcessingScreen reaching
-    # into HeaderBar directly.
-    runFinished = Signal(int)
-
-    _RE_PCT = re.compile(r"\]\s*([\d.]+)%")
-    _RE_SAVED = re.compile(r"(\d+)\s+saved tracks")
-    _RE_FLOWERS = re.compile(r"(\d+)\s+flowers")
-    _RE_FPS = re.compile(r"Processing FPS:\s*([\d.]+)")
-    _RE_FRAMES = re.compile(r"(\d+)/(\d+)\s+frames")
-    _RE_FINISHED = re.compile(r"Tracking finished for\s+(.+?)\s*\|")
-    _RE_SKIP = re.compile(r"Skipping\s+(.+?)\s+\(output directory exists\)")
-    # main.py prints this identically from the sequential loop and from
-    # each parallel worker on an unhandled per-video exception - it's the
-    # only failure signal available (RE_FINISHED never fires for that
-    # video, so without this its row would sit at "running"/"queued"
-    # forever instead of showing the failure).
-    _RE_FAILED = re.compile(r"^\[\d+/\d+\]\s+FAILED:\s+(.+?):\s")
-    # Only the per-frame progress line matches this AND carries a "]NN%" -
-    # used to keep it out of the console (it's already reflected in the
-    # job queue and stat cards) without also hiding "Tracking finished",
-    # "FAILED", or plain log lines that happen to start with a filename.
-    _RE_PROGRESS_LINE = re.compile(r"^\S.*?\s+\[")
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._process: QProcess | None = None
-        self._stitch_process: QProcess | None = None
-        self._config: dict = {}
-        self._config_path: str | None = None
-        self._frame_pipe: str | None = None
-        self._frame_timer: QTimer | None = None
-        self._last_frame_mtime = 0.0
-        self._rows: list[JobRow] = []
-        self._total = 0
-        self._parallel = False
-        self._last_active_row: JobRow | None = None
-        self._start_time = 0.0
-        self._show_preview = False
-        self._paused = False
-        self._build()
-
-        self._pulse = QTimer(self)
-        self._pulse.timeout.connect(self._tick_pulse)
-        self._pulse.start(60)
-        self._pulse_phase = 0.0
-        self._eta_timer = QTimer(self)
-        self._eta_timer.timeout.connect(self._tick_eta)
-        self._eta_timer.start(1000)
-
-    # ---- construction ----
-    def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(24, 8, 24, 16)
-        root.setSpacing(14)
-
-        # stat strip
-        strip = QHBoxLayout(); strip.setSpacing(12)
-        self.card_job = StatCard("0%", "Whole job")
-        self.card_cur = StatCard("0 / 0", "Videos completed")
-        self.card_fps = StatCard("—", "Throughput  fps")
-        self.card_tracks = StatCard("0", "Saved tracks")
-        self.card_eta = StatCard("—", "Est. remaining")
-        for c in (self.card_job, self.card_cur, self.card_fps, self.card_tracks, self.card_eta):
-            strip.addWidget(c, 1)
-        root.addLayout(strip)
-
-        # whole-job progress
-        jobpanel = GlassPanel()
-        jl = QVBoxLayout(jobpanel)
-        jl.setContentsMargins(18, 12, 18, 12)
-        jl.setSpacing(8)
-        head = QHBoxLayout()
-        head.addWidget(_eyebrow("Whole-job progress"))
-        head.addStretch()
-        self.job_sub = _label("video 0 of 0 · 00:00 elapsed", size=10, tone="text_dim")
-        head.addWidget(self.job_sub)
-        jl.addLayout(head)
-        self.job_bar = QProgressBar()
-        self.job_bar.setRange(0, 1000); self.job_bar.setValue(0)
-        self.job_bar.setTextVisible(False); self.job_bar.setFixedHeight(10)
-        register_style(self.job_bar, _style_progress)
-        jl.addWidget(self.job_bar)
-        root.addWidget(jobpanel)
-
-        # body
-        body = QHBoxLayout(); body.setSpacing(16)
-
-        # left: queue
-        left = GlassPanel()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(16, 14, 16, 14)
-        ll.setSpacing(8)
-        qh = QHBoxLayout()
-        qh.addWidget(_eyebrow("Job queue"))
-        qh.addStretch()
-        qh.addWidget(_label("per-video", size=9, tone="text_dim"))
-        ll.addLayout(qh)
-        self._queue_scroll = QScrollArea()
-        self._queue_scroll.setWidgetResizable(True)
-        self._queue_inner = QWidget()
-        self._queue_inner.setStyleSheet("background:transparent;")
-        self._queue_layout = QVBoxLayout(self._queue_inner)
-        self._queue_layout.setContentsMargins(0, 0, 6, 0)
-        self._queue_layout.setSpacing(4)
-        self._queue_layout.addStretch()
-        self._queue_scroll.setWidget(self._queue_inner)
-        ll.addWidget(self._queue_scroll, 1)
-
-        ctrl = QHBoxLayout(); ctrl.setSpacing(8)
-        self.pause_btn = PolyButton("❚❚ Pause", variant="ghost", small=True)
-        self.stop_btn = PolyButton("■ Stop", variant="danger", small=True)
-        self.review_btn = PolyButton("Validation →", variant="ghost", small=True)
-        # Both start disabled - this screen is reachable from the header
-        # stepper with no run active, and a clickable-looking Pause/Stop
-        # next to an all-zero dashboard reads as a stuck run rather than
-        # an idle one.
-        self.pause_btn.setEnabled(False)
-        self.stop_btn.setEnabled(False)
-        self.review_btn.setEnabled(False)
-        self.review_btn.setToolTip("Review this run's tracked output in the Validation step")
-        self.pause_btn.clicked.connect(self._toggle_pause)
-        self.stop_btn.clicked.connect(self._stop)
-        self.review_btn.clicked.connect(self.openValidationRequested.emit)
-        ctrl.addWidget(self.pause_btn)
-        ctrl.addWidget(self.stop_btn)
-        ctrl.addWidget(self.review_btn)
-        ctrl.addStretch()
-        self.elapsed_lbl = _label("00:00 / —", size=10, tone="text_sec")
-        ctrl.addWidget(self.elapsed_lbl)
-        ll.addLayout(ctrl)
-        body.addWidget(left, 2)
-
-        # right: preview + console
-        right = QVBoxLayout(); right.setSpacing(12)
-        self._preview = PreviewWidget()
-        right.addWidget(self._preview, 3)
-
-        console_panel = GlassPanel()
-        cl = QVBoxLayout(console_panel)
-        cl.setContentsMargins(16, 12, 16, 12)
-        cl.setSpacing(8)
-        ch = QHBoxLayout()
-        ch.addWidget(_eyebrow("Console · live output"))
-        ch.addStretch()
-        self.log_chip = StatusPill("log_level —", tone="info")
-        ch.addWidget(self.log_chip)
-        cl.addLayout(ch)
-        self.console = QTextEdit()
-        self.console.setReadOnly(True)
-        self.console.setFont(_mono(10))
-        # Per-frame progress lines are filtered out of the console (see
-        # _RE_PROGRESS_LINE / _on_stdout) since they're already reflected
-        # in the job queue and stat cards, but a long run still produces
-        # plenty of genuine log lines - cap the document so it can't grow
-        # without bound over a multi-hour batch.
-        self.console.document().setMaximumBlockCount(4000)
-        register_style(self.console, _style_console)
-        cl.addWidget(self.console, 1)
-        right.addWidget(console_panel, 2)
-        body.addLayout(right, 3)
-
-        root.addLayout(body, 1)
-
-    def _tick_pulse(self):
-        import math
-        self._pulse_phase = (self._pulse_phase + 0.08) % 1.0
-        val = (math.sin(self._pulse_phase * 2 * math.pi) + 1) / 2
-        for r in self._rows:
-            if r.state == "running":
-                r.dot.set_phase(val)
-        if self._show_preview:
-            self._preview.set_rec(val > 0.5)
-
-    def _tick_eta(self):
-        if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
-            elapsed = time.time() - self._start_time
-            ratio = self._whole_ratio()
-            eta = (elapsed * (1 - ratio) / ratio) if ratio > 0.02 else 0
-            self.card_eta.set_value(f"~{_fmt_time(eta)}" if eta else "—")
-            self.elapsed_lbl.setText(f"{_fmt_time(elapsed)} / ~{_fmt_time(eta) if eta else '—'}")
-            running = sum(1 for r in self._rows if r.state == "running")
-            done = sum(1 for r in self._rows if r.state == "done")
-            if self._parallel:
-                status = f"{running} running, {done} done of {self._total}"
-            else:
-                status = f"video {max(1, done + running)} of {self._total}"
-            self.job_sub.setText(f"{status} · {_fmt_time(elapsed)} elapsed")
-
-    # ---- run lifecycle ----
-    def start_run(self, config_path: str, config: dict, skip_existing: bool = False,
-                   num_workers: int = 1, gpu_ids: str = ""):
-        self._config_path = config_path
-        self._config = config
-        self._parallel = bool(num_workers and num_workers > 1)
-        # --frame-pipe is one shared file path; every parallel worker would
-        # write JPEGs to it concurrently and corrupt each other's frames,
-        # so live preview only makes sense (and is only requested here)
-        # with a single worker.
-        want_preview = bool(get_path(config, ["output", "show"]))
-        self._show_preview = want_preview and not self._parallel
-        self.review_btn.setEnabled(bool(get_path(config, ["directories", "output"])))
-        log_level = get_path(config, ["output", "log_level"]) or "INFO"
-        self.log_chip.set_tone("info", f"log_level {log_level}")
-        self.console.clear()
-        self._build_queue()
-        self._last_active_row = None
-        self._paused = False
-        self.pause_btn.setText("❚❚ Pause")
-        self._start_time = time.time()
-
-        # Run as `python -m polytrack.main` (not a bare script path) so the
-        # subprocess resolves `polytrack.*` imports correctly regardless of
-        # whether the package is pip-installed - the PYTHONPATH prepend
-        # below covers the not-installed dev case; an editable install
-        # makes it redundant but harmless.
-        args = ["-m", "polytrack.main", "--config", config_path,
-                "--skip-existing" if skip_existing else "--override-output"]
-        if self._parallel:
-            args += ["--num-workers", str(num_workers)]
-            if gpu_ids.strip():
-                args += ["--gpu-ids", gpu_ids.strip()]
-
-        self._preview.set_enabled(self._show_preview)
-        if want_preview and self._parallel:
-            self._log("[INFO] Live preview disabled: not supported with more than 1 parallel worker.", "warn")
-        if self._show_preview:
-            fd, self._frame_pipe = tempfile.mkstemp(suffix=".jpg", prefix="polytrack_frame_")
-            os.close(fd)
-            args += ["--frame-pipe", self._frame_pipe]
-            self._frame_timer = QTimer(self)
-            self._frame_timer.timeout.connect(self._poll_frame)
-            self._frame_timer.start(66)
-
-        src_dir = str(Path(__file__).resolve().parents[1])
-        env = QProcessEnvironment.systemEnvironment()
-        existing_pythonpath = env.value("PYTHONPATH", "")
-        env.insert("PYTHONPATH", src_dir + (os.pathsep + existing_pythonpath if existing_pythonpath else ""))
-
-        self._process = QProcess(self)
-        self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._process.setProcessEnvironment(env)
-        self._process.setWorkingDirectory(src_dir)
-        self._process.readyRead.connect(self._on_stdout)
-        self._process.finished.connect(self._on_finished)
-        self._process.errorOccurred.connect(
-            lambda err: self._log(f"[ERROR] QProcess: {err}", "err"))
-
-        self._log("[INFO] Launching python -m polytrack.main", "info")
-        self._log(f"[INFO] Config: {config_path}", "text_dim")
-        self.stop_btn.setEnabled(True)
-        self.pause_btn.setEnabled(True)
-        if self._total and not self._parallel:
-            self._set_running(0)
-        self._update_whole()
-        self._process.start(sys.executable, args)
-
-    def _build_queue(self):
-        for r in self._rows:
-            r.setParent(None)
-            r.deleteLater()
-        self._rows.clear()
-        source = get_path(self._config, ["directories", "source"]) or ""
-        videos = []
-        sp = Path(source)
-        if sp.is_dir():
-            videos = sorted(str(v.name) for v in sp.iterdir() if v.suffix in VIDEO_SUFFIXES)
-            if not videos:
-                videos = sorted(str(v.name) for v in sp.rglob("*") if v.suffix in VIDEO_SUFFIXES)
-        elif sp.is_file():
-            videos = [sp.name]
-        if not videos:
-            videos = ["(no videos found)"]
-        self._total = len([v for v in videos if v != "(no videos found)"])
-        for name in videos:
-            row = JobRow(name)
-            self._rows.append(row)
-            self._queue_layout.insertWidget(self._queue_layout.count() - 1, row)
-        self.card_cur.set_value(f"0 / {self._total}")
-
-    def _row_by_name(self, name: str) -> JobRow | None:
-        for r in self._rows:
-            if r.name == name or Path(r.name).name == Path(name).name:
-                return r
-        return None
-
-    def _set_running(self, idx: int):
-        """Sequential-mode only: exactly one row is ever "running" at a
-        time, in queue order, so advancing to idx safely implies every
-        earlier row finished and every later one hasn't started. Parallel
-        mode has N rows genuinely running at once, so it marks each row's
-        own transition individually instead of calling this (see _parse())."""
-        for i, r in enumerate(self._rows):
-            if i < idx:
-                if r.state != "done":
-                    r.set_state("done"); r.set_ratio(1.0)
-            elif i == idx:
-                r.set_state("running")
-                r.set_sub("tracking · 0 tracks")
-            else:
-                r.set_state("queued")
-
-    def _on_stdout(self):
-        if not self._process:
-            return
-        raw = bytes(self._process.readAll()).decode("utf-8", errors="replace")
-        for line in re.split(r"[\r\n]+", raw):
-            line = line.strip()
-            if not line:
-                continue
-            self._parse(line)
-            # Per-frame progress lines are already reflected in the job
-            # queue/stat cards; logging them too is what turns a 30-minute
-            # video (one line per 30 frames) into ~1,800 console lines
-            # that bury the INFO/WARNING/ERROR lines around them.
-            if not self._RE_PROGRESS_LINE.match(line):
-                self._log_line(line)
-
-    def _parse(self, line: str):
-        msk = self._RE_SKIP.search(line)
-        if msk:
-            stem = msk.group(1).strip()
-            for r in self._rows:
-                if Path(r.name).stem == stem and r.state != "done":
-                    idx = self._rows.index(r)
-                    r.set_state("done"); r.set_ratio(1.0); r.set_sub("skipped · output exists")
-                    if not self._parallel and idx + 1 < len(self._rows):
-                        self._set_running(idx + 1)
-                    break
-            self._update_whole()
-            return
-
-        m = self._RE_FINISHED.search(line)
-        if m:
-            row = self._row_by_name(m.group(1))
-            if row:
-                idx = self._rows.index(row)
-                row.set_state("done"); row.set_ratio(1.0)
-                row.set_sub(f"done · {row.tracks} tracks")
-                if not self._parallel and idx + 1 < len(self._rows):
-                    self._set_running(idx + 1)
-            self._update_whole()
-            return
-
-        mfail = self._RE_FAILED.search(line)
-        if mfail:
-            row = self._row_by_name(mfail.group(1).strip())
-            if row:
-                idx = self._rows.index(row)
-                was_running = row.state == "running"
-                row.set_state("failed")
-                row.set_sub("failed - see console" if was_running else "failed before starting")
-                if not self._parallel and idx + 1 < len(self._rows):
-                    self._set_running(idx + 1)
-            self._update_whole()
-            return
-
-        # per-frame progress line begins with the video name
-        head = self._RE_PROGRESS_LINE.match(line)
-        if head:
-            row = self._row_by_name(line.split("[", 1)[0].strip())
-            if row and row.state not in ("done", "failed"):
-                idx = self._rows.index(row)
-                if row.state != "running":
-                    if self._parallel:
-                        row.set_state("running")
-                        row.set_sub("tracking · 0 tracks")
-                    else:
-                        self._set_running(idx)
-                mp = self._RE_PCT.search(line)
-                if mp:
-                    row.set_ratio(float(mp.group(1)) / 100.0)
-                    self._last_active_row = row
-                ms = self._RE_SAVED.search(line)
-                if ms:
-                    row.tracks = int(ms.group(1))
-                    self.card_tracks.set_value(str(row.tracks))
-                    row.set_sub(f"tracking · {row.tracks} tracks")
-                self._update_whole()
-
-        mf = self._RE_FRAMES.search(line)
-        if mf and self._show_preview:
-            self._preview.set_frame_info(int(mf.group(1)), int(mf.group(2)))
-        mfps = self._RE_FPS.search(line)
-        if mfps:
-            fps = float(mfps.group(1))
-            self.card_fps.set_value(f"{fps:.1f}")
-            self._preview.set_fps(fps)
-
-    def _whole_ratio(self) -> float:
-        """Sum of each row's own progress (1.0 done, its live ratio while
-        running, 0 otherwise) over the total - this is accurate for both
-        sequential and parallel runs without needing a separate "how many
-        finished so far" counter, which in parallel mode main.py can't
-        actually provide: the "Completed n/m" line it prints per video
-        names that video's original queue position, not a running count
-        of finished videos, since videos don't finish in that order under
-        more than one worker."""
-        if not self._total:
-            return 0.0
-        total_progress = 0.0
-        for r in self._rows:
-            if r.state == "done":
-                total_progress += 1.0
-            elif r.state == "running":
-                total_progress += r.ratio
-        return min(1.0, total_progress / self._total)
-
-    def _update_whole(self):
-        r = self._whole_ratio()
-        self.job_bar.setValue(int(r * 1000))
-        self.card_job.set_value(f"{r * 100:.0f}%")
-        done = sum(1 for row in self._rows if row.state == "done")
-        self.card_cur.set_value(f"{done} / {self._total}")
-        if self._show_preview and self._last_active_row is not None:
-            self._preview.set_filename(self._last_active_row.name)
-
-    def _log_line(self, line: str):
-        if re.search(r"\bERROR\b|error", line):
-            tone = "err"
-        elif re.search(r"\bWARN", line) or "warning" in line.lower():
-            tone = "warn"
-        elif re.search(r"\bOK\b|finished|complete", line, re.I):
-            tone = "ok"
-        elif "INFO" in line:
-            tone = "info"
-        else:
-            tone = "text_sec"
-        self._log(line, tone)
-
-    def _log(self, text: str, tone: str = "text_sec"):
-        col = PAL.get(tone, PAL["text_sec"])
-        self.console.append(f'<span style="color:{col.name()};">{text}</span>')
-        self.console.moveCursor(QTextCursor.MoveOperation.End)
-
-    def _poll_frame(self):
-        if not self._frame_pipe or not Path(self._frame_pipe).exists():
-            return
-        try:
-            mtime = Path(self._frame_pipe).stat().st_mtime
-        except OSError:
-            return
-        if mtime <= self._last_frame_mtime:
-            return
-        self._last_frame_mtime = mtime
-        pix = QPixmap(self._frame_pipe)
-        if not pix.isNull():
-            self._preview.set_pixmap(pix)
-
-    @staticmethod
-    def _send_signal(pid: int, sig) -> None:
-        """Signal the whole process group, not just this pid. main.py
-        makes itself its own process-group leader before spawning any
-        ProcessPoolExecutor workers (see its cli_main()), so with >1
-        worker this is what actually reaches every worker instead of
-        just the top-level python -m polytrack.main process - os.kill()
-        alone left workers running (and un-pausable) under --num-workers."""
-        if hasattr(os, "killpg"):
-            try:
-                os.killpg(pid, sig)
-                return
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-        os.kill(pid, sig)
-
-    def _toggle_pause(self):
-        if not self._process or self._process.state() == QProcess.ProcessState.NotRunning:
-            return
-        pid = int(self._process.processId())
-        if not pid:
-            return
-        try:
-            if self._paused:
-                self._send_signal(pid, signal.SIGCONT)
-                self.pause_btn.setText("❚❚ Pause")
-                self._log("[INFO] Resumed.", "info")
-            else:
-                self._send_signal(pid, signal.SIGSTOP)
-                self.pause_btn.setText("▶ Resume")
-                self._log("[INFO] Paused.", "warn")
-            self._paused = not self._paused
-        except (ProcessLookupError, PermissionError, OSError) as exc:
-            self._log(f"[WARN] Pause unsupported: {exc}", "warn")
-            self.pause_btn.setVisible(False)
-
-    def _stop(self):
-        if self._process and self._process.state() != QProcess.ProcessState.NotRunning:
-            pid = int(self._process.processId())
-            if self._paused:
-                try:
-                    self._send_signal(pid, signal.SIGCONT)
-                except OSError:
-                    pass
-                self._paused = False
-            # SIGINT (not terminate()'s SIGTERM) so main.py's KeyboardInterrupt
-            # handler runs: it saves in-progress tracks and releases the output
-            # VideoWriter before exiting. SIGTERM/SIGKILL skip that entirely and
-            # leave the output mp4 truncated/unplayable.
-            self._log("[WARN] Stopping… saving in-progress tracks and finalizing output video.", "warn")
-            try:
-                self._send_signal(pid, signal.SIGINT)
-            except OSError:
-                pass
-            if not self._process.waitForFinished(8000):
-                self._log("[WARN] Process did not stop gracefully; terminating.", "warn")
-                self._process.terminate()
-                if not self._process.waitForFinished(3000):
-                    self._process.kill()
-
-    def _on_finished(self, exit_code: int, _status):
-        if self._frame_timer:
-            self._frame_timer.stop(); self._frame_timer = None
-        for r in self._rows:
-            if r.state in ("running", "queued"):
-                was_running = r.state == "running"
-                if exit_code == 0:
-                    # Process exited cleanly but this row never reported
-                    # its own completion line (e.g. a plain successful
-                    # exit that raced the last stdout read) - trust the
-                    # process's own exit code over a stale row state.
-                    r.set_state("done"); r.set_ratio(1.0)
-                    r.set_sub(f"done · {r.tracks} tracks")
-                else:
-                    r.set_state("failed")
-                    r.set_sub("interrupted" if was_running else "not started")
-        self._update_whole()
-        self.stop_btn.setEnabled(False)
-        self.pause_btn.setEnabled(False)
-        failed = sum(1 for r in self._rows if r.state == "failed")
-        if exit_code == 0 and not failed:
-            self._log("[OK] Processing complete.", "ok")
-        elif exit_code == 0:
-            self._log(f"[WARN] Processing finished with {failed} failed video(s) - see above.", "warn")
-        else:
-            self._log(f"[ERROR] Exited with code {exit_code}.", "err")
-        if exit_code == 0 and get_path(self._config, ["stitching", "enabled"]):
-            self._run_stitching(exit_code)
-        else:
-            self._cleanup_tmp()
-            self.runFinished.emit(exit_code)
-
-    def _run_stitching(self, run_exit_code: int):
-        """Post-run offline reconstruction: tools/stitch_tracks.py reconnects
-        tracklets the online tracker left fragmented after occlusion
-        timeouts, writing to <output>/stitched without touching the raw
-        output. Runs only when stitching.enabled is set and the tracking
-        run itself succeeded."""
-        tracks_dir = get_path(self._config, ["directories", "output"])
-        if not tracks_dir or not Path(tracks_dir).is_dir():
-            self._log("[WARN] Stitching enabled but no output directory to stitch; skipping.", "warn")
-            self._cleanup_tmp()
-            self.runFinished.emit(run_exit_code)
-            return
-        script = Path(__file__).resolve().parents[2] / "tools" / "stitch_tracks.py"
-        self._log(f"[INFO] Stitching enabled - reconstructing tracklets in {tracks_dir}", "info")
-        self._stitch_process = QProcess(self)
-        self._stitch_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._stitch_process.readyReadStandardOutput.connect(
-            lambda: self._log(bytes(self._stitch_process.readAllStandardOutput()).decode(errors="replace").rstrip(), "text_dim"))
-
-        def _finish(code, _status):
-            if code == 0:
-                self._log("[OK] Stitching complete.", "ok")
-            else:
-                self._log(f"[WARN] Stitching exited with code {code} - raw output is untouched.", "warn")
-            self._cleanup_tmp()
-            self.runFinished.emit(run_exit_code)
-
-        self._stitch_process.finished.connect(_finish)
-        self._stitch_process.errorOccurred.connect(
-            lambda err: self._log(f"[ERROR] Stitching QProcess: {err}", "err"))
-        args = [str(script), tracks_dir]
-        if self._config_path:
-            args += ["--config", self._config_path]
-        self._stitch_process.start(sys.executable, args)
-
-    def _cleanup_tmp(self):
-        # self._config_path is the mkstemp run-config SetupScreen._continue
-        # wrote for this run (not the user's own config file) - it was
-        # never cleaned up before, leaking one temp YAML per run.
-        for tmp in (self._frame_pipe, self._config_path):
-            if tmp and Path(tmp).exists():
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-
-
-class PreviewWidget(GlassPanel):
-    """16:9 live preview with HUD overlay."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._enabled = False
-        self._rec = False
-        self._fps = 0.0
-        self._filename = ""
-        self._frame = 0
-        self._total = 0
-        v = QVBoxLayout(self)
-        v.setContentsMargins(10, 10, 10, 10)
-        self._video = QLabel()
-        self._video.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._video.setMinimumHeight(180)
-        self._video.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        register_style(self._video, lambda w: w.setStyleSheet(
-            f"background:#05050C; border-radius:8px; color:{PAL['text_dim'].name()};"))
-        self._video.setText("preview disabled (output.show)")
-        v.addWidget(self._video, 1)
-        self.setMinimumHeight(220)
-
-    def set_enabled(self, on: bool):
-        self._enabled = on
-        if not on:
-            self._video.setText("preview disabled (output.show)")
-            self._video.setPixmap(QPixmap())
-        else:
-            self._video.setText("waiting for first frame…")
-        self.update()
-
-    def set_pixmap(self, pix: QPixmap):
-        if not self._enabled:
-            return
-        scaled = pix.scaled(self._video.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                            Qt.TransformationMode.SmoothTransformation)
-        self._video.setPixmap(scaled)
-
-    def set_rec(self, on):
-        if on != self._rec:
-            self._rec = on
-            self.update()
-
-    def set_fps(self, fps): self._fps = fps; self.update()
-    def set_filename(self, name): self._filename = name; self.update()
-
-    def set_frame_info(self, frame, total):
-        self._frame, self._total = frame, total
-        self.update()
-
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self._enabled:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        m = 18
-        # REC dot + label
-        if self._rec:
-            p.setBrush(QBrush(PAL["err"])); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QRectF(m, m, 9, 9))
-        p.setPen(QPen(PAL["text_pri"]))
-        p.setFont(_mono(9, bold=True))
-        p.drawText(QRectF(m + 14, m - 4, 80, 16), Qt.AlignmentFlag.AlignVCenter, "REC")
-        # FPS top-right
-        p.drawText(QRectF(self.width() - 120, m - 4, 100, 16),
-                   Qt.AlignmentFlag.AlignRight, f"{self._fps:.1f} FPS")
-        # filename bottom-left, frame counter bottom-right
-        p.setPen(QPen(PAL["text_sec"]))
-        if self._filename:
-            p.drawText(QRectF(m, self.height() - m - 14, self.width() - 2 * m, 16),
-                       Qt.AlignmentFlag.AlignLeft, Path(self._filename).name)
-        if self._total:
-            p.drawText(QRectF(m, self.height() - m - 14, self.width() - 2 * m, 16),
-                       Qt.AlignmentFlag.AlignRight, f"f {self._frame} / {self._total}")
-
-
-def _fmt_time(seconds: float) -> str:
-    seconds = int(max(0, seconds))
-    return f"{seconds // 60:02d}:{seconds % 60:02d}"
-
-
-# ---------------------------------------------------------------------------
-# Main window
-# ---------------------------------------------------------------------------
-
-class PolytrackApp(QMainWindow):
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Polytrack")
-        self.resize(1240, 820)
-        self.setMinimumSize(1040, 700)
-
-        central = QWidget()
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        self.header = HeaderBar(self._goto_stage, self._set_theme)
-        root.addWidget(self.header)
-
-        self.stack = QStackedWidget()
-        self.setup = SetupScreen(self._on_continue)
-        self.processing = ProcessingScreen()
-        self.validation = ValidationScreen()
-        self.stack.addWidget(self.setup)
-        self.stack.addWidget(self.processing)
-        self.stack.addWidget(self.validation)
-        root.addWidget(self.stack, 1)
-
-        self.processing.openValidationRequested.connect(lambda: self._goto_stage(2))
-        self.processing.runFinished.connect(self._on_run_finished)
-        self.validation.configChangeRequested.connect(self._apply_config_changes)
-        self.setup.videoCountChanged.connect(self._on_video_count_changed)
-
-        # Cached here (rather than reached for via self.setup._config)
-        # because ValidationScreen needs a config snapshot to prefill its
-        # path pickers even before any run has started this session -
-        # see SetupScreen.current_config() for that case.
-        self._config: dict | None = None
-        self._config_path: str | None = None
-
-        # SetupScreen ran its own _autoload() inside __init__(), before the
-        # signal connect above existed, so its first emission was missed -
-        # pull the count directly once now to cover that startup case.
-        self._on_video_count_changed(self.setup.current_video_count())
-
-        self._goto_stage(0)
-
-    def _on_video_count_changed(self, count: int):
-        if count <= 0:
-            self.header.run_pill.set_tone("text_dim", "● no videos found")
-        elif count == 1:
-            self.header.run_pill.set_tone("text_dim", "● 1 video detected")
-        else:
-            self.header.run_pill.set_tone("text_dim", f"● {count} videos detected")
-
-    def closeEvent(self, event):  # noqa: N802
-        proc = self.processing._process
-        if proc is not None and proc.state() != QProcess.ProcessState.NotRunning:
-            resp = QMessageBox.question(
-                self, "Processing in progress",
-                "A tracking run is still in progress. Stop it and quit?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if resp != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
-            # Not terminate()/kill(): _stop() sends SIGINT so main.py's
-            # handler saves in-progress tracks and finalizes the output
-            # video before the process actually exits.
-            self.processing._stop()
-        event.accept()
-
-    def _goto_stage(self, idx: int):
-        if idx == 2:
-            self.validation.sync_from_config(self._config or self.setup.current_config())
-        self.stack.setCurrentIndex(idx)
-        self.header.set_stage(idx)
-
-    def _on_continue(self, config_path: str, config: dict, skip_existing: bool = False,
-                      num_workers: int = 1, gpu_ids: str = ""):
-        self._config_path = config_path
-        self._config = config
-        self._goto_stage(1)
-        self.header.run_pill.set_tone("warn", "● running")
-        self.processing.start_run(config_path, config, skip_existing, num_workers, gpu_ids)
-
-    def _on_run_finished(self, exit_code: int):
-        failed = sum(1 for r in self.processing._rows if r.state == "failed")
-        if exit_code != 0:
-            self.header.run_pill.set_tone("err", "● run failed")
-        elif failed:
-            self.header.run_pill.set_tone("warn", f"● run complete - {failed} failed")
-        else:
-            self.header.run_pill.set_tone("ok", "● run complete")
-
-    def _apply_config_changes(self, changes: list):
-        self.setup.apply_changes(changes)
-        self._goto_stage(0)
-
-    def _set_theme(self, mode: str):
-        if uikit.THEME:
-            uikit.THEME.set_mode(mode)
-
 
 def main():
-    app = QApplication(sys.argv)
-    app.setApplicationName("Polytrack")
-    app.setOrganizationName("Polytrack")
-
-    # Module attribute, not a local rebind: track_theme()/register_style()
-    # in uikit.py (and every widget across polytrack_ui.py and
-    # src/polytrack/validation/{video,screen}.py that calls them) read uikit.THEME
-    # at call-time, so this assignment must land on the module itself -
-    # `from uikit import THEME` here would only capture the pre-app None.
-    uikit.THEME = ThemeManager(app)
-    uikit.THEME.apply()
-
-    window = PolytrackApp()
-    window.show()
-    sys.exit(app.exec())
+    from polytrack.app.window import main as start
+    start()
 
 
 if __name__ == "__main__":

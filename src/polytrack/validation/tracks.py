@@ -16,6 +16,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from polytrack.results_folder import recorded_video
+from polytrack.videos import in_previous_results, is_video
+
 
 def _read_csv_robust(path: Path, nrows: int | None = None) -> pd.DataFrame | None:
     for sep in [",", "\t", ";"]:
@@ -143,36 +146,57 @@ def compute_crop_rect(width: int, height: int, points: pd.DataFrame, pad: int = 
     return x0, y0, x1, y1
 
 
-_VIDEO_EXTS = (".mov", ".MOV", ".mp4", ".MP4", ".m4v", ".M4V")
-
-
 def find_video_for_csv(csv_file: str, videos_dir: Path) -> Path | None:
-    """Locate the source video a track CSV was extracted from, by the
-    Polytrack output-directory naming convention (the CSV's parent
-    directory name is the video's stem, or the video file itself sits
-    alongside the CSV)."""
-    p = Path(csv_file)
-    folder_base = p.parent.name
+    """The source video a track CSV came from.
 
-    if Path(folder_base).suffix:
-        candidate = p.parent / folder_base
-        if candidate.exists():
-            return candidate
-        candidate = Path(videos_dir) / folder_base
-        if candidate.exists():
-            return candidate
-    else:
-        for ext in _VIDEO_EXTS:
-            candidate = p.parent / f"{folder_base}{ext}"
-            if candidate.exists():
-                return candidate
-            candidate = Path(videos_dir) / f"{folder_base}{ext}"
-            if candidate.exists():
-                return candidate
+    An output folder is named after its video and sits in the same sub-folder of
+    the output as the video does in the input, so with several videos of one
+    name the one whose sub-folders fit best is taken, and a file of another size
+    than the one that was tracked is never used. If that is a tie, None:
+    showing the wrong clip would lead to wrong labels. The annotated copy
+    Polytrack writes (``..._out.mp4``) is used only when there is no original.
+    """
+    folder = Path(csv_file).parent
+    if folder.name in ("unverified", "stitched"):
+        folder = folder.parent
+    name = folder.name
 
-    for ext in _VIDEO_EXTS:
-        for vid in p.parent.glob(f"*{ext}"):
-            return vid
-        for vid in Path(videos_dir).glob(f"{folder_base}*{ext}"):
-            return vid
-    return None
+    def matches(directory: Path, recursive: bool) -> list[Path]:
+        if not directory.is_dir():
+            return []
+        files = directory.rglob("*") if recursive else directory.iterdir()
+        found = []
+        for f in files:
+            if is_video(f) and not in_previous_results(f, directory):
+                if name in (f.stem, f.name, f"{f.stem}_{f.suffix.lstrip('.')}"):
+                    found.append(f)
+        return found
+
+    beside = matches(folder, recursive=False)
+    if beside:
+        return beside[0]
+    size = recorded_video(folder).get("size_bytes")
+
+    def same_recording(video: Path) -> bool:
+        return size is None or video.stat().st_size == size
+
+    videos_dir = Path(videos_dir)
+    if is_video(videos_dir) and videos_dir.is_file():
+        return videos_dir if videos_dir.stem == name and same_recording(videos_dir) else None
+    found = ([v for v in matches(videos_dir, recursive=False) if same_recording(v)]
+             or [v for v in matches(videos_dir, recursive=True) if same_recording(v)])
+    if found:
+        def shared_folders(video: Path) -> int:
+            count = 0
+            for a, b in zip(reversed(video.parent.parts), reversed(folder.parent.parts)):
+                if a != b:
+                    break
+                count += 1
+            return count
+
+        found.sort(key=shared_folders, reverse=True)
+        if len(found) == 1 or shared_folders(found[0]) > shared_folders(found[1]):
+            return found[0]
+        return None
+    annotated = folder / f"{name}_out.mp4"
+    return annotated if annotated.is_file() else None

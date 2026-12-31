@@ -13,7 +13,7 @@ from polytrack.validation.tracks import (
 
 
 def _write_track_csv(path: Path, rows: list[tuple]) -> None:
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         f.write("nframe,x,y,flower,insect_area,detection_method,confidence\n")
         for row in rows:
             f.write(",".join("" if v is None else str(v) for v in row) + "\n")
@@ -62,7 +62,7 @@ def test_compute_track_key_empty_track_returns_none(tmp_path):
 
 def test_load_track_csv_normalises_leading_space_columns(tmp_path):
     csv_path = tmp_path / "legacy.csv"
-    csv_path.write_text("nframe, x, y\n1,10,20\n2,11,21\n")
+    csv_path.write_text("nframe, x, y\n1,10,20\n2,11,21\n", encoding="utf-8")
 
     df = load_track_csv(csv_path)
     assert list(df.columns[:3]) == ["nframe", "x", "y"]
@@ -71,9 +71,9 @@ def test_load_track_csv_normalises_leading_space_columns(tmp_path):
 
 def test_looks_like_track_csv_true_for_track_false_for_other(tmp_path):
     track_csv = tmp_path / "track.csv"
-    track_csv.write_text("nframe,x,y\n1,1,1\n")
+    track_csv.write_text("nframe,x,y\n1,1,1\n", encoding="utf-8")
     other_csv = tmp_path / "other.csv"
-    other_csv.write_text("foo,bar\n1,2\n")
+    other_csv.write_text("foo,bar\n1,2\n", encoding="utf-8")
 
     assert looks_like_track_csv(track_csv) is True
     assert looks_like_track_csv(other_csv) is False
@@ -118,7 +118,7 @@ def test_find_video_for_csv_matches_by_parent_folder_name(tmp_path):
     output_dir = tmp_path / "clip1"
     output_dir.mkdir()
     csv_path = output_dir / "clip1_bee_1.csv"
-    csv_path.write_text("nframe,x,y\n")
+    csv_path.write_text("nframe,x,y\n", encoding="utf-8")
 
     found = find_video_for_csv(str(csv_path), videos_dir)
     assert found == video_path
@@ -130,6 +130,6 @@ def test_find_video_for_csv_returns_none_when_no_match(tmp_path):
     output_dir = tmp_path / "no_match"
     output_dir.mkdir()
     csv_path = output_dir / "no_match_bee_1.csv"
-    csv_path.write_text("nframe,x,y\n")
+    csv_path.write_text("nframe,x,y\n", encoding="utf-8")
 
     assert find_video_for_csv(str(csv_path), videos_dir) is None
