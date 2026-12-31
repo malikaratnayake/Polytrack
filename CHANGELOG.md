@@ -52,6 +52,8 @@ unchanged.
   started) with the reason, and exit codes that scripts can rely on.
 - `--events` and `--control-file`, for programs that start Polytrack.
 - `--skip-existing` warns when finished results were made with different settings.
+- A logo, and a README that starts with what you need for a first result. The command
+  reference is now in `docs/command-line.md`.
 
 ### Changed
 - `stitching.enabled` now also applies on the command line, not only in the app.

@@ -1,4 +1,5 @@
 import csv
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +8,14 @@ import pytest
 
 from polytrack.insect_recorder import Recorder
 from polytrack.trait_classifier import TraitClassifier
+
+try:
+    import xgboost  # noqa: F401
+except Exception as error:
+    if sys.platform != "darwin" or "libomp" not in str(error):
+        raise
+    # Polytrack then leaves the optional score blank (Recorder._build_trait_classifier).
+    pytest.skip("xgboost does not find OpenMP on this Mac", allow_module_level=True)
 
 MODEL_PATH = str(Path(__file__).resolve().parent.parent / "models" / "trait" / "xgboost_prauc.ubj")
 

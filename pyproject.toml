@@ -75,6 +75,7 @@ packages = [
 "polytrack._data.trait" = "models/trait"
 
 [tool.setuptools.package-data]
+"polytrack.app" = ["*.svg"]
 # Named one by one: config/ also holds a user's own, private configs.
 "polytrack._data.config" = ["default.yaml", "example.yaml"]
 "polytrack._data.config.presets" = ["*.yaml"]

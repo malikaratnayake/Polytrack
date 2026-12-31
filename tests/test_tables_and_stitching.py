@@ -296,8 +296,12 @@ def test_names_with_accents_survive_where_utf8_is_not_the_default(tmp_path):
     _video(tmp_path, "forêt", {"bee_1": (True, [(10, 39, 100, 1)]), "bee_2": (True, [(45, 80, 102, 1)])})
     code = ("import sys; from pathlib import Path; from polytrack import cli; from polytrack.tables import write_tables;"
             "assert cli.stitch(sys.argv[1:]) == 0; print(write_tables(Path(sys.argv[1]))['visits'])")
-    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, timeout=120,
-                       env={**os.environ, "PYTHONUTF8": "0", "LC_ALL": "en_US.ISO8859-1"})
+    env = {**os.environ, "PYTHONUTF8": "0", "LC_ALL": "en_US.ISO8859-1"}
+    probe = "import codecs, locale; print(codecs.lookup(locale.getpreferredencoding(False)).name)"
+    if subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env).stdout.strip() in (
+            "utf-8", "ascii"):
+        pytest.skip("this computer has no other encoding to try (Windows always does)")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, timeout=120, env=env)
     assert r.returncode == 0, r.stderr[-1500:]
     assert r.stdout.split()[-1] == b"2"
 

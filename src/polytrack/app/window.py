@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, QStandardPaths, Qt
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QColor
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -27,28 +28,21 @@ from polytrack.uikit import PAL, register_style, rgba
 DOCS = "https://github.com/malikaratnayake/Polytrack#readme"
 
 
-def logo(size: int = 56) -> QPixmap:
+def logo(size: int) -> QPixmap:
+    """The app's icon. Small sizes have a drawing of their own, with thicker lines."""
     picture = QPixmap(size, size)
     picture.fill(Qt.GlobalColor.transparent)
     p = QPainter(picture)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(size / 28, size / 28)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#f4b81c"))
-    p.drawRoundedRect(QRectF(0, 0, 28, 28), 7, 7)
-    path = QPainterPath()
-    path.moveTo(6, 20)
-    path.cubicTo(9, 8, 14, 22, 17, 12)
-    pen = QPen(QColor("#1b2420"), 2.4)
-    pen.setDashPattern([1.3, 1.1])
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawPath(path)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#1b2420"))
-    p.drawEllipse(QRectF(15.4, 5.4, 7.2, 7.2))
+    QSvgRenderer(str(Path(__file__).with_name("icon-small.svg" if size <= 64 else "icon.svg"))).render(p)
     p.end()
     return picture
+
+
+def app_icon() -> QIcon:
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        icon.addPixmap(logo(size))
+    return icon
 
 
 class StepButton(ChoiceButton):
@@ -95,7 +89,7 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Polytrack")
-        self.setWindowIcon(QIcon(logo(256)))
+        self.setWindowIcon(app_icon())
         self.setMinimumSize(980, 660)
         self.resize(1240, 820)
         self.project: Project | None = None

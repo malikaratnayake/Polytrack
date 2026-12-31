@@ -60,5 +60,24 @@ joined tracks, so each insect is still counted once.
 
 ## The files of each video
 
-The README lists [the files in each video's folder](../README.md#output). A
-`_previous` folder holds earlier results until their replacement is complete.
+For each video, Polytrack writes a folder `<output>/Polytrack/<video name>/`
+containing:
+
+- **`<video>_<insect_id>.csv`**: one file per saved insect track, with
+  `nframe, x, y, flower, insect_area, detection_method, confidence` for every
+  frame (plus normalised YOLO box columns if
+  `insect_tracking.record_yolo_bbox` is set). Tracks that do not meet the
+  verification rules are written to an `unverified/` sub-folder.
+- **`<video>_verification_Info.csv`**: one row per saved track with its
+  verification result, confidence statistics, length, distance and
+  DL-confirmed ratio. The app and the evaluation tools read
+  this file.
+- **`<video>_flower_tracks.csv`** and **`<video>_flower_positions.csv`**:
+  flower species, ids and positions, when flower tracking is on.
+- **`run_summary.json`**: Polytrack version, git commit, the settings used,
+  run statistics and health warnings. **`config_copy.yaml`** is the config the
+  video ran with.
+- A trajectory plot of all saved tracks, the annotated output video (if
+  `output.save`) and per-insect snapshots (if `output.save_insect_snapshots`).
+
+A `_previous` folder holds earlier results until their replacement is complete.
