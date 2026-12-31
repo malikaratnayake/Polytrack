@@ -105,6 +105,7 @@ def discover_verification_rows(tracks_dir: Path) -> list[dict]:
                     "station": info_path.parent.name,
                     "verified": row.get("verification") == "True",
                     "trait_label": row.get("trait_label") or None,
+                    "human_label": row.get("human_label") or None,
                 }
                 for field in _FLOAT_FIELDS:
                     out[field] = _to_float(row.get(field))
@@ -244,6 +245,30 @@ def labels_for_rows(rows: list[dict], path: Path) -> dict[str, str]:
     return {file: entry["label"] for file, entry in match_labels(rows, path)[0].items()}
 
 
+def apply_saved_labels(root: Path) -> None:
+    """Copy the answers in the labels files of a results folder into its
+    ``*_verification_Info.csv`` files (column ``human_label``), which is where the
+    tables read them. Needed after a video was tracked or stitched again, which
+    writes those files anew. Does nothing if nobody has labelled anything."""
+    root = Path(root)
+    for base in dict.fromkeys((root.parent if root.name == "Polytrack" else root, root)):
+        labels = default_labels_path(base)
+        if not labels.exists():
+            continue
+        rows = discover_verification_rows(root)
+        for stitched in {Path(r["info_path"]).parent / "stitched" for r in rows}:
+            if stitched.is_dir():
+                rows += discover_verification_rows(stitched)
+        changed: dict[str, dict[str, str]] = {}
+        files = {row["file"]: row for row in rows}
+        for file, entry in match_labels(rows, labels)[0].items():
+            row = files[file]
+            if row["human_label"] != entry["label"]:
+                changed.setdefault(row["info_path"], {})[row["filename"]] = entry["label"]
+        for info_path, answers in changed.items():
+            write_human_labels_to_info(info_path, answers)
+
+
 def join_labels(verification_rows: list[dict], labels: dict[str, str]) -> list[dict]:
     """
     Attach human_label to every verification row that has one. Rows
@@ -307,6 +332,11 @@ def rewrite_labels_compact(path: Path, labels: dict[str, dict], orphans: list[di
 
 
 def write_human_label_to_info(info_path: str, filename: str, label: str | None) -> None:
+    """One track's label; see write_human_labels_to_info."""
+    write_human_labels_to_info(info_path, {filename: label})
+
+
+def write_human_labels_to_info(info_path: str, labels: dict[str, str | None]) -> None:
     """
     Round-trips a human label back into the *_verification_Info.csv
     Polytrack wrote, as a `human_label` column, so downstream tooling
@@ -330,8 +360,9 @@ def write_human_label_to_info(info_path: str, filename: str, label: str | None) 
             fieldnames = fieldnames + ["human_label"]
         matched = False
         for row in rows:
-            if (row.get("filename") or "").strip() == filename:
-                row["human_label"] = label if label is not None else ""
+            filename = (row.get("filename") or "").strip()
+            if filename in labels:
+                row["human_label"] = labels[filename] or ""
                 matched = True
         if not matched:
             return

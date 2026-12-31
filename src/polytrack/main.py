@@ -119,6 +119,7 @@ class TracknRecord():
                  skip_frames: bool,
                  flower_detection_interval:int,
                  start_frame: int = 0,
+                 max_frames: int = 0,
                  video_index: int | None = None,
                  total_videos: int | None = None,
                  live_progress: bool = True,
@@ -174,6 +175,11 @@ class TracknRecord():
             else:
                 LOGGER.warning(f"Could not seek {self.video_source} to frame {self.start_frame}; starting from the beginning instead.")
                 self.start_frame = 0
+
+        # With max_frames the video is treated as if it ended after that many frames.
+        self.last_nframe = self.first_nframe + max_frames - 1 if max_frames else 0
+        if self.last_nframe and self.total_frames > 0:
+            self.total_frames = min(self.total_frames, self.last_nframe)
 
         if self.compressed_video:
             _, _, self.full_frame_numbers = self.TrackInsects.get_compression_details(self.video_source, self.info_filename)
@@ -275,6 +281,7 @@ class TracknRecord():
         lock = getattr(self, "lock", None)
         keep_alive = lock.beat if lock is not None else (lambda: None)
         nframe = self.start_frame - 1 if self.start_frame > 1 else 0
+        last_nframe = getattr(self, "last_nframe", 0)
         predicted_position = []
         flower_predictions = []
         start_time = time.time()
@@ -288,7 +295,7 @@ class TracknRecord():
                     raise KeyboardInterrupt
                 keep_alive()
                 _tf0 = time.perf_counter()
-                _, frame = self.vid.read()
+                _, frame = (None, None) if nframe >= last_nframe > 0 else self.vid.read()
                 _tf1 = time.perf_counter()
 
                 if frame is not None:
@@ -761,6 +768,7 @@ def _track_video(directory_config, insect_config, flower_config, output_config, 
         info_filename = source_config.compression_info,
         skip_frames = source_config.skip_frames,
         start_frame = start_frame,
+        max_frames = getattr(source_config, "max_frames", 0) or 0,
         video_index = video_index,
         total_videos = total_videos,
         live_progress = live_progress,
@@ -1039,6 +1047,9 @@ def _run_batch(argv: list[str] | None = None) -> int:
             "and applies to every video processed in this run."
         ),
     )
+    ap.add_argument("--max-frames", dest="max_frames", type=int, default=None,
+                    help="Track only this many frames of each video, counted from the start frame. For trying settings "
+                         "out, with a separate --output-dir. The video is reported as incomplete.")
     ap.add_argument(
         "--frame-pipe",
         dest="frame_pipe",
@@ -1138,6 +1149,8 @@ def _run_batch(argv: list[str] | None = None) -> int:
     start_frame = args.start_frame
     if start_frame is not None and start_frame < 1:
         raise SystemExit("--start-frame must be a positive frame number.")
+    if args.max_frames is not None and args.max_frames < 1:
+        raise SystemExit("--max-frames must be a positive number of frames.")
     num_workers = max(1, args.num_workers)
     # Lets each process size its OpenCV thread pool (polytrack.runtime); a
     # value already set by a batch script running several processes wins.
@@ -1184,6 +1197,9 @@ def _run_batch(argv: list[str] | None = None) -> int:
     if start_frame is not None:
         SOURCE_CONFIG.start_frame = start_frame
         EventLogger.temp_log("info", f"Using start-frame override: {start_frame}")
+
+    if args.max_frames is not None:
+        SOURCE_CONFIG.max_frames = args.max_frames
 
     validate_config(DIRECTORY_CONFIG, INSECT_CONFIG, FLOWER_CONFIG, config_directory, yaml_config)
 

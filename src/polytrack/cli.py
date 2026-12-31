@@ -21,9 +21,8 @@ import runpy
 import sys
 from pathlib import Path
 
-import yaml
-
 from polytrack import run_control
+from polytrack.config.new_project import label_for, model_class_names
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -76,22 +75,6 @@ def _ask(question: str, default: str = "") -> str:
     return answer or default
 
 
-def model_class_names(path: str | Path) -> dict[int, str] | None:
-    """{class id: name} stored in a YOLO model; None if they cannot be read."""
-    if Path(path).suffix.lower() != ".pt":
-        return None
-    try:
-        from ultralytics import YOLO
-        return {int(k): str(v) for k, v in dict(YOLO(str(path)).names).items()}
-    except Exception:
-        return None
-
-
-def _label(name: str) -> str:
-    """A class name that is safe in a file name (tracks are named after it)."""
-    return re.sub(r"[^\w-]+|_", "-", name.strip()).strip("-") or "insect"
-
-
 def _choose_classes(model: str, wanted: str | None, what: str, interactive: bool) -> tuple[list[str], list[int]]:
     names = model_class_names(model)
     if not names:
@@ -113,7 +96,7 @@ def _choose_classes(model: str, wanted: str | None, what: str, interactive: bool
         if unknown:
             raise SystemExit(f"{model} does not recognise {', '.join(unknown)}. It knows: {', '.join(names.values())}")
         chosen = list(dict.fromkeys(by_name[w.lower()] for w in asked))
-    return [_label(names[i]) for i in chosen], chosen
+    return [label_for(names[i]) for i in chosen], chosen
 
 
 def _existing(path: str, what: str) -> str:
@@ -137,7 +120,7 @@ def init(argv: list[str]) -> int:
     ap.add_argument("--force", action="store_true", help="replace an existing project file")
     args = ap.parse_args(argv)
 
-    from polytrack.config import presets, project
+    from polytrack.config import new_project, presets
     path = Path(args.project).expanduser()
     if path.suffix.lower() not in (".yaml", ".yml"):
         path = path.with_name(path.name + ".yaml")
@@ -155,8 +138,7 @@ def init(argv: list[str]) -> int:
     if not find_videos(videos).videos:
         raise SystemExit(f"No videos found in {videos}.")
 
-    # Named after the videos: two sites side by side must not share one folder.
-    beside = str(Path(videos).parent / f"{Path(videos).stem if Path(videos).is_file() else Path(videos).name}_results")
+    beside = str(new_project.default_output(videos))
     output = args.output or (_ask("Where should the results go?", beside) if ask else beside)
     model = args.model
     if not model and not args.motion_only:
@@ -169,30 +151,16 @@ def init(argv: list[str]) -> int:
         if not flower_model:
             raise SystemExit("Recording flower visits needs a flower detection model. Nothing was written.")
 
-    changes: dict = {"directories": {"source": videos, "output": str(Path(output).expanduser().resolve())}}
+    answers: dict = {}
     if model:
-        model = _existing(model, "insect model")
-        labels, classes = _choose_classes(model, args.insects, "insects", ask)
-        n = len(classes)
-        changes["insect_tracking"] = {
-            "labels": labels, "classes": classes,
-            "detector_properties": {"dl_detection": {
-                "model": model, "detection_confidence": [0.2] * n, "detection_confidence_floor": [0.05] * n}}}
-    else:
-        changes["insect_tracking"] = {"detectors": ["fgbg_detection"]}
+        answers["model"] = _existing(model, "insect model")
+        answers["labels"], answers["classes"] = _choose_classes(answers["model"], args.insects, "insects", ask)
     if flower_model:
-        flower_model = _existing(flower_model, "flower model")
-        labels, classes = _choose_classes(flower_model, args.flowers, "flowers", ask)
-        changes["flower_tracking"] = {"track": True, "labels": labels, "classes": classes,
-                                      "detector_properties": {"model": flower_model}}
-
-    data = {project.MARKER: 1, **({"presets": args.preset} if args.preset else {}),
-            **project.relative(changes, path.parent)}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("# Polytrack project. Only settings that differ from the defaults are listed here.\n"
-                "# Every setting: https://github.com/malikaratnayake/Polytrack/blob/main/docs/configuration.md\n")
-        yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+        answers["flower_model"] = _existing(flower_model, "flower model")
+        answers["flower_labels"], answers["flower_classes"] = _choose_classes(
+            answers["flower_model"], args.flowers, "flowers", ask)
+    output = str(Path(output).expanduser().resolve())
+    new_project.write(path, new_project.settings(videos, output, **answers), args.preset)
     print(f"\nWrote {path}\nNext:  polytrack check \"{path}\"\n       polytrack run \"{path}\"")
     return 0
 
@@ -317,27 +285,16 @@ def status(argv: list[str]) -> int:
     from collections import Counter
 
     from polytrack.config.project import load_config
-    from polytrack.results_folder import FolderLock
-    from polytrack.run_summary import output_is_complete, output_is_finished
-    from polytrack.video_check import check_video
-    from polytrack.videos import output_folders
+    from polytrack.video_states import video_states
     directories = load_config(args.project)["directories"]
     source = directories.get("source") or ""
-    folders = output_folders(source, directories.get("output")) if source else {}
-    if not folders:
+    states = video_states(source, directories.get("output")) if source else []
+    if not states:
         raise SystemExit(f"No videos found in {source or '(no folder set)'}.")
-    counts: Counter = Counter()
-    for video, folder in folders.items():
-        lock = FolderLock(folder)
-        if lock.path.exists() and lock.in_use():
-            state = "running"
-        elif output_is_finished(folder):
-            state = "finished" if output_is_complete(folder) else "incomplete"
-        else:
-            state = "stopped" if folder.is_dir() else "not started" if check_video(video)["ok"] else "unreadable"
-        counts[state] += 1
-        print(f"{state:<12} {os.path.relpath(video, source) if Path(source).is_dir() else Path(video).name}")
-    print(f"\n{len(folders)} video(s): " + ", ".join(f"{n} {state}" for state, n in counts.items()))
+    for s in states:
+        print(f"{s.state:<12} {os.path.relpath(s.video, source) if Path(source).is_dir() else Path(s.video).name}")
+    counts = Counter(s.state for s in states)
+    print(f"\n{len(states)} video(s): " + ", ".join(f"{n} {state}" for state, n in counts.items()))
     return 0
 
 

@@ -19,13 +19,13 @@ from collections import defaultdict
 from pathlib import Path
 
 from polytrack.run_summary import output_is_finished, read_summary, stopped_early
-from polytrack.validation.discovery import discover_verification_rows
-from polytrack.videos import find_result_files
+from polytrack.validation.discovery import apply_saved_labels, discover_verification_rows
+from polytrack.videos import STITCH_MAP, find_result_files
 
 VISIT_COLUMNS = ("video", "insect", "species", "confirmed", "flower", "flower_species",
                  "start_s", "end_s", "seconds", "start_time", "start_frame", "end_frame")
 SUMMARY_COLUMNS = ("video", "status", "species", "insects", "insects_unconfirmed",
-                   "visits", "visits_unconfirmed", "visit_seconds", "video_minutes")
+                   "visits", "visits_unconfirmed", "visit_seconds", "video_minutes", "removed_in_review")
 
 GUIDE_NAME = "ABOUT_THESE_TABLES.txt"
 GUIDE = """\
@@ -42,7 +42,10 @@ the video before you publish.
 
 "Confirmed" means the insect detector recognised the insect often enough.
 Unconfirmed tracks may be shadows, leaves or insects the detector was unsure
-about. With motion detection alone, nothing can be confirmed.
+about. With motion detection alone, nothing can be confirmed automatically.
+
+Your answers in the app's Review step count: "Insect" makes a track confirmed,
+and "Not an insect" removes the track and its visits from both tables.
 
 visits.csv: one row for each stay on a flower
   video            the video, with its sub-folder if there is one
@@ -69,6 +72,7 @@ summary.csv: one row for each video and species
   visits, visits_unconfirmed   stays on flowers by confirmed / other tracks
   visit_seconds    total time on flowers, confirmed tracks only
   video_minutes    how much video was tracked
+  removed_in_review   tracks you marked as not an insect; not counted above
 """
 
 
@@ -77,23 +81,43 @@ def _video_folders(root: Path) -> list[Path]:
 
 
 def _tracks(folder: Path) -> list[dict]:
-    """The tracks to count for one video: path, insect, species, confirmed."""
+    """The tracks of one video: path, insect, species, confirmed, and whether
+    someone marked the track as not an insect in Review (removed)."""
     from polytrack.track_stitching import _parse_species, stitched_folder
     stitched = stitched_folder(folder)
     rows = discover_verification_rows(stitched or folder)
+    joined = _answers_for_joined_tracks(folder, stitched) if stitched else {}
     tracks = {}
     for row in rows:
         if Path(row["info_path"]).parent not in (folder, stitched):
             continue                     # another video's folder inside this one
         path = Path(row["file"])
         name = path.stem
+        answer = row["human_label"] or joined.get(name)
         tracks[row["file"]] = {
             "path": path,
+            "file": path.relative_to(folder.resolve()).as_posix(),
             "insect": name[len(folder.name) + 1:] if name.startswith(folder.name + "_") else name,
             "species": _parse_species(name, folder.name) or "",
-            "confirmed": "yes" if row["verified"] else "no",
+            "confirmed": "yes" if row["verified"] or answer == "insect" else "no",
+            "removed": answer == "not_insect",
         }
     return list(tracks.values())
+
+
+def _answers_for_joined_tracks(folder: Path, stitched: Path) -> dict[str, str]:
+    """{stitched track: answer} from answers given to the original tracks before
+    they were joined, where those agree."""
+    given = {Path(r["file"]).stem: r["human_label"] for r in discover_verification_rows(folder)
+             if r["human_label"] in ("insect", "not_insect")}
+    if not given:
+        return {}
+    parts = defaultdict(set)
+    with open(stitched / STITCH_MAP, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if row["old_id"] in given:
+                parts[row["new_id"]].add(given[row["old_id"]])
+    return {track: answers.pop() for track, answers in parts.items() if len(answers) == 1}
 
 
 def _settings(folder: Path) -> dict:
@@ -126,6 +150,7 @@ def _fps(folder: Path) -> float:
 
 
 def _visits(folder: Path, tracks: list[dict]) -> list[dict]:
+    """The stays on flowers. Also notes in `tracks` when each track started and ended."""
     import pandas as pd
     from datetime import timedelta
 
@@ -141,6 +166,11 @@ def _visits(folder: Path, tracks: list[dict]) -> list[dict]:
             df = pd.read_csv(track["path"], skipinitialspace=True)
         except (OSError, ValueError):
             continue
+        if "nframe" in df.columns and len(df):
+            track["start_frame"], track["end_frame"] = int(df["nframe"].min()), int(df["nframe"].max())
+            track["start_s"] = round((track["start_frame"] - 1) / fps, 2) if fps else ""
+            if start and fps:
+                track["start_time"] = (start + timedelta(seconds=track["start_s"])).isoformat(timespec="seconds")
         if not {"nframe", "x", "y", "flower"}.issubset(df.columns):
             continue
         if "detection_method" in df.columns:
@@ -159,7 +189,7 @@ def _visits(folder: Path, tracks: list[dict]) -> list[dict]:
                 "start_s": round(seconds, 2) if fps else "", "end_s": round(e["end"] / fps, 2) if fps else "",
                 "seconds": round(e["duration_s"], 2) if fps else "",
                 "start_time": (start + timedelta(seconds=seconds)).isoformat(timespec="seconds") if start and fps else "",
-                "start_frame": e["start"], "end_frame": e["end"],
+                "start_frame": e["start"], "end_frame": e["end"], "file": track["file"],
             })
     return sorted(visits, key=lambda v: (v["start_frame"], v["insect"]))
 
@@ -181,8 +211,11 @@ def _minutes(folder: Path) -> float | str:
 def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]:
     stats = read_summary(folder).get("stats") or {}
     common = {"status": "incomplete" if stopped_early(stats) else "finished", "video_minutes": _minutes(folder)}
-    counts: dict[str, dict] = defaultdict(lambda: dict.fromkeys(SUMMARY_COLUMNS[3:8], 0))
+    counts: dict[str, dict] = defaultdict(lambda: dict.fromkeys((*SUMMARY_COLUMNS[3:8], "removed_in_review"), 0))
     for track in tracks:
+        if track["removed"]:
+            counts[track["species"]]["removed_in_review"] += 1
+            continue
         counts[track["species"]]["insects" if track["confirmed"] == "yes" else "insects_unconfirmed"] += 1
     for visit in visits:
         row = counts[visit["species"]]
@@ -203,7 +236,7 @@ def _summary(folder: Path, tracks: list[dict], visits: list[dict]) -> list[dict]
 # video to a large results folder stays quick. They are used only while every
 # file they were made from is unchanged.
 _CACHE = ".tables.json"
-_CACHE_VERSION = 2                       # raise it whenever the counting changes
+_CACHE_VERSION = 3                       # raise it whenever the counting changes
 
 
 def _fingerprint(folder: Path) -> list:
@@ -225,9 +258,10 @@ def _fingerprint(folder: Path) -> list:
 
 
 def _rows(folder: Path, fingerprint: list, rebuild: bool) -> dict:
-    """One video's rows, without its name: {"visits": [...], "summary": [...]}."""
+    """One video's rows, without its name: {"insects": [...], "visits": [...],
+    "summary": [...]}. "insects" is every track, for the app."""
     if not fingerprint:
-        return {"visits": [], "summary": [{"status": "not finished"}]}
+        return {"insects": [], "visits": [], "summary": [{"status": "not finished"}]}
     cache = folder / _CACHE
     if not rebuild:
         try:
@@ -237,8 +271,10 @@ def _rows(folder: Path, fingerprint: list, rebuild: bool) -> dict:
         except (OSError, ValueError, KeyError, TypeError):
             pass
     tracks = _tracks(folder)
-    visits = _visits(folder, tracks)
-    rows = {"visits": visits, "summary": _summary(folder, tracks, visits)}
+    visits = _visits(folder, [t for t in tracks if not t["removed"]])
+    for track in tracks:
+        del track["path"]
+    rows = {"insects": tracks, "visits": visits, "summary": _summary(folder, tracks, visits)}
     try:
         cache.write_text(json.dumps({"made_from": fingerprint, **rows}), encoding="utf-8")
     except OSError:
@@ -293,12 +329,34 @@ def _write(path: Path, columns, rows: list[dict]) -> None:
     accents = any(not str(v).isascii() for row in rows for v in row.values())
     try:
         with open(tmp, "w", newline="", encoding="utf-8-sig" if accents else "utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=columns, restval="")
+            writer = csv.DictWriter(f, fieldnames=columns, restval="", extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def collect(root: str | Path, rebuild: bool = False, folders: list[Path] | None = None) -> dict:
+    """Everything the tables hold, for every video below `root`: {"insects",
+    "visits", "summary", "duplicates", "state"}. Writes only the hidden files
+    that make the next call quick."""
+    if folders is None:
+        apply_saved_labels(Path(root))
+        folders = _video_folders(Path(root))
+    root, state = Path(root), {f: _fingerprint(f) for f in folders}
+    found: dict = {"insects": [], "visits": [], "summary": [], "duplicates": [], "state": state}
+    names = {f: f.name if f == root else f.relative_to(root).as_posix() for f in folders}
+    instead = _choose(folders)
+    for folder, name in names.items():
+        if folder in instead:            # counting a recording twice would inflate every total
+            found["duplicates"].append((name, names[instead[folder]]))
+            found["summary"].append({"video": name, "status": f"same video as {names[instead[folder]]}"})
+            continue
+        rows = _rows(folder, state[folder], rebuild)
+        for table in ("insects", "visits", "summary"):
+            found[table] += [{"video": name, **r} for r in rows[table]]
+    return found
 
 
 def write_tables(root: str | Path, out: str | Path | None = None, rebuild: bool = False) -> dict:
@@ -308,6 +366,7 @@ def write_tables(root: str | Path, out: str | Path | None = None, rebuild: bool 
     because it is open in Excel or is someone else's file."""
     root = Path(root)
     out = Path(out) if out else root
+    apply_saved_labels(root)
     folders = _video_folders(root)
     if not folders:
         return {"videos": 0, "visits": 0, "folder": str(out), "duplicates": []}
@@ -315,28 +374,17 @@ def write_tables(root: str | Path, out: str | Path | None = None, rebuild: bool 
     _check_ours(out / "visits.csv", VISIT_COLUMNS)
     _check_ours(out / "summary.csv", SUMMARY_COLUMNS)
 
-    state = {f: _fingerprint(f) for f in folders}
     for _ in range(5):
-        visits, summary, duplicates = [], [], []
-        names = {f: f.name if f == root else f.relative_to(root).as_posix() for f in state}
-        instead = _choose(list(state))
-        for folder, name in names.items():
-            if folder in instead:        # counting a recording twice would inflate every total
-                duplicates.append((name, names[instead[folder]]))
-                summary.append({"video": name, "status": f"same video as {names[instead[folder]]}"})
-                continue
-            rows = _rows(folder, state[folder], rebuild)
-            visits += [{"video": name, **r} for r in rows["visits"]]
-            summary += [{"video": name, **r} for r in rows["summary"]]
-        _write(out / "visits.csv", VISIT_COLUMNS, visits)
-        _write(out / "summary.csv", SUMMARY_COLUMNS, summary)
+        found = collect(root, rebuild, folders)
+        _write(out / "visits.csv", VISIT_COLUMNS, found["visits"])
+        _write(out / "summary.csv", SUMMARY_COLUMNS, found["summary"])
         # Another job may have finished a video meanwhile, and its tables may
         # just have been replaced by these: look again until nothing changed.
-        now = {f: _fingerprint(f) for f in _video_folders(root)}
-        if now == state:
+        folders, rebuild = _video_folders(root), False
+        if {f: _fingerprint(f) for f in folders} == found["state"]:
             break
-        state, rebuild = now, False
     guide = out / GUIDE_NAME
     if not guide.exists() or guide.read_text(encoding="utf-8", errors="replace").startswith(GUIDE[:40]):
         guide.write_text(GUIDE, encoding="utf-8")
-    return {"videos": len(state), "visits": len(visits), "folder": str(out), "duplicates": duplicates}
+    return {"videos": len(found["state"]), "visits": len(found["visits"]), "folder": str(out),
+            "duplicates": found["duplicates"]}

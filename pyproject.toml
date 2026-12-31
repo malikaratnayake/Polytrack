@@ -61,7 +61,7 @@ polytrack-ui = "polytrack.polytrack_ui:main"
 [tool.setuptools]
 include-package-data = false
 packages = [
-    "polytrack", "polytrack.config", "polytrack.validation",
+    "polytrack", "polytrack.app", "polytrack.config", "polytrack.validation",
     # Files kept elsewhere in the repository and installed inside the package;
     # polytrack/resources.py finds them in both places.
     "polytrack._data.config", "polytrack._data.config.presets", "polytrack._data.tools", "polytrack._data.trait",
