@@ -1,8 +1,8 @@
 # Post-processing tools
 
 The scripts in `tools/` work on videos before a run or on the output folders
-Polytrack writes. Each is standalone: run it from the repository root with
-`python tools/<name>.py --help` for every option. None of them change the
+Polytrack writes. Run one with `polytrack tool <name>`, or from the repository
+root with `python tools/<name>.py`; add `--help` for every option. None of them change the
 original track files; they write new files or print a report.
 
 Most tools take a **per-video output folder**: the folder
@@ -28,7 +28,9 @@ folder of such per-video folders.
    ```bash
    python tools/evaluate_annotations.py /data/out/Polytrack
    ```
-5. **Export** results for analysis.
+5. **Export** results for analysis. Every run already writes `visits.csv` and
+   `summary.csv` for all videos ([explained here](results.md)); `export_run.py`
+   adds behaviour, real units and timestamps for one video.
    ```bash
    python tools/export_run.py --tracks /data/out/Polytrack/clip01 --out /data/analysis/clip01 --fps 30
    ```
@@ -70,7 +72,8 @@ motion and species agree across the gap, and writes the stitched tracks (same
 CSV format) to `TRACKS_DIR/stitched/`, with `stitch_map.csv` recording every
 link. Settings come from the config's `stitching:` block; command-line flags
 override them. The desktop app runs this automatically when
-`stitching.enabled` is on.
+`stitching.enabled` is on. A folder with several videos is stitched one video at a
+time, each into its own `stitched` folder.
 
 ### `clean_tracks.py`
 

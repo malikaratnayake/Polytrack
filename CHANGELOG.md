@@ -27,9 +27,18 @@ was being developed. They map to releases as follows:
 
 ## [Unreleased] (7.0.0)
 
-Runs are safer and say truthfully what happened. Tracking results are unchanged.
+Runs are safer and say truthfully what happened, every run ends with
+spreadsheets, and simple commands cover the whole workflow. Tracking results are
+unchanged.
 
 ### Added
+- Commands: `polytrack init`, `check`, `run`, `status`, `stitch`, `export` and
+  `tool`. `polytrack --config ...` keeps working.
+- `visits.csv` and `summary.csv` for all videos after every run, with a guide to
+  the columns. Visit counts are provisional until the visit fixes that follow.
+- Project files that hold only the settings you changed. Complete configs are
+  read as before.
+- A normal `pip install` includes the presets, tools, templates and trait model.
 - `.mov`, `.mkv`, `.m4v` and other video types, and extensions in any case
   (`.MP4`). Before, such files were silently ignored.
 - A summary of every video (done, incomplete, skipped, failed, stopped, not
@@ -38,6 +47,12 @@ Runs are safer and say truthfully what happened. Tracking results are unchanged.
 - `--skip-existing` warns when finished results were made with different settings.
 
 ### Changed
+- `stitching.enabled` now also applies on the command line, not only in the app.
+- Stitched tracks go to a `stitched` folder in each video's folder. Folders are
+  searched without them, so an insect is never counted twice.
+- Dependencies are version ranges, so newer Pythons work; `requirements.txt` has
+  the exact versions used in development. `opencv-python-headless` is no longer
+  installed next to `opencv-python`, whose files it overwrote.
 - **Exit codes:** a batch with a failed video now exits with 1 (it was 0), a
   mistake in the settings or a folder without videos with 2, a stopped run with
   130 or 143.
@@ -54,6 +69,15 @@ Runs are safer and say truthfully what happened. Tracking results are unchanged.
   name, which could belong to another insect.
 
 ### Fixed
+- **Stitching joined tracks of different videos** when given a folder with
+  several, which the app did after every run with stitching on. Run
+  `polytrack stitch` on such results again. The faulty tracks are in
+  `<output>/stitched`, which can be deleted.
+- Stitching a folder again read its own output as new tracks. Stitched tracks
+  are now confirmed by the limits in your config, not by fixed ones.
+- `export_run.py` stopped on runs with flowers and mixed confirmed and unconfirmed
+  tracks; flower ids written as `1.0` did not match `register_flowers.py`.
+- New from preset in the app made an incomplete config from a preset.
 - The app showed crashed and damaged videos as done, started the next video
   after Stop, froze while stopping, and let two runs start at once. Pause now
   also works on Windows.

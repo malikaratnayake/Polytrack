@@ -22,9 +22,8 @@ pip install -e ".[ui]"
 polytrack-ui                       # or: python -m polytrack.polytrack_ui
 ```
 
-Run it from a clone of the repository. The app looks for configs in the
-repository's `config/` folder, and it runs `tools/stitch_tracks.py` for
-automatic stitching.
+In a clone of the repository, your own configs are kept in `config/sites/`;
+otherwise in a `Polytrack` folder in your home folder.
 
 ## The window
 
@@ -126,9 +125,11 @@ Controls:
 | **■ Stop** | Stop the whole batch: tracks found so far are saved and the output video is closed. This can take a moment; the button then reads **■ End now**, which ends the run without saving |
 | **Validation →** | Go to Validation to review the output |
 
-If **Stitching enabled** is on, the app runs `tools/stitch_tracks.py` on the
-output folder when the run has finished (not when you stopped it). The stitched tracks go to
-`<output>/stitched/` and the raw output is not changed.
+When the run ends, `visits.csv` and `summary.csv` for all videos are in the output
+folder's `Polytrack` folder; see [Understanding your results](results.md). If
+**Stitching enabled** is on, split tracks are rejoined first (not when you stopped
+the run). They go to a `stitched` folder in each video's folder, and the original
+tracks are not changed.
 
 To resume a stopped batch, turn on **Skip existing output** in Setup and
 continue again. Videos with a complete output are skipped; interrupted ones

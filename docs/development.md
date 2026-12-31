@@ -4,7 +4,10 @@
 
 ```
 src/polytrack/           the installed package
-  main.py                  the `polytrack` command: config loading, video loop
+  cli.py                   the `polytrack` command and its sub-commands
+  main.py                  the engine: runs a batch of videos
+  tables.py                visits.csv and summary.csv
+  resources.py             finds config/, tools/ and models/, in a clone or installed
   videos.py                which files are videos, and their output folder names
   run_control.py           progress events, pause/stop, exit codes, video statuses
   worker_pool.py           several videos at once

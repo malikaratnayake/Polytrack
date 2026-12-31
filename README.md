@@ -40,8 +40,8 @@ precision agriculture
   The architecture is detected from the weights file or set in the config.
 - **Separate insect and flower models**, so existing annotated datasets can be
   reused, with any number of insect and flower classes.
-- **Flower visits.** Flowers are tracked and every insect visit is recorded,
-  with dwell-time rules so boundary jitter does not split one visit into many.
+- **Flower visits.** Flowers are tracked and every insect visit is recorded, in
+  a spreadsheet covering all your videos.
 - **Desktop app** for setting up runs, watching progress, and reviewing and
   labelling the resulting tracks. Labels can tune the config and become a
   training dataset for your detector.
@@ -110,13 +110,14 @@ Processing**. See the [desktop app guide](docs/gui.md) for a full walkthrough.
 **On the command line**
 
 ```bash
-cp config/example.yaml my_config.yaml
-# edit my_config.yaml: directories.source, directories.output and the model paths
-polytrack --config my_config.yaml
+polytrack init my_project.yaml      # asks where your videos and model are
+polytrack check my_project.yaml     # looks for problems before a long run
+polytrack run my_project.yaml       # tracks every video, then makes the tables
 ```
 
-Before processing anything, Polytrack checks the config and lists every
-problem it finds (a missing model file, a mistyped key, a value out of range).
+Open `visits.csv` and `summary.csv` in the results folder with Excel or R. Run
+the same command again to continue after a stop, or after adding videos:
+finished videos are skipped.
 
 ## Desktop app
 
@@ -138,6 +139,24 @@ The full guide, with every screen, button and keyboard shortcut, is in
 [docs/gui.md](docs/gui.md).
 
 ## Command line
+
+| Command | What it does |
+|---|---|
+| `polytrack init PROJECT.yaml` | Make a project file. Asks what it needs, or takes `--videos`, `--output`, `--model` (or `--motion-only`), `--insects`, `--flower-model`, `--preset` |
+| `polytrack check PROJECT.yaml` | Check settings, models and every video before a run |
+| `polytrack run PROJECT.yaml` | Track every video, skipping finished ones. `--again` tracks them all again, `--workers 2` does two at a time |
+| `polytrack status PROJECT.yaml` | Which videos are finished |
+| `polytrack export PROJECT.yaml` | Make `visits.csv` and `summary.csv` again |
+| `polytrack stitch PROJECT.yaml` | Rejoin tracks that were split when an insect was hidden |
+| `polytrack tool NAME` | The [other tools](#post-processing-tools); `polytrack tool` lists them |
+
+Every command takes a project file or a complete YAML config. `status`, `export`
+and `stitch` do not need a graphics card.
+
+### All options
+
+The form used by earlier versions keeps working, and `polytrack run` accepts the
+same options:
 
 ```
 polytrack --config PATH [--input-dir PATH] [--output-dir PATH]
@@ -183,14 +202,18 @@ exit code:
 | 130 | Stopped by the user |
 | 143 | Stopped by the system, such as a cluster time limit |
 
-Run `polytrack --help` for details. For a SLURM cluster, see
+Run `polytrack --help-all` for details. For a SLURM cluster, see
 [`examples/run_tracking.slurm`](examples/run_tracking.slurm).
 
 ## Configuration
 
-A run is described by one YAML file. Start from `config/example.yaml` (a
-complete real-world config) or `config/default.yaml` (the annotated template
-used when no `--config` is given).
+A run is described by one YAML file, of either kind:
+
+- a **project file**, made by `polytrack init`, holds only the settings that
+  differ from the defaults. It starts with `polytrack_project: 1`, and paths in
+  it are relative to the file, so a project folder can be moved or shared;
+- a **complete config** holds every setting, as in earlier versions. It is read
+  exactly as written. `config/default.yaml` is the annotated template.
 
 - Every key, its type, default, valid range and Setup-screen location is
   listed in the [configuration reference](docs/configuration.md).
@@ -204,6 +227,18 @@ used when no `--config` is given).
   works across cameras and resolutions.
 
 ## Output
+
+The results folder (`<output>/Polytrack/`) has two tables covering all videos:
+
+- **`visits.csv`**: one row per stay on a flower, with video, insect, species,
+  confirmed or not, flower, start, end and duration.
+- **`summary.csv`**: confirmed and unconfirmed insects and visits per video and
+  species, including videos in which nothing was seen.
+
+> **Visit counts are provisional in this version.** An insect that only flies
+> over a flower can be counted as a visit, and one visit can be split in two.
+> Check a sample against the video before you publish.
+> [Understanding your results](docs/results.md) explains every column.
 
 For each video, Polytrack writes a folder `<output>/Polytrack/<video name>/`
 containing:
@@ -227,14 +262,15 @@ containing:
 
 ## Post-processing tools
 
-The `tools/` folder holds standalone scripts. Run any of them with `--help`
-for its options, for example `python tools/stitch_tracks.py --help`.
+Run these with `polytrack tool NAME`, or from a clone with
+`python tools/NAME.py`. Add `--help` for the options, for example
+`polytrack tool calibrate --help`.
 
 | Script | Purpose |
 |---|---|
 | `check_videos.py` | Check that videos open and read to the end before a batch run |
 | `calibrate.py` | Propose scale-dependent settings from detector output on a video |
-| `stitch_tracks.py` | Reconnect tracks split by an occlusion (also run by the desktop app) |
+| `stitch_tracks.py` | Reconnect tracks split by an occlusion with settings of your choice (see also `polytrack stitch`) |
 | `clean_tracks.py` | Report duplicate tracks and write smoothed paths |
 | `analyze_run.py` | Diagnostics for an output folder when no labels are available |
 | `compare_runs.py` | Compare two runs of the same video, for example two configs |
@@ -255,6 +291,8 @@ See [docs/tools.md](docs/tools.md) for what each tool reads and writes.
 | Document | Contents |
 |---|---|
 | [docs/gui.md](docs/gui.md) | Desktop app guide: setup, processing, validation, shortcuts |
+| [docs/results.md](docs/results.md) | What the tables and files mean, and how far to trust them |
+| [docs/cluster.md](docs/cluster.md) | Running on a SLURM cluster |
 | [docs/tools.md](docs/tools.md) | Post-processing tools and a typical analysis workflow |
 | [docs/configuration.md](docs/configuration.md) | Every config key (generated from the schema) |
 | [docs/development.md](docs/development.md) | Code layout, tests, adding a config key |
@@ -292,8 +330,8 @@ pip install -e ".[ui]"
 
 or install a tag directly with
 `pip install "polytrack[ui] @ git+https://github.com/malikaratnayake/Polytrack@v6.3.0"`
-(the `polytrack` command only: `tools/`, `config/` and the desktop app's
-automatic stitching need a clone). To reproduce published results, use the
+(up to 6.3.0 this gives the `polytrack` command only; `tools/`, `config/` and the
+desktop app's automatic stitching need a clone). To reproduce published results, use the
 release named in the publication. Earlier versions associated with
 publications are in [Polytrack2.0](https://github.com/malikaratnayake/Polytrack2.0)
 and [Polytrack v1](https://github.com/malikaratnayake/Polytrack_v1).
